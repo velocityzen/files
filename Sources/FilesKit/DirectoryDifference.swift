@@ -477,9 +477,16 @@ private func leafFoldersComparison(
         )
     }
 
-    // Use fuzzy matching
-    let exactCommon = filesLeft.intersection(filesInRightLeaves)
-    let unmatchedLeft = filesLeft.subtracting(filesInRightLeaves)
+    // Use fuzzy matching. Every left file is looked for on the right first, since the
+    // leaf folders scanned hold only some of them; the files with no namesake are paired
+    // with the right files in the leaf folders.
+    let (exactSame, exactModified) = try await checkLeftFilesInRight(
+        leftFiles: filesLeft,
+        leftPath: leftPath,
+        rightPath: rightPath,
+        concurrentReads: concurrentReads
+    )
+    let unmatchedLeft = filesLeft.subtracting(exactSame).subtracting(exactModified)
     let unmatchedRight = filesInRightLeaves.subtracting(filesLeft)
 
     let fuzzyMatches = findFuzzyMatches(
@@ -488,12 +495,6 @@ private func leafFoldersComparison(
         threshold: matchPrecision
     )
 
-    let exactModified = try await findModifiedFiles(
-        common: exactCommon,
-        leftPath: leftPath,
-        rightPath: rightPath,
-        concurrentReads: concurrentReads
-    )
     let fuzzy = try await classifyFuzzyMatches(
         fuzzyMatches,
         leftPath: leftPath,
@@ -504,7 +505,7 @@ private func leafFoldersComparison(
     return DirectoryDifference(
         onlyInLeft: unmatchedLeft.subtracting(fuzzyMatches.keys),
         onlyInRight: unmatchedRight.subtracting(fuzzyMatches.values),
-        common: exactCommon.subtracting(exactModified).union(fuzzy.common),
+        common: exactSame.union(fuzzy.common),
         modified: exactModified.union(fuzzy.modified),
         matches: fuzzyMatches
     )
@@ -524,7 +525,8 @@ private func checkLeftFilesInRight(
     let statuses = try await Array(leftFiles).traverseAsync(concurrency: concurrentReads) {
         relativePath -> Result<(String, FileStatus), FileSystemError> in
         let fileRight = joinPath(rightBase, relativePath)
-        guard fileExists(at: fileRight) else {
+        // A folder where the left has a file is not that file
+        guard regularFileExists(at: fileRight) else {
             return .success((relativePath, .onlyInLeft))
         }
 

@@ -44,7 +44,11 @@ public struct Ignore: Sendable {
 
             // Convert glob pattern to regex
             let (regexPattern, requiredText) = Self.translate(trimmed)
-            guard let regex = try? NSRegularExpression(pattern: regexPattern, options: []) else {
+            // A file name can hold line breaks: `.` must match them too
+            guard
+                let regex = try? NSRegularExpression(
+                    pattern: regexPattern, options: [.dotMatchesLineSeparators])
+            else {
                 return nil
             }
 
@@ -131,8 +135,9 @@ public struct Ignore: Sendable {
                 pattern = "(^|/)" + pattern
             }
 
-            // Pattern can match at the end or before a /
-            pattern += "($|/)"
+            // Pattern can match at the end or before a /. `\z` rather than `$`, which also
+            // matches before a line break that ends the path.
+            pattern += "(\\z|/)"
 
             return (pattern, runs.max { $0.utf8.count < $1.utf8.count } ?? "")
         }
@@ -164,8 +169,11 @@ public struct Ignore: Sendable {
 
     /// Creates an Ignore instance from an array of pattern strings
     public init(patterns: [String]) {
-        // Always include default patterns to ignore .filesignore files
-        let defaultPatterns = [".filesignore", ".files"]
+        // Always include default patterns to ignore .filesignore files, and the temporary
+        // files an interrupted run can leave
+        let defaultPatterns = [
+            ".filesignore", ".files", "*\(temporaryFileMarker)", "*\(temporaryFileMarker).*",
+        ]
         let allPatterns = defaultPatterns + patterns
         self.patterns = allPatterns.compactMap { Pattern(line: $0) }
     }
@@ -222,8 +230,12 @@ public struct Ignore: Sendable {
     @concurrent
     private static func loadPatternsFromFile(_ path: String) async -> [String]? {
         await Task.detached {
-            guard let content = try? String(contentsOfFile: path, encoding: .utf8) else {
+            guard var content = try? String(contentsOfFile: path, encoding: .utf8) else {
                 return nil
+            }
+            // Foundation keeps a byte order mark on some platforms
+            if content.hasPrefix("\u{FEFF}") {
+                content.removeFirst()
             }
             return content.components(separatedBy: .newlines)
         }.value

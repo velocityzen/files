@@ -1,4 +1,5 @@
 import Foundation
+import HegelTesting
 import Testing
 
 @testable import FilesKit
@@ -210,5 +211,292 @@ struct IgnoreTests {
         let patterns = Ignore(patterns: ["temp\\"])
         #expect(patterns.shouldIgnore("temp"))
         #expect(!patterns.shouldIgnore("temp2"))
+    }
+}
+
+// MARK: - Properties
+
+/// `Ignore` against a reference matcher written from the pattern syntax it supports: `*` and
+/// `?` stay inside one path component, `**/` spans folders, a trailing `**` matches
+/// everything, a leading `/` anchors at the root, a trailing `/` matches folders only, `!`
+/// re-includes, `\\` escapes, and the last matching pattern decides. The reference treats every
+/// character of a file name alike, line breaks included.
+@Suite("Ignore properties", .hegel)
+struct IgnoreProperties {
+    /// Patterns made of the syntax characters and two letters, so wildcards, escapes and
+    /// anchors meet paths built from the same letters
+    static let pattern: Gen<String> = .oneOf(
+        .string(of: .characters("ab./*?\\"), count: 0...7),
+        Hegel.zip(
+            Gen.element(of: ["", "!", "/", "!/", " ", "#"]),
+            Gen.string(of: .characters("ab.*?\\/"), count: 1...6),
+            Gen.element(of: ["", "/", " "])
+        )
+        .map { $0 + $1 + $2 },
+        .string(of: .characters("ab./*?\\!# "), count: 0...8)
+    )
+
+    /// Relative paths whose names use the same letters, and sometimes a line break, an
+    /// asterisk, a space, a backslash or an accent
+    static let path: Gen<String> = Gen.array(
+        of: .oneOf(
+            .string(of: .characters("ab."), count: 1...3),
+            .string(of: .characters("ab.*?\\ \ne\u{301}é"), count: 1...3)
+        ),
+        count: 1...4
+    )
+    .map { $0.joined(separator: "/") }
+
+    /// Whether a path is ignored is what the reference matcher says, for files and folders.
+    @Test(.hegel(testCases: 2_000))
+    func ignoringMatchesTheReference() throws {
+        try property(
+            // A name that ends in a line break once matched the pattern for the name without it
+            examples: [["patterns": ["?"], "path": "?\n", "isDirectory": false]],
+            reaching: ["ignored", "re-included", "kept"]
+        ) { tc in
+            let patterns = try tc.draw(.array(of: Self.pattern, count: 0...4), named: "patterns")
+            let path = try tc.draw(Self.path, named: "path")
+            let isDirectory = try tc.draw(.bool(), named: "isDirectory")
+
+            let expected = Reference(patterns: patterns).ignores(path, isDirectory: isDirectory)
+            #expect(
+                Ignore(patterns: patterns).shouldIgnore(path, isDirectory: isDirectory)
+                    == (expected == true))
+
+            switch expected {
+                case .some(true): try tc.event("ignored")
+                case .some(false): try tc.event("re-included")
+                case .none: try tc.event("kept")
+            }
+        }
+    }
+
+    /// A name with every character escaped is matched literally: it ignores exactly the paths
+    /// that have a component equal to the name, whatever characters the name holds.
+    @Test(.hegel(testCases: 1_000))
+    func anEscapedNameMatchesItselfLiterally() throws {
+        try property(reaching: ["has the name", "lacks the name"]) { tc in
+            let name = try tc.draw(Self.literalName, named: "name")
+            let components = try tc.draw(
+                .array(of: .oneOf(.just(name), Self.literalName), count: 1...3),
+                named: "components")
+            let path = components.joined(separator: "/")
+
+            let escaped = name.map { "\\\($0)" }.joined()
+            let ignored = Ignore(patterns: [escaped]).shouldIgnore(path)
+            let expected = components.contains { Array($0.unicodeScalars) == Array(name.unicodeScalars) }
+            #expect(ignored == expected)
+            try tc.event(expected ? "has the name" : "lacks the name")
+        }
+    }
+
+    /// Any text but a slash, and no edge whitespace, which pattern lines lose to trimming
+    static let literalName: Gen<String> = Gen.oneOf(
+        Gen.string(of: .characters("ab.*?[]()+^$|{}\\"), count: 1...4),
+        Gen.string(count: 1...6)
+    )
+    .map { $0.replacing("/", with: "_") }
+    .filter { name in
+        // A backslash and a character that extends the one before it, such as a combining
+        // accent, are one `Character`, which the pattern parser does not see as an escape
+        name.allSatisfy { "\\\($0)".count == 2 }
+            && name.unicodeScalars.first.map { !Self.isTrimmed($0) } == true
+            && name.unicodeScalars.last.map { !Self.isTrimmed($0) } == true
+    }
+
+    static func isTrimmed(_ scalar: Unicode.Scalar) -> Bool {
+        CharacterSet.whitespaces.contains(scalar)
+    }
+
+    /// The pattern syntax, matched by backtracking over Unicode scalars
+    /// A temporary file a copy builds next to its destination is ignored, as `.files` is,
+    /// so one an interrupted run leaves is never compared or synced, whatever its folder
+    /// and however long the destination's name.
+    @Test(.hegel(testCases: 500))
+    func temporaryFilesAreIgnored() throws {
+        try property { tc in
+            let folder = try tc.draw(.element(of: ["", "a/", "a/b/"]), named: "folder")
+            let name = try tc.draw(
+                .oneOf(Gen.string(of: .characters("ab.-"), count: 1...8), .string(count: 1...250)), named: "name")
+            let pathExtension = try tc.draw(.element(of: ["", ".flac", ".mkv", ".a.b", "." + String(repeating: "x", count: 240)]), named: "extension")
+            let destination = "/tmp/\(folder)\(name.replacing("/", with: "_"))\(pathExtension)"
+            let withTemporaryFile = temporaryFile(nextTo: destination)
+            let temporary = try withTemporaryFile { Result<String, FileSystemError>.success($0) }.get()
+            let relative = folder + (temporary as NSString).lastPathComponent
+
+            #expect(Ignore(patterns: []).shouldIgnore(relative), "\(relative)")
+        }
+    }
+
+    /// A `.filesignore` as written: its lines, line ending and byte order mark
+    static let ignoreFile = Gen.optional(
+        Hegel.zip(
+            Gen.array(of: Self.pattern, count: 0...4), Gen.element(of: ["\n", "\r\n", "\r"]),
+            Gen.bool(probability: 0.2)))
+
+    /// Loading reads the home `.filesignore`, then the left one, then the right one, each line
+    /// a pattern, so a later file can re-include what an earlier one ignores. It lists the
+    /// files it read, in that order.
+    @Test(.hegel(testCases: 300))
+    func loadingAppliesEachFileInOrder() async throws {
+        try await property(reaching: ["both files", "byte order mark", "ignored"]) { tc in
+            let left = try tc.draw(Self.ignoreFile, named: "left")
+            let right = try tc.draw(Self.ignoreFile, named: "right")
+            let paths = try tc.draw(.array(of: Self.path, count: 1...6), named: "paths")
+            let isDirectory = try tc.draw(.bool(), named: "isDirectory")
+            let leftDirectory = try TestHelpers.createTestDirectory(files: [:])
+            let rightDirectory = try TestHelpers.createTestDirectory(files: [:])
+            defer {
+                try? TestHelpers.cleanupTestDirectory(leftDirectory)
+                try? TestHelpers.cleanupTestDirectory(rightDirectory)
+            }
+            var loaded: [String] = []
+            let home = URL.homeDirectory.appending(path: ".filesignore").path(percentEncoded: false)
+            let homeLines = (try? String(contentsOfFile: home, encoding: .utf8))?.components(separatedBy: .newlines)
+            if homeLines != nil { loaded.append(home) }
+            for (file, directory) in [(left, leftDirectory), (right, rightDirectory)] {
+                if let (lines, lineEnding, byteOrderMark) = file {
+                    let url = URL(fileURLWithPath: directory.path(percentEncoded: false)).appendingPathComponent(".filesignore")
+                    try Data(((byteOrderMark ? "\u{FEFF}" : "") + lines.joined(separator: lineEnding)).utf8).write(to: url)
+                    loaded.append(url.path(percentEncoded: false))
+                }
+            }
+
+            let ignore = await Ignore.load(
+                leftPath: leftDirectory.path(percentEncoded: false), rightPath: rightDirectory.path(percentEncoded: false))
+            let expected = Ignore(patterns: (homeLines ?? []) + (left?.0 ?? []) + (right?.0 ?? []))
+
+            for path in paths {
+                #expect(
+                    ignore.shouldIgnore(path, isDirectory: isDirectory) == expected.shouldIgnore(path, isDirectory: isDirectory),
+                    "\(path.debugDescription)")
+                if expected.shouldIgnore(path, isDirectory: isDirectory) { try tc.event("ignored") }
+            }
+            #expect(ignore.loadedFiles == loaded)
+            if left != nil && right != nil { try tc.event("both files") }
+            if left?.2 == true || right?.2 == true { try tc.event("byte order mark") }
+        }
+    }
+
+    struct Reference {
+        enum Token: Equatable {
+            case literal([Unicode.Scalar])
+            /// `*`: anything within one component
+            case star
+            /// `?`: one character other than a slash
+            case question
+            /// `**/`: nothing, or anything that ends with a slash
+            case folders
+            /// A trailing `**`: anything
+            case anything
+        }
+
+        struct Pattern {
+            let isNegation: Bool
+            let isDirectoryOnly: Bool
+            let isRooted: Bool
+            let tokens: [Token]
+        }
+
+        let patterns: [Pattern]
+
+        init(patterns lines: [String]) {
+            patterns = ([".filesignore", ".files"] + lines).compactMap(Self.pattern)
+        }
+
+        static func pattern(_ line: String) -> Pattern? {
+            var text = Substring(line.trimmingCharacters(in: .whitespaces))
+            guard !text.isEmpty, !text.hasPrefix("#") else {
+                return nil
+            }
+            let isNegation = text.hasPrefix("!")
+            if isNegation { text = text.dropFirst() }
+            let isDirectoryOnly = text.hasSuffix("/")
+            if isDirectoryOnly { text = text.dropLast() }
+            let isRooted = text.hasPrefix("/")
+            if isRooted { text = text.dropFirst() }
+
+            var tokens: [Token] = []
+            let characters = Array(text)
+            var i = 0
+            while i < characters.count {
+                switch characters[i] {
+                    case "*" where i + 1 < characters.count && characters[i + 1] == "*":
+                        if i + 2 < characters.count, characters[i + 2] == "/" {
+                            tokens.append(.folders)
+                            i += 3
+                        } else if i + 2 == characters.count {
+                            tokens.append(.anything)
+                            i += 2
+                        } else {
+                            tokens.append(.star)
+                            i += 1
+                        }
+                    case "*":
+                        tokens.append(.star)
+                        i += 1
+                    case "?":
+                        tokens.append(.question)
+                        i += 1
+                    case "\\":
+                        if i + 1 < characters.count {
+                            tokens.append(.literal(Array(characters[i + 1].unicodeScalars)))
+                        }
+                        i += 2
+                    default:
+                        tokens.append(.literal(Array(characters[i].unicodeScalars)))
+                        i += 1
+                }
+            }
+            return Pattern(
+                isNegation: isNegation, isDirectoryOnly: isDirectoryOnly, isRooted: isRooted,
+                tokens: tokens)
+        }
+
+        /// true when ignored, false when a negation re-included it, nil when no pattern matched
+        func ignores(_ path: String, isDirectory: Bool) -> Bool? {
+            let scalars = Array(path.unicodeScalars)
+            return patterns.last { matches($0, scalars, isDirectory: isDirectory) }
+                .map { !$0.isNegation }
+        }
+
+        private func matches(_ pattern: Pattern, _ path: [Unicode.Scalar], isDirectory: Bool) -> Bool {
+            if pattern.isDirectoryOnly && !isDirectory {
+                return false
+            }
+            let starts = pattern.isRooted ? [0] : [0] + path.indices.filter { path[$0] == "/" }.map { $0 + 1 }
+            return starts.contains { start in
+                Self.match(pattern.tokens[...], path, start).contains { end in
+                    end == path.count || path[end] == "/"
+                }
+            }
+        }
+
+        /// Every end position the tokens can reach from `start`
+        private static func match(_ tokens: ArraySlice<Token>, _ path: [Unicode.Scalar], _ start: Int) -> Set<Int> {
+            guard let token = tokens.first else {
+                return [start]
+            }
+            let rest = tokens.dropFirst()
+            let ends: [Int]
+            switch token {
+                case .literal(let scalars):
+                    ends =
+                        start + scalars.count <= path.count
+                            && Array(path[start..<start + scalars.count]) == scalars
+                        ? [start + scalars.count] : []
+                case .question:
+                    ends = start < path.count && path[start] != "/" ? [start + 1] : []
+                case .star:
+                    let stop = path[start...].firstIndex(of: "/") ?? path.count
+                    ends = Array(start...stop)
+                case .folders:
+                    ends = [start] + (start..<path.count).filter { path[$0] == "/" }.map { $0 + 1 }
+                case .anything:
+                    ends = Array(start...path.count)
+            }
+            return ends.reduce(into: Set<Int>()) { $0.formUnion(match(rest, path, $1)) }
+        }
     }
 }

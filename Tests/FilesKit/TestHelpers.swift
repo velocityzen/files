@@ -1,4 +1,6 @@
 import Foundation
+import HegelTesting
+
 @testable import FilesKit
 
 /// Shared test helpers for FilesKit tests
@@ -205,4 +207,165 @@ struct SentStatus: Equatable, CustomStringConvertible {
                 app: fields["app"])
         }
     }
+}
+
+/// Generated directory trees for the comparison and sync properties: small names, so the two
+/// sides share many paths, and contents from a few values, so shared files are often equal.
+enum Trees {
+    /// Relative path to contents
+    typealias Tree = [String: String]
+
+    /// Whether the volume temporary directories are on ignores case, as macOS's usually does
+    static let caseInsensitive: Bool = {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("case-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        FileManager.default.createFile(
+            atPath: directory.appendingPathComponent("a").path(percentEncoded: false), contents: nil)
+        return FileManager.default.fileExists(
+            atPath: directory.appendingPathComponent("A").path(percentEncoded: false))
+    }()
+
+    /// The name the volume knows a path by
+    static func key(_ path: String) -> String {
+        caseInsensitive ? path.lowercased() : path
+    }
+
+    /// Whether the volume can't hold both paths: one name, or a file where a folder must be
+    static func clash(_ a: String, _ b: String) -> Bool {
+        let (a, b) = (key(a), key(b))
+        return a == b || a.hasPrefix(b + "/") || b.hasPrefix(a + "/")
+    }
+
+    struct Pair: Sendable, CustomStringConvertible {
+        var left: Tree
+        var right: Tree
+
+        var description: String {
+            "left: \(left.sorted { $0.key < $1.key }), right: \(right.sorted { $0.key < $1.key })"
+        }
+    }
+
+    /// Adds files in order, skipping any the tree can't hold next to the ones before, or that
+    /// clash with `other` other than by being the same path
+    static func build(_ entries: [(String, String)], avoiding other: Tree = [:]) -> Tree {
+        entries.reduce(into: Tree()) { tree, entry in
+            let (path, content) = entry
+            guard !tree.keys.contains(where: { clash($0, path) }),
+                !other.keys.contains(where: { $0 != path && clash($0, path) })
+            else {
+                return
+            }
+            tree[path] = content
+        }
+    }
+
+    static let content = Gen.element(of: ["", "1", "2", "12"])
+
+    /// Two trees. The right one starts from the left one, each file dropped, kept or changed,
+    /// and gets files of its own, some in the left's folders. With `clashes`, a file on one side can sit where the other
+    /// side has a folder, and with `caseVariants` too, names can differ only in case.
+    static func pair(clashes: Bool, caseVariants: Bool = true) -> Gen<Pair> {
+        Gen { tc in
+            let names = try tc.draw(
+                .element(
+                    of: !clashes
+                        ? [["a", "b"], ["a", "b", "c.txt"], ["x", "y.txt", "z"]]
+                        : caseVariants
+                            ? [["a", "A", "b"], ["a", "b"], ["x.txt", "X.TXT", "b", "B"]]
+                            : [["a", "b"], ["a", "b", "c.txt"]]))
+            let path = Gen.array(of: .element(of: names), count: 1...3)
+                .map { $0.joined(separator: "/") }
+            let left = build(try tc.draw(.array(of: Hegel.zip(path, content), count: 0...6)))
+            var rightEntries: [(String, String)] = []
+            for (path, content) in left.sorted(by: { $0.key < $1.key }) {
+                switch try tc.draw(.int(in: 0...2)) {
+                    case 0: break
+                    case 1: rightEntries.append((path, content))
+                    default: rightEntries.append((path, try tc.draw(Self.content)))
+                }
+            }
+            rightEntries += try tc.draw(.array(of: Hegel.zip(path, content), count: 0...4))
+            // Files of the right's own next to the left's, as in a folder both sides share
+            let folders = Set(left.keys.map { ($0 as NSString).deletingLastPathComponent })
+                .filter { !$0.isEmpty }.sorted()
+            if !folders.isEmpty {
+                let sibling = Hegel.zip(Gen.element(of: folders), Gen.element(of: names)).map { "\($0)/\($1)" }
+                rightEntries += try tc.draw(.array(of: Hegel.zip(sibling, content), count: 0...2))
+            }
+            return Pair(left: left, right: build(rightEntries, avoiding: clashes ? [:] : left))
+        }
+    }
+
+    /// Writes the tree into a new temporary directory, with these modification dates
+    static func write(_ tree: Tree, modified: [String: Date] = [:]) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tree-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for (path, content) in tree.sorted(by: { $0.key < $1.key }) {
+            let url = directory.appendingPathComponent(path)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(content.utf8).write(to: url)
+            if let date = modified[path] {
+                try FileManager.default.setAttributes(
+                    [.modificationDate: date], ofItemAtPath: url.path(percentEncoded: false))
+            }
+        }
+        return directory
+    }
+
+    /// The files in a directory, by the names they have on disk
+    static func read(_ directory: URL) throws -> Tree {
+        let root = directory.path(percentEncoded: false)
+        var tree = Tree()
+        for path in try FileManager.default.subpathsOfDirectory(atPath: root) {
+            var isDirectory: ObjCBool = false
+            let full = (root as NSString).appendingPathComponent(path)
+            if FileManager.default.fileExists(atPath: full, isDirectory: &isDirectory),
+                !isDirectory.boolValue
+            {
+                tree[path] = try String(contentsOfFile: full, encoding: .utf8)
+            }
+        }
+        return tree
+    }
+
+    /// The folders in a directory, by the names they have on disk
+    static func folders(_ directory: URL) throws -> Set<String> {
+        let root = directory.path(percentEncoded: false)
+        return Set(
+            try FileManager.default.subpathsOfDirectory(atPath: root).filter { path in
+                var isDirectory: ObjCBool = false
+                return FileManager.default.fileExists(
+                    atPath: (root as NSString).appendingPathComponent(path), isDirectory: &isDirectory)
+                    && isDirectory.boolValue
+            })
+    }
+
+    /// The contents at a path, found the way the volume finds it
+    static func contents(at path: String, in directory: URL) -> String? {
+        try? String(
+            contentsOfFile: directory.appendingPathComponent(path).path(percentEncoded: false),
+            encoding: .utf8)
+    }
+
+    /// The files a scan sees: top-level only unless recursive, and none that `ignore` hides,
+    /// itself or through a folder it is in
+    static func visible(_ tree: Tree, recursive: Bool, ignore: Ignore) -> Tree {
+        tree.filter { path, _ in
+            let components = path.split(separator: "/").map(String.init)
+            guard recursive || components.count == 1 else {
+                return false
+            }
+            let folders = (1..<max(1, components.count)).map {
+                components.prefix($0).joined(separator: "/")
+            }
+            return !ignore.shouldIgnore(path, isDirectory: false)
+                && !folders.contains { ignore.shouldIgnore($0, isDirectory: true) }
+        }
+    }
+
+    static let ignorePatterns = Gen.element(of: [[], ["b"], ["*.txt"], ["a/"], ["b/**", "!b/a"]])
 }

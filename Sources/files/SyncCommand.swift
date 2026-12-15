@@ -102,6 +102,12 @@ extension Files {
             if let concurrentReads, concurrentReads < 1 {
                 throw ValidationError("--concurrent-reads must be at least 1")
             }
+            if let matchPrecision, !(0...1).contains(matchPrecision) {
+                throw ValidationError("--match-precision must be from 0.0 to 1.0")
+            }
+            if let sizeTolerance, !(0...1).contains(sizeTolerance) {
+                throw ValidationError("--size-tolerance must be from 0.0 to 1.0")
+            }
         }
 
         mutating func run() async throws {
@@ -116,7 +122,7 @@ extension Files {
             let twoWay = twoWay ?? config.twoWay ?? false
             let conflictResolution =
                 conflictResolution
-                ?? config.conflictResolution.flatMap { ConflictResolutionOption(rawValue: $0) }
+                ?? config.conflictResolution.flatMap { ConflictResolutionOption(argument: $0) }
                 ?? .newest
             let recursive = recursive ?? config.recursive ?? true
             let deletions = deletions ?? config.deletions ?? false
@@ -133,7 +139,7 @@ extension Files {
 
             let ignore =
                 noIgnore
-                ? Ignore()
+                ? Ignore(patterns: [])
                 : await Ignore.load(leftPath: sourcePath, rightPath: destinationPath)
 
             OutputFormatter.printConfig(config, ignore: ignore, verbose: verbose)
@@ -196,17 +202,26 @@ extension Files {
         }
     }
 
-    enum ConflictResolutionOption: String, ExpressibleByArgument {
+    enum ConflictResolutionOption: String, ExpressibleByArgument, CaseIterable {
         case newest
-        case left
-        case right
+        case source
+        case destination
         case skip
+
+        /// The documented names, and `left` and `right` for source and destination
+        init?(argument: String) {
+            switch argument {
+                case "left": self = .source
+                case "right": self = .destination
+                default: self.init(rawValue: argument)
+            }
+        }
 
         func toConflictResolution() -> ConflictResolution {
             switch self {
                 case .newest: return .keepNewest
-                case .left: return .keepLeft
-                case .right: return .keepRight
+                case .source: return .keepLeft
+                case .destination: return .keepRight
                 case .skip: return .skip
             }
         }

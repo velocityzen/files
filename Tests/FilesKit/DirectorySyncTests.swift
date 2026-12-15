@@ -1,4 +1,5 @@
 import Foundation
+import HegelTesting
 import Testing
 
 @testable import FilesKit
@@ -1138,5 +1139,521 @@ struct DirectorySyncTests {
         let typoFile = rightDir.appendingPathComponent("reprot.txt")
         #expect(TestHelpers.fileExists(at: reportFile))
         #expect(TestHelpers.fileExists(at: typoFile))
+    }
+}
+
+// MARK: - Properties
+
+/// `directorySync` on generated trees against what each mode promises. One-way copies and
+/// updates the left's files onto the right, and with deletions makes the right a mirror of
+/// the left. Two-way copies each side's own files to the other and resolves files that
+/// differ by the chosen strategy, never deleting. A dry run changes nothing and plans what a
+/// real run does.
+@Suite("Directory sync properties", .hegel)
+struct DirectorySyncProperties {
+    enum Mode: Sendable, CustomStringConvertible {
+        case oneWay(deletions: Bool)
+        case twoWay(ConflictResolution)
+
+        var syncMode: SyncMode {
+            switch self {
+                case .oneWay: .oneWay
+                case .twoWay(let resolution): .twoWay(conflictResolution: resolution)
+            }
+        }
+
+        var deletions: Bool {
+            if case .oneWay(let deletions) = self { deletions } else { false }
+        }
+
+        var description: String {
+            switch self {
+                case .oneWay(let deletions): "oneWay(deletions: \(deletions))"
+                case .twoWay(let resolution): "twoWay(\(resolution))"
+            }
+        }
+    }
+
+    static let mode: Gen<Mode> = .oneOf(
+        Gen.bool().map { Mode.oneWay(deletions: $0) },
+        Gen.element(of: [ConflictResolution.keepLeft, .keepRight, .skip, .keepNewest]).map(Mode.twoWay)
+    )
+
+    /// One of three times for each file, so newer, older and equally old all occur
+    static func modified(_ tree: Trees.Tree) -> Gen<[String: Date]> {
+        let paths = tree.keys.sorted()
+        return Gen.array(of: Gen.int(in: 0...2), count: paths.count...paths.count).map { times in
+            Dictionary(uniqueKeysWithValues: zip(paths, times.map { Date(timeIntervalSince1970: 1_600_000_000 + Double($0) * 3_600) }))
+        }
+    }
+
+    struct Setup {
+        let left: URL
+        let right: URL
+        /// The trees as written, by their names on disk
+        let leftTree: Trees.Tree
+        let rightTree: Trees.Tree
+        let leftDates: [String: Date]
+        let rightDates: [String: Date]
+
+        func remove() {
+            try? FileManager.default.removeItem(at: left)
+            try? FileManager.default.removeItem(at: right)
+        }
+    }
+
+    static func setUp(_ trees: Trees.Pair, _ tc: TestCase) throws -> Setup {
+        let leftDates = try tc.draw(Self.modified(trees.left), named: "leftDates")
+        let rightDates = try tc.draw(Self.modified(trees.right), named: "rightDates")
+        return try write(trees, leftDates: leftDates, rightDates: rightDates)
+    }
+
+    static func write(_ trees: Trees.Pair, leftDates: [String: Date], rightDates: [String: Date]) throws -> Setup {
+        let left = try Trees.write(trees.left, modified: leftDates)
+        let right = try Trees.write(trees.right, modified: rightDates)
+        return Setup(
+            left: left, right: right, leftTree: try Trees.read(left), rightTree: try Trees.read(right),
+            leftDates: leftDates, rightDates: rightDates)
+    }
+
+    static func sync(
+        _ setup: Setup, _ mode: Mode, recursive: Bool = true, showMoreRight: Bool = false,
+        ignore: Ignore, dryRun: Bool = false, concurrentReads: Int = defaultConcurrentReads
+    ) async -> [OperationResult] {
+        await TestHelpers.collect(
+            await directorySync(
+                left: setup.left.path(percentEncoded: false),
+                right: setup.right.path(percentEncoded: false),
+                mode: mode.syncMode, recursive: recursive, deletions: mode.deletions,
+                showMoreRight: showMoreRight, dryRun: dryRun, ignore: ignore,
+                concurrentReads: concurrentReads))
+    }
+
+    /// The trees each mode should leave, from the visible files of each side
+    static func expected(_ setup: Setup, _ mode: Mode, recursive: Bool, ignore: Ignore) -> (left: Trees.Tree, right: Trees.Tree) {
+        let left = Trees.visible(setup.leftTree, recursive: recursive, ignore: ignore)
+        let right = Trees.visible(setup.rightTree, recursive: recursive, ignore: ignore)
+        switch mode {
+            case .oneWay(let deletions):
+                let kept = deletions ? setup.rightTree.filter { right[$0.key] == nil } : setup.rightTree
+                return (setup.leftTree, kept.merging(left) { $1 })
+            case .twoWay(let resolution):
+                var newLeft = setup.leftTree.merging(right) { old, _ in old }
+                var newRight = setup.rightTree.merging(left) { old, _ in old }
+                for (path, leftContent) in left {
+                    guard let rightContent = right[path], rightContent != leftContent else {
+                        continue
+                    }
+                    let leftWins: Bool? =
+                        switch resolution {
+                            case .keepLeft: true
+                            case .keepRight: false
+                            case .skip: nil
+                            case .keepNewest:
+                                setup.leftDates[path] == setup.rightDates[path]
+                                    ? nil : setup.leftDates[path]! > setup.rightDates[path]!
+                        }
+                    if leftWins == true { newRight[path] = leftContent }
+                    if leftWins == false { newLeft[path] = rightContent }
+                }
+                return (newLeft, newRight)
+        }
+    }
+
+    /// Without names that differ only in case or files facing folders, every mode leaves
+    /// exactly the trees it promises, reports no failures, and a second run finds nothing
+    /// to do.
+    @Test(.hegel(testCases: 300))
+    func syncLeavesThePromisedTrees() async throws {
+        try await property(
+            examples: [
+                [
+                    "trees": Trees.Pair(left: ["a/b": "1"], right: ["a/a": "2"]), "mode": Mode.oneWay(deletions: false),
+                    "recursive": true, "showMoreRight": true, "concurrentReads": 1, "ignore": [String](),
+                    "leftDates": [String: Date](), "rightDates": [String: Date](),
+                ]
+            ],
+            reaching: ["copied", "updated", "deleted", "skipped a difference", "showed more of the right"]
+        ) { tc in
+            let trees = try tc.draw(Trees.pair(clashes: false), named: "trees")
+            let mode = try tc.draw(Self.mode, named: "mode")
+            let recursive = try tc.draw(.bool(probability: 0.8), named: "recursive")
+            let showMoreRight = try tc.draw(.bool(probability: 0.75), named: "showMoreRight")
+            let concurrentReads = try tc.draw(DirectoryDifferenceProperties.concurrentReads, named: "concurrentReads")
+            let ignore = Ignore(patterns: try tc.draw(Trees.ignorePatterns, named: "ignore"))
+            let setup = try Self.setUp(trees, tc)
+            defer { setup.remove() }
+
+            let results = await Self.sync(
+                setup, mode, recursive: recursive, showMoreRight: showMoreRight, ignore: ignore,
+                concurrentReads: concurrentReads)
+            let expected = Self.expected(setup, mode, recursive: recursive, ignore: ignore)
+
+            #expect(results.failed == 0, "\(results.failedOperations.map { "\($0.operation.relativePath): \($0.error)" })")
+            #expect(try Trees.read(setup.left) == expected.left)
+            #expect(try Trees.read(setup.right) == expected.right)
+            let again = await Self.sync(setup, mode, recursive: recursive, ignore: ignore, dryRun: true)
+            #expect(again.operations.map(\.relativePath) == [])
+
+            // Showing more of the right lists, and changes nothing for, the right-only files
+            // in the folders that hold the left's files and no subfolders
+            var shown = Set<String>()
+            if showMoreRight, case .oneWay(deletions: false) = mode {
+                let left = Trees.visible(setup.leftTree, recursive: recursive, ignore: ignore)
+                let right = Trees.visible(setup.rightTree, recursive: recursive, ignore: ignore)
+                let folders = Set(left.keys.map { ($0 as NSString).deletingLastPathComponent })
+                let leaves = folders.filter { folder in
+                    !folder.isEmpty && !folders.contains { $0.hasPrefix(folder + "/") }
+                }
+                shown = Set(right.keys.filter { leaves.contains(($0 as NSString).deletingLastPathComponent) && left[$0] == nil })
+            }
+            #expect(Set(results.operations.filter { $0.type == .info }.map(\.relativePath)) == shown)
+            if !shown.isEmpty { try tc.event("showed more of the right") }
+
+            let types = Set(results.operations.map(\.type.description))
+            if types.contains("+") { try tc.event("copied") }
+            if types.contains("^") { try tc.event("updated") }
+            if types.contains("-") { try tc.event("deleted") }
+            if case .twoWay = mode, expected.left != expected.right { try tc.event("skipped a difference") }
+        }
+    }
+
+    /// The tree keyed by the name the volume knows each file by. One side can't hold two
+    /// names the volume treats as one, so no file is lost.
+    static func folded(_ tree: Trees.Tree) -> Trees.Tree {
+        Dictionary(uniqueKeysWithValues: tree.map { (Trees.key($0.key), $0.value) })
+    }
+
+    static func folded(_ dates: [String: Date]) -> [String: Date] {
+        Dictionary(uniqueKeysWithValues: dates.map { (Trees.key($0.key), $0.value) })
+    }
+
+    /// With names that differ only in case and files where the other side has a folder,
+    /// sync can't always finish, but it never loses what its mode keeps. The left never
+    /// changes in one-way. One-way without deletions keeps every right file, as it was or
+    /// as the left's file at that path. Two-way keeps every file on both sides, each as it
+    /// was or as the other side's file at that path, as the strategy allows. When sync
+    /// reports no failure it finished: one-way left the left's files on the right, and
+    /// two-way left every file on both sides.
+    @Test(.hegel(testCases: 300))
+    func syncNeverLosesWhatItsModeKeeps() async throws {
+        let reach =
+            ["file facing a folder", "failed", "finished"]
+            + (Trees.caseInsensitive ? ["names differ only in case"] : [])
+        try await property(
+            examples: [
+                // Both copies replaced the other side's file, so the right's `2` was gone
+                [
+                    "trees": Trees.Pair(left: ["A": "1"], right: ["a": "2"]), "mode": Mode.twoWay(.skip),
+                    "leftDates": [String: Date](), "rightDates": [String: Date](),
+                ],
+                // The update replaced the right's folder `a`, and `a/b` in it
+                [
+                    "trees": Trees.Pair(left: ["a": "1"], right: ["a/b": "2"]), "mode": Mode.oneWay(deletions: false),
+                    "leftDates": [String: Date](), "rightDates": [String: Date](),
+                ],
+            ],
+            reaching: reach
+        ) { tc in
+            let trees = try tc.draw(Trees.pair(clashes: true), named: "trees")
+            let mode = try tc.draw(Self.mode, named: "mode")
+            let setup = try Self.setUp(trees, tc)
+            defer { setup.remove() }
+
+            let results = await Self.sync(setup, mode, ignore: Ignore(patterns: []))
+            let left = Self.folded(try Trees.read(setup.left))
+            let right = Self.folded(try Trees.read(setup.right))
+            let leftBefore = Self.folded(setup.leftTree)
+            let rightBefore = Self.folded(setup.rightTree)
+            tc.note("after: left \(left.sorted { $0.key < $1.key }), right \(right.sorted { $0.key < $1.key })")
+            tc.note("failures: \(results.failedOperations.map { "\($0.operation.relativePath): \($0.error)" })")
+
+            switch mode {
+                case .oneWay(let deletions):
+                    #expect(left == leftBefore)
+                    if deletions {
+                        for (path, content) in right {
+                            #expect(content == rightBefore[path] || content == leftBefore[path], "\(path)")
+                        }
+                    } else {
+                        for (path, content) in rightBefore {
+                            #expect(right[path] == content || right[path] == leftBefore[path], "\(path)")
+                        }
+                    }
+                    if results.failed == 0 {
+                        #expect(leftBefore.allSatisfy { right[$0.key] == $0.value })
+                    }
+
+
+                case .twoWay(let resolution):
+                    let leftDates = Self.folded(setup.leftDates)
+                    let rightDates = Self.folded(setup.rightDates)
+                    for (path, content) in leftBefore {
+                        let now = left[path]
+                        #expect(now == content || now == rightBefore[path], "\(path)")
+                        if now != content {
+                            #expect(resolution == .keepRight || resolution == .keepNewest, "\(path)")
+                            #expect(resolution != .keepNewest || rightDates[path]! > leftDates[path]!, "\(path)")
+                        }
+                    }
+                    for (path, content) in rightBefore {
+                        let now = right[path]
+                        #expect(now == content || now == leftBefore[path], "\(path)")
+                        if now != content {
+                            #expect(resolution == .keepLeft || resolution == .keepNewest, "\(path)")
+                            #expect(resolution != .keepNewest || leftDates[path]! > rightDates[path]!, "\(path)")
+                        }
+                    }
+                    if results.failed == 0 {
+                        #expect(Set(left.keys) == Set(right.keys))
+                    }
+            }
+
+            let leftNames = Set(setup.leftTree.keys)
+            let rightNames = Set(setup.rightTree.keys)
+            if leftNames.contains(where: { name in rightNames.contains { $0 != name && Trees.key($0) == Trees.key(name) } }) {
+                try tc.event("names differ only in case")
+            }
+            if leftBefore.keys.contains(where: { name in
+                rightBefore.keys.contains { $0.hasPrefix(name + "/") || name.hasPrefix($0 + "/") }
+            }) {
+                try tc.event("file facing a folder")
+            }
+            try tc.event(results.failed == 0 ? "finished" : "failed")
+        }
+    }
+
+    /// A mirror can delete whatever is in its way, so it always finishes, whatever the right
+    /// holds: one-way sync with deletions reports no failure, and leaves the right with the
+    /// left's files by the left's names and no folder the left does not have. No ignore
+    /// pattern is drawn, because an ignored right file is kept and can stand where a left
+    /// file goes.
+    @Test(.hegel(testCases: 300))
+    func mirrorsAlwaysFinish() async throws {
+        try await property(
+            examples: [
+                // A file renamed only in case: the copy replaced `a`, then the deletion of `a` deleted it
+                [
+                    "trees": Trees.Pair(left: ["A": "1"], right: ["a": "2"]),
+                    "leftDates": [String: Date](), "rightDates": [String: Date](),
+                ],
+                // The mirror left the emptied folder `a/b`, and `a` could not take its place
+                [
+                    "trees": Trees.Pair(left: ["a": "1"], right: ["a/a": "2", "a/b/a": "2"]),
+                    "leftDates": [String: Date](), "rightDates": [String: Date](),
+                ],
+                // A folder renamed only in case kept its old name, so every mirror copied it again
+                [
+                    "trees": Trees.Pair(left: ["A/a": "1"], right: ["a/a": "1"]),
+                    "leftDates": [String: Date](), "rightDates": [String: Date](),
+                ],
+            ],
+            reaching: ["file facing a folder"] + (Trees.caseInsensitive ? ["names differ only in case"] : [])
+        ) { tc in
+            let trees = try tc.draw(Trees.pair(clashes: true), named: "trees")
+            let setup = try Self.setUp(trees, tc)
+            defer { setup.remove() }
+
+            let results = await Self.sync(setup, .oneWay(deletions: true), ignore: Ignore(patterns: []))
+
+            #expect(results.failed == 0, "\(results.failedOperations.map { "\($0.operation.relativePath): \($0.error)" })")
+            #expect(try Trees.read(setup.right) == setup.leftTree)
+            #expect(try Trees.folders(setup.right) == Trees.folders(setup.left))
+
+            let leftNames = Set(setup.leftTree.keys)
+            let rightNames = Set(setup.rightTree.keys)
+            if leftNames.contains(where: { name in rightNames.contains { $0 != name && Trees.key($0) == Trees.key(name) } }) {
+                try tc.event("names differ only in case")
+            }
+            if leftNames.contains(where: { name in
+                rightNames.contains { Trees.key($0).hasPrefix(Trees.key(name) + "/") || Trees.key(name).hasPrefix(Trees.key($0) + "/") }
+            }) {
+                try tc.event("file facing a folder")
+            }
+        }
+    }
+
+    /// Sync refuses two directories when one is inside the other, also through a symbolic
+    /// link, and changes nothing: each side's files would also be the other's, so a mirror
+    /// into the folder holding the source would delete the source.
+    @Test(.hegel(testCases: 200))
+    func nestedDirectoriesAreRefused() async throws {
+        try await property(reaching: ["source inside", "through a link"]) { tc in
+            let outer = try tc.draw(Trees.pair(clashes: false), named: "outer")
+            let inner = try tc.draw(Trees.pair(clashes: false), named: "inner")
+            let mode = try tc.draw(Self.mode, named: "mode")
+            let sourceInside = try tc.draw(.bool(), named: "sourceInside")
+            let throughLink = try tc.draw(.bool(), named: "throughLink")
+            // `a` can already hold the outer tree's files, unless the outer tree has a file there
+            let folder = try tc.draw(
+                .element(of: ["n", "n/m"] + (outer.left.keys.contains("a") ? [] : ["a"])), named: "folder")
+
+            let outerDirectory = try Trees.write(outer.left)
+            let innerDirectory = outerDirectory.appendingPathComponent(folder)
+            try FileManager.default.createDirectory(at: innerDirectory, withIntermediateDirectories: true)
+            // Inner files where the outer tree has a file or a folder are left out
+            for (path, content) in inner.left {
+                let url = innerDirectory.appendingPathComponent(path)
+                guard (try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
+                    !FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
+                else {
+                    continue
+                }
+                try Data(content.utf8).write(to: url)
+            }
+            let link = FileManager.default.temporaryDirectory.appendingPathComponent("link-\(UUID().uuidString)")
+            defer {
+                try? FileManager.default.removeItem(at: outerDirectory)
+                try? FileManager.default.removeItem(at: link)
+            }
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: innerDirectory)
+            let innerPath = (throughLink ? link : innerDirectory).path(percentEncoded: false)
+            let outerPath = outerDirectory.path(percentEncoded: false)
+            let before = try Trees.read(outerDirectory)
+
+            let results = await TestHelpers.collect(
+                await directorySync(
+                    left: sourceInside ? innerPath : outerPath, right: sourceInside ? outerPath : innerPath,
+                    mode: mode.syncMode, deletions: mode.deletions, ignore: Ignore(patterns: [])))
+
+            #expect(results.failed == 1 && results.count == 1)
+            if case .failure(let failure) = results.first,
+                case .nestedDirectories(let reportedInner, let reportedOuter) = failure.error as? DirectorySyncError
+            {
+                #expect(reportedInner == innerPath && reportedOuter == outerPath)
+            } else {
+                Issue.record("not refused as nested: \(results)")
+            }
+            #expect(try Trees.read(outerDirectory) == before)
+            if sourceInside { try tc.event("source inside") }
+            if throughLink { try tc.event("through a link") }
+        }
+    }
+
+    /// A copy of 10 MiB or more reports its progress as successes for the same operation, the
+    /// bytes so far rising to the file's size, and still counts as one operation: a copy
+    /// of exactly 10 MiB once counted twice.
+    @Test(.hegel(testCases: 6))
+    func largeCopiesCountOnce() async throws {
+        let chunk = 10 * 1024 * 1024
+        try await property(reaching: ["reported progress"]) { tc in
+            let sizes = try tc.draw(
+                .array(of: .element(of: [0, 1, chunk - 1, chunk, 2 * chunk + 1]), count: 1...2), named: "sizes")
+            let left = try TestHelpers.createTestDirectory(files: [:])
+            let right = try TestHelpers.createTestDirectory(files: [:])
+            defer {
+                try? TestHelpers.cleanupTestDirectory(left)
+                try? TestHelpers.cleanupTestDirectory(right)
+            }
+            for (index, size) in sizes.enumerated() {
+                try Data(repeating: UInt8(index), count: size).write(to: left.appendingPathComponent("\(index)"))
+            }
+
+            let results = await TestHelpers.collect(
+                await directorySync(
+                    left: left.path(percentEncoded: false), right: right.path(percentEncoded: false),
+                    mode: .oneWay, ignore: Ignore(patterns: [])))
+
+            #expect(results.succeeded == sizes.count)
+            #expect(results.failed == 0)
+            #expect(results.operations.count == sizes.count)
+            for (index, size) in sizes.enumerated() {
+                let reports = results.compactMap { result -> Int64? in
+                    guard case .success(let success) = result, success.operation.relativePath == "\(index)" else {
+                        return nil
+                    }
+                    return success.bytesTransferred
+                }
+                #expect(reports.last == Int64(size))
+                #expect(zip(reports, reports.dropFirst()).allSatisfy { $0 <= $1 })
+                if reports.count > 1 { try tc.event("reported progress") }
+            }
+        }
+    }
+
+    /// Two-way sync with fuzzy matching resolves each pair the comparison makes between the
+    /// pair's own two files, so each side keeps its own names, and copies every unpaired file
+    /// across under its own name.
+    @Test(.hegel(testCases: 200))
+    func fuzzyTwoWaySyncKeepsEachSidesNames() async throws {
+        try await property(reaching: ["resolved a pair"]) { tc in
+            let trees = try tc.draw(DirectoryDifferenceProperties.similarTrees, named: "trees")
+            let resolution = try tc.draw(
+                .element(of: [ConflictResolution.keepLeft, .keepRight, .skip, .keepNewest]), named: "resolution")
+            let precision = try tc.draw(.element(of: [0.5, 0.8, 0.9]), named: "matchPrecision")
+            let tolerance = try tc.draw(.element(of: [0.0, 0.5]), named: "sizeTolerance")
+            let setup = try Self.setUp(trees, tc)
+            defer { setup.remove() }
+            let leftPath = setup.left.path(percentEncoded: false)
+            let rightPath = setup.right.path(percentEncoded: false)
+            let ignore = Ignore(patterns: [])
+
+            let diff = try await directoryDifference(
+                left: leftPath, right: rightPath, includeOnlyInRight: .all, ignore: ignore,
+                matchPrecision: precision, sizeTolerance: tolerance
+            ).get()
+            let results = await TestHelpers.collect(
+                await directorySync(
+                    left: leftPath, right: rightPath, mode: .twoWay(conflictResolution: resolution),
+                    ignore: ignore, matchPrecision: precision, sizeTolerance: tolerance))
+
+            var left = setup.leftTree
+            var right = setup.rightTree
+            for path in diff.onlyInLeft { right[path] = setup.leftTree[path] }
+            for path in diff.onlyInRight { left[path] = setup.rightTree[path] }
+            for path in diff.modified {
+                let other = diff.rightPath(for: path)
+                let leftWins: Bool? =
+                    switch resolution {
+                        case .keepLeft: true
+                        case .keepRight: false
+                        case .skip: nil
+                        case .keepNewest:
+                            setup.leftDates[path] == setup.rightDates[other]
+                                ? nil : setup.leftDates[path]! > setup.rightDates[other]!
+                    }
+                if leftWins == true { right[other] = setup.leftTree[path] }
+                if leftWins == false { left[path] = setup.rightTree[other] }
+            }
+            #expect(results.failed == 0)
+            #expect(try Trees.read(setup.left) == left)
+            #expect(try Trees.read(setup.right) == right)
+            if diff.modified.contains(where: { diff.matches[$0] != nil }) { try tc.event("resolved a pair") }
+        }
+    }
+
+    /// A dry run changes nothing on either side, not even a folder, and plans the operations
+    /// a real run on the same trees performs, in the order it performs them.
+    @Test(.hegel(testCases: 200))
+    func dryRunsChangeNothingAndPlanTheRealRun() async throws {
+        try await property(reaching: ["planned something"]) { tc in
+            let trees = try tc.draw(Trees.pair(clashes: false), named: "trees")
+            let mode = try tc.draw(Self.mode, named: "mode")
+            let ignore = Ignore(patterns: [])
+            let dry = try Self.setUp(trees, tc)
+            let real = try Self.write(trees, leftDates: dry.leftDates, rightDates: dry.rightDates)
+            defer {
+                dry.remove()
+                real.remove()
+            }
+
+            let foldersBefore = (try Trees.folders(dry.left), try Trees.folders(dry.right))
+            let planned = await Self.sync(dry, mode, ignore: ignore, dryRun: true)
+            let performed = await Self.sync(real, mode, ignore: ignore)
+            #expect(try Trees.folders(dry.left) == foldersBefore.0)
+            #expect(try Trees.folders(dry.right) == foldersBefore.1)
+
+            #expect(try Trees.read(dry.left) == dry.leftTree)
+            #expect(try Trees.read(dry.right) == dry.rightTree)
+            func summary(_ results: [OperationResult], _ setup: Setup) -> [String] {
+                let leftBase = setup.left.path(percentEncoded: false)
+                return results.operations.map { operation in
+                    let direction = operation.left.map { $0.hasPrefix(leftBase) ? "->" : "<-" } ?? "x"
+                    return "\(operation.type) \(direction) \(operation.relativePath)"
+                }
+            }
+            #expect(summary(planned, dry) == summary(performed, real))
+            if !planned.isEmpty { try tc.event("planned something") }
+        }
     }
 }

@@ -5,7 +5,9 @@ import Foundation
 enum TrackFileName {
     /// Leaves room for an extension and a " (2)" suffix within the 255-byte name limit
     private static let maxStemBytes = 240
-    private static let reserved: Set<Character> = ["/", "\\", ":", "*", "?", "\"", "<", ">", "|"]
+    private static let reserved: Set<Unicode.Scalar> = [
+        "/", "\\", ":", "*", "?", "\"", "<", ">", "|",
+    ]
 
     /// Digits to pad track numbers to: two, or more for a sheet with 100 tracks or more
     static func numberWidth(_ numbers: [Int]) -> Int {
@@ -52,17 +54,22 @@ enum TrackFileName {
     }
 
     /// Replaces characters that file systems reject or that split paths, then trims what
-    /// Finder and Windows strip anyway
+    /// Finder and Windows strip anyway: whitespace at either end, and dots at the end, in
+    /// any mix with the whitespace
     static func sanitized(_ name: String, maxBytes: Int = maxStemBytes) -> String {
-        let trimmed = prefix(String(name.lazy.map(safeCharacter)), maxBytes: maxBytes)
-            .trimmingWhitespace()
-        let end = trimmed.lastIndex { $0 != "." }.map(trimmed.index(after:)) ?? trimmed.startIndex
-        return trimmed[..<end].isEmpty ? "_" : String(trimmed[..<end])
+        let safe = prefix(String(name.lazy.map(safeCharacter)), maxBytes: maxBytes)
+        let end = safe.lastIndex { $0 != "." && !$0.isWhitespace }.map(safe.index(after:))
+        let trimmed = safe[..<(end ?? safe.startIndex)].trimmingWhitespace()
+        return trimmed.isEmpty ? "_" : String(trimmed)
     }
 
+    /// Checked a scalar at a time: a reserved character followed by a combining accent is one
+    /// `Character`, and still splits a path
     private static func safeCharacter(_ character: Character) -> Character {
-        let isControl = character.unicodeScalars.contains(where: isControl)
-        return reserved.contains(character) || isControl ? "_" : character
+        let isUnsafe = character.unicodeScalars.contains { scalar in
+            reserved.contains(scalar) || isControl(scalar)
+        }
+        return isUnsafe ? "_" : character
     }
 
     /// The characters `CharacterSet.controlCharacters` holds, general categories Cc and Cf,

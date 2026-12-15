@@ -1,5 +1,6 @@
 import FP
 import Foundation
+import HegelTesting
 import Testing
 
 @testable import FilesKit
@@ -205,5 +206,208 @@ struct CueTrackPlanTests {
         let directory = try TestHelpers.createTestDirectory(files: files)
         let cuePath = directory.appendingPathComponent("album.cue").path(percentEncoded: false)
         return (try CueSheet.parse(text).get(), cuePath, directory)
+    }
+}
+
+// MARK: - Properties
+
+/// `CueSheet.plan` against its documented layout: a track runs from its INDEX 01 to the next
+/// track's INDEX 01 in the same file, or to the end of its file; the first track of each file
+/// starts at the beginning of the file, so no audio is dropped; names never collide.
+@Suite("Cue track planning properties", .hegel)
+struct CueTrackPlanProperties {
+    static let audioFiles = ["a.flac", "b.wav", "c.AIFF", "d.ape", "e.wv", "f.aif"]
+
+    struct Layout: Sendable, CustomStringConvertible {
+        var files: [String]
+        /// Per track: its number, the file its INDEX 01 is in and when, its INDEX 00, title
+        /// and performer
+        var tracks: [TrackLayout]
+        var albumPerformer: String?
+
+        var description: String {
+            "files: \(files), performer: \(albumPerformer.debugDescription)\n"
+                + tracks.map { "  \($0)" }.joined(separator: "\n")
+        }
+
+        var sheet: CueSheet {
+            var sheet = CueSheet()
+            sheet.title = "Album"
+            sheet.performer = albumPerformer
+            sheet.files = files
+            sheet.tracks = tracks.map { layout in
+                var track = CueSheet.Track(number: layout.number)
+                track.title = layout.title
+                track.performer = layout.performer
+                if let start = layout.start {
+                    track.indexes[1] = CueSheet.Position(file: layout.file, time: CueTime(frames: start))
+                    if let pregap = layout.pregap {
+                        track.indexes[0] = CueSheet.Position(file: layout.file, time: CueTime(frames: pregap))
+                    }
+                }
+                return track
+            }
+            return sheet
+        }
+    }
+
+    struct TrackLayout: Sendable, CustomStringConvertible {
+        var number: Int
+        var file: Int
+        var start: Int?
+        var pregap: Int?
+        var title: String?
+        var performer: String?
+
+        var description: String {
+            "TRACK \(number) file \(file) start \(start.map(String.init) ?? "none") pregap \(pregap.map(String.init) ?? "none") title \(title.debugDescription) performer \(performer.debugDescription)"
+        }
+    }
+
+    /// Layouts whose files each hold a run of tracks. `ordered` keeps every start after the one
+    /// before it in the same file; otherwise starts can tie or go back, and some go missing.
+    static func layout(ordered: Bool) -> Gen<Layout> {
+        Gen { tc in
+            let fileCount = try tc.draw(.int(in: 1...3))
+            let files = Array(try tc.draw(.element(of: [audioFiles, audioFiles.reversed()])).prefix(fileCount))
+            let missingRate = ordered ? 0 : try tc.draw(.element(of: [0.0, 0.2]))
+            var tracks: [TrackLayout] = []
+            for file in files.indices {
+                var time = try tc.draw(.oneOf(.just(0), .int(in: 0...10_000)))
+                for _ in 0..<(try tc.draw(.int(in: 0...4))) {
+                    let gap = ordered ? try tc.draw(.int(in: 1...20_000)) : try tc.draw(.int(in: -2...20_000))
+                    time = max(0, time + gap)
+                    let missing = try tc.draw(.bool(probability: missingRate))
+                    tracks.append(
+                        TrackLayout(
+                            number: try tc.draw(.oneOf(.just(tracks.count + 1), .int(in: 0...120))),
+                            file: file,
+                            start: missing ? nil : time,
+                            pregap: try tc.draw(.optional(.int(in: 0...time))),
+                            title: try tc.draw(.optional(.element(of: ["Song", "song", "SONG", "Intro", "", "a/b", "..."]))),
+                            performer: try tc.draw(.optional(.element(of: ["Band", "Guest"])))))
+                }
+            }
+            let albumPerformer = try tc.draw(.optional(.element(of: ["Band", "Guest"])))
+            return Layout(files: files, tracks: tracks, albumPerformer: albumPerformer)
+        }
+    }
+
+    /// Plans the sheet with its audio files present, empty, next to the cue sheet
+    static func plan(_ layout: Layout) throws -> (result: Result<[CueTrack], CueSheetError>, directory: String) {
+        let directory = try TestHelpers.createTestDirectory(files: Dictionary(uniqueKeysWithValues: layout.files.map { ($0, "") }))
+        let path = directory.path(percentEncoded: false)
+        return (layout.sheet.plan(cuePath: (path as NSString).appendingPathComponent("album.cue")), path)
+    }
+
+    /// Every track of an ordered sheet becomes one cut, in order; within each file the cuts
+    /// tile the audio: the first starts at 0, each ends where the next starts, and the last
+    /// runs to the end of the file.
+    @Test(.hegel(testCases: 300))
+    func tracksTileEachFile() throws {
+        try property(reaching: ["several tracks in a file", "a file whose first track starts late"]) { tc in
+            let layout = try tc.draw(Self.layout(ordered: true), named: "layout")
+            let (result, directory) = try Self.plan(layout)
+            defer { try? FileManager.default.removeItem(atPath: directory) }
+
+            guard !layout.tracks.isEmpty else {
+                #expect(result == .failure(.noTracks))
+                return
+            }
+            let cuts = try #require(try? result.get(), "\(result)")
+            #expect(cuts.map(\.number) == layout.tracks.map(\.number))
+            for file in layout.files.indices {
+                let inFile = zip(layout.tracks, cuts).filter { $0.0.file == file }.map(\.1)
+                guard let first = inFile.first, let last = inFile.last else {
+                    continue
+                }
+                #expect(first.start == .zero)
+                #expect(last.end == nil)
+                for (cut, next) in zip(inFile, inFile.dropFirst()) {
+                    #expect(cut.end == next.start)
+                }
+                #expect(inFile.allSatisfy { $0.source == (directory as NSString).appendingPathComponent(layout.files[file]) })
+                if inFile.count > 1 { try tc.event("several tracks in a file") }
+                if layout.tracks.first(where: { $0.file == file })?.start != 0 {
+                    try tc.event("a file whose first track starts late")
+                }
+            }
+            // The others start at their INDEX 01
+            for index in layout.tracks.indices.dropFirst()
+            where layout.tracks[index - 1].file == layout.tracks[index].file {
+                #expect(cuts[index].start == CueTime(frames: layout.tracks[index].start ?? -1))
+            }
+        }
+    }
+
+    /// Cut file names never collide ignoring case, carry the track number and the output
+    /// extension of their source, and hold no slash; tags carry the track's and album's
+    /// metadata.
+    @Test(.hegel(testCases: 300))
+    func namesAndTagsFollowTheTracks() throws {
+        try property(reaching: ["a repeated title"]) { tc in
+            let layout = try tc.draw(Self.layout(ordered: true), named: "layout")
+            try tc.assume(!layout.tracks.isEmpty)
+            let (result, directory) = try Self.plan(layout)
+            defer { try? FileManager.default.removeItem(atPath: directory) }
+            let cuts = try #require(try? result.get(), "\(result)")
+
+            #expect(Set(cuts.map { $0.fileName.lowercased() }).count == cuts.count)
+            for (track, cut) in zip(layout.tracks, cuts) {
+                let source = layout.files[track.file].lowercased()
+                let output = ["ape", "wv"].contains((source as NSString).pathExtension) ? "flac" : (source as NSString).pathExtension
+                #expect((cut.fileName.lowercased() as NSString).pathExtension == output, "\(cut.fileName)")
+                #expect(!cut.fileName.contains("/"))
+                #expect(cut.tags.trackNumber == track.number)
+                #expect(cut.tags.trackTotal == layout.tracks.count)
+                #expect(cut.tags.title == track.title)
+                #expect(cut.tags.artist == (track.performer ?? layout.albumPerformer))
+                #expect(cut.tags.albumArtist == layout.albumPerformer)
+                #expect(cut.tags.album == "Album")
+            }
+            let titles = layout.tracks.compactMap { $0.title?.lowercased() }
+            if Set(titles).count < titles.count { try tc.event("a repeated title") }
+        }
+    }
+
+    /// A sheet with a track that has no INDEX 01, or that starts no later than the track before
+    /// it in the same file, is rejected, naming the first such track.
+    @Test(.hegel(testCases: 300))
+    func misorderedOrUnstartedTracksAreRejected() throws {
+        try property(reaching: ["missing start", "out of order", "planned"]) { tc in
+            let layout = try tc.draw(Self.layout(ordered: false), named: "layout")
+            try tc.assume(!layout.tracks.isEmpty)
+            let (result, directory) = try Self.plan(layout)
+            defer { try? FileManager.default.removeItem(atPath: directory) }
+
+            var expected: CueSheetError?
+            for (index, track) in layout.tracks.enumerated() {
+                guard let start = track.start else {
+                    expected = .missingStart(track: track.number)
+                    break
+                }
+                if index + 1 < layout.tracks.count, let next = layout.tracks[index + 1].start,
+                    layout.tracks[index + 1].file == track.file, next <= start
+                {
+                    expected = .tracksOutOfOrder(track: layout.tracks[index + 1].number)
+                    break
+                }
+            }
+            switch (expected, result) {
+                case (let error?, .failure(let actual)):
+                    #expect(actual == error)
+                    if case .missingStart = error {
+                        try tc.event("missing start")
+                    } else {
+                        try tc.event("out of order")
+                    }
+                case (let error?, .success):
+                    Issue.record("planned a sheet that should fail with \(error)")
+                case (nil, .failure(let error)):
+                    Issue.record("planning failed: \(error)")
+                case (nil, .success):
+                    try tc.event("planned")
+            }
+        }
     }
 }

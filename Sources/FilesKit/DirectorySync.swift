@@ -75,9 +75,12 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
     case invalidDirectory(String)
     case accessDenied(String)
     case operationFailed(String)
+    /// One directory is inside the other, so each side's files are also the other's
+    case nestedDirectories(String, String)
 
     public var errorDescription: String? {
         switch self {
+            case .nestedDirectories(let inner, let outer): "\(inner) is inside \(outer)"
             case .invalidDirectory(let path): "Invalid directory: \(path)"
             case .accessDenied(let message): "Access denied: \(message)"
             case .operationFailed(let message): "Operation failed: \(message)"
@@ -107,7 +110,9 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
 ///   - ignore: Optional ignore patterns to skip certain files (default: nil, will auto-load from .filesignore files)
 ///   - sizeTolerance: Maximum allowed file size difference ratio for fuzzy-matched files (0.0 to 1.0, default: 0.0)
 ///   - concurrentReads: How many pairs of files are read and compared at once, at least 1 (default: `defaultConcurrentReads`)
-/// - Returns: An AsyncStream that yields OperationResult for each completed operation
+/// - Returns: An AsyncStream that yields OperationResult for each completed operation. A
+///   copy of 10 MiB or more also yields successes along the way, with the
+///   bytes copied so far; the `Array` helpers count only each operation's last result.
 /// - Note: If directory validation fails, the stream will yield a single initialization error and finish
 public func directorySync(
     left leftPath: String,
@@ -129,6 +134,16 @@ public func directorySync(
             case .twoWay:
                 .all
         }
+
+    // A side inside the other is also a folder of the other: a mirror into the folder that
+    // holds the source deletes the source, and a sync into a folder of the source copies the
+    // destination into itself on every run
+    if let (inner, outer) = nested(leftPath, rightPath) {
+        return .fastFail(
+            on: FileOperation.compareOperation(
+                leftPath: leftPath, rightPath: rightPath, error: "\(inner) is inside \(outer)"),
+            with: DirectorySyncError.nestedDirectories(inner, outer))
+    }
 
     let diffResult = await directoryDifference(
         left: leftPath,
@@ -209,6 +224,26 @@ public func directorySync(
     return executeFileOperationsStream(operations)
 }
 
+/// The two paths as inner and outer when one directory is inside the other, after
+/// resolving symbolic links
+private func nested(_ left: String, _ right: String) -> (inner: String, outer: String)? {
+    let resolve = { (path: String) in
+        URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().pathComponents
+    }
+    let (leftComponents, rightComponents) = (resolve(left), resolve(right))
+    if leftComponents.count > rightComponents.count,
+        leftComponents.starts(with: rightComponents)
+    {
+        return (left, right)
+    }
+    if rightComponents.count > leftComponents.count,
+        rightComponents.starts(with: leftComponents)
+    {
+        return (right, left)
+    }
+    return nil
+}
+
 /// Plans sync operations based on the directory difference and sync mode
 private func planFileOperations(
     diff: DirectoryDifference,
@@ -286,7 +321,11 @@ private func planOneWaySync(
         )
     }
 
-    return (copyOps + deleteOps + updateOps).sorted { $0.relativePath < $1.relativePath }
+    // Deletions go first. On a case-insensitive volume a file renamed only in case on the
+    // left is a copy of `A` and a deletion of `a`, and both name the same file on the right:
+    // deleting after the copy would delete the copy.
+    let byPath: (FileOperation, FileOperation) -> Bool = { $0.relativePath < $1.relativePath }
+    return deleteOps.sorted(by: byPath) + (copyOps + updateOps).sorted(by: byPath)
 }
 
 /// Plans two-way sync operations with conflict resolution
@@ -503,7 +542,9 @@ private func copyOperation(
 
     fileAttributes(at: left)
         .flatMap { attributes in
-            copyIntoPlace(left, to: operation.right, attributes) { bytesCopied in
+            copyIntoPlace(
+                left, to: operation.right, replacingFile: operation.type == .update, attributes
+            ) { bytesCopied in
                 continuation.success(operation: operation, bytesTransferred: bytesCopied)
             }
             .map { attributes.size }
@@ -515,20 +556,38 @@ private func copyOperation(
 }
 
 /// Copies next to the destination first and moves the copy into place, so a failed or
-/// interrupted copy never touches an existing file
+/// interrupted copy never touches an existing file.
+///
+/// A copy was planned for a path with nothing at it, so it never replaces an item: on a
+/// case-insensitive volume the path can name a file whose name differs only in case, and
+/// replacing that file would lose it. An update replaces the file it compared, never a
+/// folder. Both can replace an empty folder, which holds nothing to lose.
 private func copyIntoPlace(
     _ source: String,
     to destination: String,
+    replacingFile: Bool,
     _ attributes: FileAttributes,
     onProgress: (Int64) -> Void
 ) -> Result<Void, FileSystemError> {
+    // rmdir removes a folder only when it is empty
+    _ = rmdir(destination)
+    if replacingFile ? directoryExists(at: destination) : fileExists(at: destination) {
+        return .failure(
+            FileSystemError(
+                operation: .copy, path: source, destination: destination,
+                reason: replacingFile ? .isADirectory : .alreadyExists))
+    }
     let directory = URL(fileURLWithPath: destination).deletingLastPathComponent()
         .path(percentEncoded: false)
     let withTemporaryFile = temporaryFile(nextTo: destination)
     return createDirectory(at: directory).flatMap { _ in
         withTemporaryFile { temporary in
             copyFile(source, to: temporary, attributes, onProgress: onProgress)
-                .flatMap { _ in moveReplacingItem(at: temporary, to: destination) }
+                .flatMap { _ in
+                    replacingFile
+                        ? moveReplacingItem(at: temporary, to: destination)
+                        : moveItem(at: temporary, to: destination)
+                }
         }
     }
 }
@@ -549,9 +608,22 @@ private func copyFile(
     .flatMap { _ in setFileAttributes(attributes, at: destination) }
 }
 
+/// Deletes the file, then each folder above it that the deletion left empty, up to the
+/// right directory itself. The right then holds no folder the left does not, so a left
+/// file can take the place of a right folder that the deletions emptied.
 private func deleteOperation(for operation: FileOperation) -> OperationResult {
     removeItemIfPresent(at: operation.right)
-        .map { OperationSuccess(operation: operation, bytesTransferred: 0) }
+        .map {
+            var folder = URL(fileURLWithPath: operation.right)
+            for _ in 1..<max(1, operation.relativePath.split(separator: "/").count) {
+                folder.deleteLastPathComponent()
+                // rmdir removes a folder only when it is empty
+                guard rmdir(folder.path(percentEncoded: false)) == 0 else {
+                    break
+                }
+            }
+            return OperationSuccess(operation: operation, bytesTransferred: 0)
+        }
         .mapError { OperationError(operation: operation, error: $0) }
 }
 

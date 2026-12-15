@@ -1,4 +1,5 @@
 import Foundation
+import HegelTesting
 import Testing
 
 @testable import FilesKit
@@ -197,5 +198,127 @@ struct FuzzyPairTests {
             try TestHelpers.readFile(at: rightDir.appendingPathComponent("notes2.txt"))
                 == "left wins")
         #expect(!TestHelpers.fileExists(at: rightDir.appendingPathComponent("notes1.txt")))
+    }
+}
+
+// MARK: - Properties
+
+/// `findFuzzyMatches` against its contract: a one-to-one pairing of left and right files whose
+/// names are at least `threshold` alike, chosen best pair first. Names come from a small
+/// alphabet and a few folders, so close names, equal names in different folders and ties are
+/// common.
+@Suite("Fuzzy pairing properties", .hegel)
+struct FuzzyPairProperties {
+    static let path: Gen<String> = Hegel.zip(
+        Gen.element(of: ["", "a/", "b/", "a/b/"]),
+        Gen.oneOf(
+            Gen.string(of: .characters("ab-"), count: 0...6),
+            Gen.string(count: 0...10)
+        ),
+        Gen.element(of: ["", ".txt", ".mp3"])
+    )
+    .map { directory, stem, pathExtension in directory + stem.replacing("/", with: "_") + pathExtension }
+    .filter { !$0.isEmpty && !$0.hasSuffix("/") }
+
+    static let paths: Gen<Set<String>> = .set(of: path, count: 0...8)
+
+    static let threshold: Gen<Double> = .oneOf(
+        .element(of: [0.0, 0.5, 0.8, 1.0, 1.5, -1.0, .nan]),
+        .double(in: 0...1)
+    )
+
+    /// Each left file is paired with at most one right file and the other way round, only
+    /// with files it was given, and only when their names are at least `threshold` alike.
+    @Test(.hegel(testCases: 1_000))
+    func pairsAreOneToOneAndAboveTheThreshold() throws {
+        try property(reaching: ["paired files"]) { tc in
+            let left = try tc.draw(Self.paths, named: "left")
+            let right = try tc.draw(Self.paths, named: "right")
+            let threshold = try tc.draw(Self.threshold, named: "threshold")
+
+            let matches = findFuzzyMatches(leftFiles: left, rightFiles: right, threshold: threshold)
+
+            #expect(Set(matches.keys).isSubset(of: left))
+            #expect(Set(matches.values).isSubset(of: right))
+            #expect(Set(matches.values).count == matches.count)
+            for (leftFile, rightFile) in matches {
+                #expect(Self.similarity(leftFile, rightFile) >= threshold)
+            }
+            if !matches.isEmpty {
+                try tc.event("paired files")
+            }
+        }
+    }
+
+    /// Pairs are assigned best first, so no pair that was passed over ranks above what both
+    /// of its files got: neither file was paired, or each was paired with a better-ranked
+    /// match. Ranked by similarity, then same folder, then path. With nobody paired at all
+    /// this says every pair above the threshold was taken.
+    @Test(.hegel(testCases: 1_000))
+    func noPassedOverPairIsBetterForBothFiles() throws {
+        try property(reaching: ["a left file lost its best pair", "a file stayed unpaired"]) { tc in
+            let left = try tc.draw(Self.paths, named: "left")
+            let right = try tc.draw(Self.paths, named: "right")
+            let threshold = try tc.draw(Self.threshold, named: "threshold")
+
+            let matches = findFuzzyMatches(leftFiles: left, rightFiles: right, threshold: threshold)
+            let partner = Dictionary(uniqueKeysWithValues: matches.map { ($1, $0) })
+
+            for leftFile in left {
+                for rightFile in right where matches[leftFile] != rightFile {
+                    let rank = Self.rank(leftFile, rightFile)
+                    guard rank.similarity >= threshold else {
+                        continue
+                    }
+                    let leftPrefers = matches[leftFile].map { rank < Self.rank(leftFile, $0) } ?? true
+                    let rightPrefers = partner[rightFile].map { rank < Self.rank($0, rightFile) } ?? true
+                    #expect(
+                        !(leftPrefers && rightPrefers),
+                        "\(leftFile) and \(rightFile) rank above the pairs they got")
+                    if leftPrefers {
+                        try tc.event("a left file lost its best pair")
+                    }
+                }
+            }
+            if matches.count < min(left.count, right.count) {
+                try tc.event("a file stayed unpaired")
+            }
+        }
+    }
+
+    /// How good a pair is; smaller ranks first
+    struct Rank: Comparable {
+        let similarity: Double
+        let sameDirectory: Bool
+        let left: String
+        let right: String
+
+        static func < (a: Rank, b: Rank) -> Bool {
+            if a.similarity != b.similarity { return a.similarity > b.similarity }
+            if a.sameDirectory != b.sameDirectory { return a.sameDirectory }
+            if a.left != b.left { return a.left < b.left }
+            return a.right < b.right
+        }
+    }
+
+    static func rank(_ left: String, _ right: String) -> Rank {
+        Rank(
+            similarity: similarity(left, right),
+            sameDirectory: directory(left) == directory(right),
+            left: left, right: right)
+    }
+
+    /// Fuzzy matching compares file names only
+    static func similarity(_ left: String, _ right: String) -> Double {
+        stringSimilarity(name(left), name(right))
+    }
+
+    static func name(_ path: String) -> String {
+        path.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? path
+    }
+
+    static func directory(_ path: String) -> String {
+        path.split(separator: "/", omittingEmptySubsequences: false).dropLast()
+            .joined(separator: "/")
     }
 }

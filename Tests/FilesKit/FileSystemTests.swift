@@ -1,4 +1,5 @@
 import Foundation
+import HegelTesting
 import Testing
 
 @testable import FilesKit
@@ -259,5 +260,133 @@ extension Result {
             return nil
         }
         return error
+    }
+}
+
+// MARK: - Properties
+
+/// Comparing and copying file contents a chunk at a time against the bytes themselves, at
+/// sizes around the chunk sizes, where the last chunk is full, short or empty.
+@Suite("File contents properties", .hegel)
+struct FileContentsProperties {
+    static let comparisonChunk = 256 * 1024
+
+    /// Contents built from a short drawn pattern, so large sizes cost few choices
+    static func contents(sizes: [Int]) -> Gen<Data> {
+        Hegel.zip(
+            Gen.oneOf(Gen.element(of: sizes), Gen.int(in: 0...600)),
+            Gen.bytes(count: 1...8)
+        )
+        .map { size, pattern in Data((0..<size).map { pattern[$0 % pattern.count] }) }
+        .printed { data, printer in printer.text("<\(data.count) bytes, starting \(Array(data.prefix(8)))>") }
+    }
+
+    enum Change: Sendable, CustomStringConvertible {
+        case none
+        case flip(at: Int)
+        case cut(Int)
+        case extend(Int)
+
+        func apply(to data: Data) -> Data {
+            switch self {
+                case .none: return data
+                case .flip(let position):
+                    guard !data.isEmpty else { return data }
+                    var changed = data
+                    let index = changed.startIndex + position % changed.count
+                    changed[index] ^= 0x01
+                    return changed
+                case .cut(let count): return data.dropLast(count)
+                case .extend(let count): return data + Data(repeating: data.last ?? 0, count: count)
+            }
+        }
+
+        var description: String {
+            switch self {
+                case .none: "none"
+                case .flip(let position): "flip(at: \(position))"
+                case .cut(let count): "cut(\(count))"
+                case .extend(let count): "extend(\(count))"
+            }
+        }
+    }
+
+    /// Changes at chunk boundaries and at the ends; positions wrap around the size
+    static let change: Gen<Change> = .oneOf(
+        .just(.none),
+        Gen.oneOf(
+            Gen.element(of: [0, comparisonChunk - 1, comparisonChunk, comparisonChunk + 1, 2 * comparisonChunk - 1]),
+            Gen.int(in: 0...Int(UInt32.max))
+        ).map(Change.flip),
+        Gen.int(in: 1...3).map(Change.cut),
+        Gen.int(in: 1...3).map(Change.extend)
+    )
+
+    static func write(_ data: Data, named name: String, in directory: URL) throws -> String {
+        let path = directory.appendingPathComponent(name).path(percentEncoded: false)
+        try data.write(to: URL(filePath: path))
+        return path
+    }
+
+    /// Two files are equal exactly when their bytes are, whichever is compared first.
+    @Test(.hegel(testCases: 150))
+    func contentsAreEqualExactlyWhenTheBytesAre() throws {
+        try property(reaching: ["equal", "different", "past one chunk"]) { tc in
+            let chunk = Self.comparisonChunk
+            let left = try tc.draw(Self.contents(sizes: [0, 1, chunk - 1, chunk, chunk + 1, 2 * chunk]), named: "left")
+            let change = try tc.draw(Self.change, named: "change")
+            let right = change.apply(to: left)
+
+            let directory = try TestHelpers.createTestDirectory(files: [:])
+            defer { try? TestHelpers.cleanupTestDirectory(directory) }
+            let leftPath = try Self.write(left, named: "left", in: directory)
+            let rightPath = try Self.write(right, named: "right", in: directory)
+
+            #expect(fileContentsEqual(leftPath, rightPath) == .success(left == right))
+            #expect(fileContentsEqual(rightPath, leftPath) == .success(left == right))
+            try tc.event(left == right ? "equal" : "different")
+            if left.count > chunk { try tc.event("past one chunk") }
+        }
+    }
+
+    /// A copy holds the source's bytes; the count it returns is the size; progress only goes
+    /// up, never past the size, and ends at it.
+    @Test(.hegel(testCases: 100))
+    func copiesHoldTheSameBytes() throws {
+        try property(reaching: ["several chunks"]) { tc in
+            let chunk = copyChunkSize
+            let source = try tc.draw(Self.contents(sizes: [0, 1, chunk - 1, chunk, chunk + 1, 2 * chunk + 1]), named: "source")
+
+            let directory = try TestHelpers.createTestDirectory(files: [:])
+            defer { try? TestHelpers.cleanupTestDirectory(directory) }
+            let sourcePath = try Self.write(source, named: "source", in: directory)
+            let destination = directory.appendingPathComponent("copy").path(percentEncoded: false)
+
+            var progress: [Int64] = []
+            let copied = copyFileContents(from: sourcePath, to: destination) { progress.append($0) }
+
+            #expect(copied == .success(Int64(source.count)))
+            #expect(try Data(contentsOf: URL(filePath: destination)) == source)
+            #expect(zip(progress, progress.dropFirst()).allSatisfy { $0 < $1 }, "\(progress)")
+            #expect(progress.last == (source.isEmpty ? nil : Int64(source.count)), "\(progress)")
+            if progress.count > 1 { try tc.event("several chunks") }
+        }
+    }
+
+    /// Copying onto a path that is taken fails and leaves what is there alone.
+    @Test(.hegel(testCases: 100))
+    func copiesNeverReplaceAFile() throws {
+        try property { tc in
+            let source = try tc.draw(Self.contents(sizes: [0, 1, 100]), named: "source")
+            let existing = try tc.draw(Self.contents(sizes: [0, 1, 100]), named: "existing")
+
+            let directory = try TestHelpers.createTestDirectory(files: [:])
+            defer { try? TestHelpers.cleanupTestDirectory(directory) }
+            let sourcePath = try Self.write(source, named: "source", in: directory)
+            let destination = try Self.write(existing, named: "copy", in: directory)
+
+            #expect(throws: FileSystemError.self) { try copyFileContents(from: sourcePath, to: destination).get() }
+            #expect(try Data(contentsOf: URL(filePath: destination)) == existing)
+        }
     }
 }

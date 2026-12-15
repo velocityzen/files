@@ -1,4 +1,5 @@
 import Foundation
+import HegelTesting
 import Testing
 
 @testable import FilesKit
@@ -258,5 +259,85 @@ struct ConfigPrecedenceTests {
 
         let content = try TestHelpers.readFile(at: rightDir.appendingPathComponent("local.db"))
         #expect(content == "destination copy")
+    }
+}
+
+// MARK: - Properties
+
+/// The command line's options against what the README documents for them.
+@Suite("Command line properties", .hegel)
+struct CommandLineProperties {
+    /// Each documented strategy, and `left` and `right` for source and destination
+    static let strategies: [String: ConflictResolution] = [
+        "newest": .keepNewest, "source": .keepLeft, "destination": .keepRight, "skip": .skip,
+        "left": .keepLeft, "right": .keepRight,
+    ]
+
+    /// Every strategy name the README gives means that strategy, on the command line and in
+    /// a `.files`, and nothing else is a strategy.
+    @Test(.hegel(testCases: 500))
+    func conflictStrategiesParseByTheirNames() throws {
+        // The README's `--conflict-resolution source` was once rejected
+        try property(examples: [["name": "source"]], reaching: ["a strategy"]) { tc in
+            let name = try tc.draw(
+                .oneOf(.element(of: Array(Self.strategies.keys).sorted()), .string(of: .characters("a-z"), count: 0...12)),
+                named: "name")
+            let expected = Self.strategies[name]
+            let parsed = try? Files.SyncCommand.parse(["/a", "/b", "--two-way", "--conflict-resolution=\(name)"])
+
+            #expect(parsed?.conflictResolution?.toConflictResolution() == expected)
+            #expect((parsed != nil) == (expected != nil))
+            #expect(Files.ConflictResolutionOption(argument: name)?.toConflictResolution() == expected)
+            if expected != nil { try tc.event("a strategy") }
+        }
+    }
+
+    /// `--match-precision` and `--size-tolerance` take a value from 0.0 to 1.0, as the README
+    /// gives, in every command that has them, and nothing else.
+    @Test(.hegel(testCases: 500))
+    func fractionsAreFromZeroToOne() throws {
+        try property(reaching: ["accepted", "refused"]) { tc in
+            let command = try tc.draw(.element(of: ["compare", "cp", "sync"]), named: "command")
+            let option = try tc.draw(.element(of: ["--match-precision", "--size-tolerance"]), named: "option")
+            let value = try tc.draw(
+                .oneOf(Gen.double(in: -2...2), .element(of: [0, 1, -0.0, 1.0000001, .nan, .infinity, -.infinity])),
+                named: "value")
+            let arguments = ["/a", "/b", "\(option)=\(value)"]
+            let parsed: Bool =
+                switch command {
+                    case "compare": (try? Files.CompareCommand.parse(arguments)) != nil
+                    case "cp": (try? Files.CopyCommand.parse(arguments)) != nil
+                    default: (try? Files.SyncCommand.parse(arguments)) != nil
+                }
+
+            #expect(parsed == (0...1).contains(value), "\(command) \(option)=\(value)")
+            try tc.event(parsed ? "accepted" : "refused")
+        }
+    }
+
+    /// `--no-ignore` turns off `.filesignore` files, not the rule that `.files` and
+    /// `.filesignore` are never synced: a mirror once wrote the source's `.files` over the
+    /// destination's.
+    @Test
+    func noIgnoreStillKeepsTheDestinationSettings() async throws {
+        let leftDir = try TestHelpers.createTestDirectory(files: [
+            ".files": "verbose = false\n", ".filesignore": "x\n", "a.txt": "a",
+        ])
+        let rightDir = try TestHelpers.createTestDirectory(files: [
+            ".files": "deletions = true\n", ".filesignore": "y\n",
+        ])
+        defer {
+            try? TestHelpers.cleanupTestDirectory(leftDir)
+            try? TestHelpers.cleanupTestDirectory(rightDir)
+        }
+
+        var command = try Files.SyncCommand.parse([
+            leftDir.path(percentEncoded: false), rightDir.path(percentEncoded: false), "--no-ignore",
+        ])
+        try await command.run()
+
+        #expect(TestHelpers.fileExists(at: rightDir.appendingPathComponent("a.txt")))
+        #expect(Trees.contents(at: ".files", in: rightDir) == "deletions = true\n")
+        #expect(Trees.contents(at: ".filesignore", in: rightDir) == "y\n")
     }
 }

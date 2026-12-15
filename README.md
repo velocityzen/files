@@ -20,7 +20,7 @@ A fast and efficient command-line tool for comparing and synchronizing directori
 - **Two-way sync** - Bidirectional synchronization with conflict resolution
 - **Conflict resolution strategies** - Keep newest, source, destination, or skip
 - **Dry-run mode** - Preview changes before applying them
-- **Safe operations** - Creates intermediate directories and validates paths
+- **Safe operations** - Creates intermediate directories and validates paths. Sync refuses two directories when one is inside the other, and a copy never replaces a file or folder that it did not compare
 
 ### Cue Sheet Splitting
 - **Lossless, bit-exact cuts** - Tracks keep the source format and bit depth
@@ -70,7 +70,7 @@ Patterns from all found files are merged together.
 
 ### Default Ignored Files
 
-By default, `.filesignore` and `.files` are always ignored and will not be copied during sync operations. This prevents configuration files from being propagated to destination directories.
+By default, `.filesignore` and `.files` are always ignored and will not be copied during sync operations. This prevents configuration files from being propagated to destination directories. The hidden `.files-tmp` files that a copy builds before it moves them into place are ignored too, so one left by an interrupted run is never compared or synced.
 
 To explicitly include them in sync operations, add negation patterns:
 
@@ -120,6 +120,8 @@ You can disable `.filesignore` pattern matching with the `--no-ignore` flag:
 files compare dir1 dir2 --no-ignore
 files sync source dest --no-ignore
 ```
+
+The default ignored files stay ignored with `--no-ignore`.
 
 ## Configuration with .files
 
@@ -305,7 +307,7 @@ files sync <source-directory> <destination-directory> [options]
 - Copies files that exist only in source
 - Updates files that differ between source and destination
 - By default, does NOT delete files that exist only in destination
-- Use `--deletions` flag to delete extra files in destination (mirrors source exactly)
+- Use `--deletions` flag to delete extra files in destination (mirrors source exactly). It also removes the folders that these deletions leave empty.
 
 **Two-way sync** (`--two-way`): Bidirectional synchronization
 - Copies files that exist only in either directory to the other

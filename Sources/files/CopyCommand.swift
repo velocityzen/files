@@ -76,6 +76,12 @@ extension Files {
             if let concurrentReads, concurrentReads < 1 {
                 throw ValidationError("--concurrent-reads must be at least 1")
             }
+            if let matchPrecision, !(0...1).contains(matchPrecision) {
+                throw ValidationError("--match-precision must be from 0.0 to 1.0")
+            }
+            if let sizeTolerance, !(0...1).contains(sizeTolerance) {
+                throw ValidationError("--size-tolerance must be from 0.0 to 1.0")
+            }
         }
 
         mutating func run() async throws {
@@ -100,7 +106,7 @@ extension Files {
 
             let ignore =
                 noIgnore
-                ? Ignore()
+                ? Ignore(patterns: [])
                 : await Ignore.load(leftPath: sourcePath, rightPath: destinationPath)
 
             OutputFormatter.printConfig(config, ignore: ignore, verbose: verbose)

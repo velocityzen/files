@@ -21,6 +21,8 @@ let package = Package(
         .package(url: "https://github.com/velocityzen/fp-swift", from: "4.2.1"),
         .package(url: "https://github.com/velocityzen/fp-swift-bracket", from: "2.1.0"),
         .package(url: "https://github.com/velocityzen/ProgramStatus", from: "0.4.0"),
+        // Property-based tests. Test targets only, so FilesKit's users never fetch it.
+        .package(url: "https://github.com/velocityzen/hegel-swift", from: "0.53.0"),
     ],
     targets: [
         .target(
@@ -53,6 +55,7 @@ let package = Package(
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "FP", package: "fp-swift"),
                 .product(name: "ProgramStatus", package: "ProgramStatus"),
+                .product(name: "HegelTesting", package: "hegel-swift"),
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)

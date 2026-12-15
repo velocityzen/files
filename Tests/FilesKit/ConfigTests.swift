@@ -1,4 +1,5 @@
 import Foundation
+import HegelTesting
 import Testing
 
 @testable import FilesKit
@@ -369,5 +370,225 @@ struct ConfigTests {
 
         #expect(diffFuzzy.common.contains("report.txt"))
         #expect(diffFuzzy.onlyInLeft.isEmpty)
+    }
+}
+
+// MARK: - Properties
+
+/// `Config.load` against a model of each `.files`, and `merged` against its documented rule.
+@Suite("Config properties", .hegel)
+struct ConfigProperties {
+    enum Kind: Sendable { case fraction, count, flag, text }
+
+    /// Every setting, in the order `removeDestructiveSettings` reports them
+    static let keys: [(name: String, kind: Kind, destructive: Bool)] = [
+        ("matchPrecision", .fraction, false), ("sizeTolerance", .fraction, false),
+        ("concurrentReads", .count, false), ("recursive", .flag, false),
+        ("deletions", .flag, true), ("showMoreRight", .flag, false), ("dryRun", .flag, false),
+        ("verbose", .flag, false), ("format", .text, false), ("twoWay", .flag, true),
+        ("conflictResolution", .text, true), ("noIgnore", .flag, true),
+    ]
+
+    /// Each setting's value as text, unset ones left out
+    static func fields(_ config: Config) -> [String: String] {
+        let values: [String: String?] = [
+            "matchPrecision": config.matchPrecision.map { "\($0)" },
+            "sizeTolerance": config.sizeTolerance.map { "\($0)" },
+            "concurrentReads": config.concurrentReads.map { "\($0)" },
+            "recursive": config.recursive.map { "\($0)" },
+            "deletions": config.deletions.map { "\($0)" },
+            "showMoreRight": config.showMoreRight.map { "\($0)" },
+            "dryRun": config.dryRun.map { "\($0)" },
+            "verbose": config.verbose.map { "\($0)" },
+            "format": config.format,
+            "twoWay": config.twoWay.map { "\($0)" },
+            "conflictResolution": config.conflictResolution,
+            "noIgnore": config.noIgnore.map { "\($0)" },
+        ]
+        return values.compactMapValues { $0 }
+    }
+
+    /// The text written after `=`, and the value it should set, as `fields` prints it
+    static func value(_ kind: Kind) -> Gen<(written: String, expected: String?)> {
+        switch kind {
+            case .fraction:
+                // From 0.0 to 1.0, as the README's table gives
+                return .oneOf(
+                    Gen.double(in: -2...2).map { ("\($0)", (0...1).contains($0) ? "\($0)" : nil) },
+                    .element(of: [
+                        ("1", "1.0"), (".5", "0.5"), ("+1", "1.0"), ("0", "0.0"), ("1e-1", "0.1"),
+                        ("1e2", nil), ("inf", nil), ("nan", nil), ("-0.5", nil), ("1.0000001", nil),
+                        ("high", nil), ("0,5", nil), ("1.2.3", nil),
+                    ]))
+            case .count:
+                return .oneOf(
+                    Gen.int(in: 1...64).map { ("\($0)", "\($0)") },
+                    .element(of: [
+                        ("+3", "3"), ("0", nil), ("-2", nil), ("2.5", nil), ("x", nil),
+                        ("99999999999999999999", nil),
+                    ]))
+            case .flag:
+                return .element(of: [
+                    ("true", "true"), ("TRUE", "true"), ("Yes", "true"), ("1", "true"),
+                    ("false", "false"), ("No", "false"), ("0", "false"), ("fAlSe", "false"),
+                    ("maybe", nil), ("on", nil), ("2", nil),
+                ])
+            case .text:
+                return Gen.string(of: .characters("aZ é=#-_\t"), count: 1...8).map { written in
+                    let trimmed = written.trimmingCharacters(in: .whitespaces)
+                    return (written, trimmed.isEmpty ? nil : trimmed)
+                }
+        }
+    }
+
+    /// A `.files`: absent, not UTF-8, or lines that set some settings once each, among
+    /// comments, blank lines and lines that set nothing
+    enum File: Sendable, CustomStringConvertible {
+        case absent
+        case unreadable
+        case text(content: String, settings: [String: String?])
+
+        var description: String {
+            switch self {
+                case .absent: "absent"
+                case .unreadable: "unreadable"
+                case .text(let content, _): content.debugDescription
+            }
+        }
+    }
+
+    static let file: Gen<File> = Gen { tc in
+        switch try tc.draw(.int(in: 0...5)) {
+            case 0: return .absent
+            case 1: return .unreadable
+            default: break
+        }
+        var lines: [(order: Int, line: String)] = []
+        var settings: [String: String?] = [:]
+        for key in Self.keys where try tc.draw(.bool(probability: 0.4)) {
+            let (written, expected) = try tc.draw(Self.value(key.kind))
+            let indentation = try tc.draw(.element(of: ["", "  ", "\t"]))
+            let separator = try tc.draw(.element(of: ["=", " = ", "  =", "= ", "\t=\t"]))
+            lines.append((try tc.draw(.int(in: 0...100)), indentation + key.name + separator + written))
+            settings[key.name] = expected
+        }
+        let noise = try tc.draw(
+            .array(
+                of: .element(of: [
+                    "", "   ", "# deletions = true", "  # twoWay = true", "unknownKey = 1",
+                    "Deletions = true", "deletions", "= true", "deletions =", "#noIgnore=1",
+                ]),
+                count: 0...4))
+        for line in noise {
+            lines.append((try tc.draw(.int(in: 0...100)), line))
+        }
+        let lineEnding = try tc.draw(.element(of: ["\n", "\r\n", "\r"]))
+        let byteOrderMark = try tc.draw(.bool(probability: 0.2))
+        let content =
+            (byteOrderMark ? "\u{FEFF}" : "")
+            + lines.sorted { $0.order < $1.order }.map(\.line).joined(separator: lineEnding)
+            + (try tc.draw(.bool()) ? lineEnding : "")
+        return .text(content: content, settings: settings)
+    }
+
+    static func write(_ file: File, in directory: URL) throws {
+        let url = directory.appendingPathComponent(".files")
+        switch file {
+            case .absent: break
+            case .unreadable: try Data([0x80, 0x81, 0xFE]).write(to: url)
+            case .text(let content, _): try Data(content.utf8).write(to: url)
+        }
+    }
+
+    /// Each setting comes from the right `.files` when it sets it, else from the left one.
+    /// A value that doesn't parse as its type, a comment, an unknown key and a line without
+    /// a value set nothing. Without `trustLeft`, the left's settings that can delete or
+    /// overwrite files are dropped and reported, in order, as `key = value`. Only the files
+    /// that exist and are text are listed as loaded.
+    @Test(.hegel(testCases: 500))
+    func loadingFollowsEachFileAndPrecedence() async throws {
+        try await property(reaching: ["dropped a setting", "right overrode left", "byte order mark"]) { tc in
+            let left = try tc.draw(Self.file, named: "left")
+            let right = try tc.draw(Self.file, named: "right")
+            let trustLeft = try tc.draw(.bool(), named: "trustLeft")
+            let leftDirectory = try TestHelpers.createTestDirectory(files: [:])
+            let rightDirectory = try TestHelpers.createTestDirectory(files: [:])
+            defer {
+                try? TestHelpers.cleanupTestDirectory(leftDirectory)
+                try? TestHelpers.cleanupTestDirectory(rightDirectory)
+            }
+            try Self.write(left, in: leftDirectory)
+            try Self.write(right, in: rightDirectory)
+            let leftPath = leftDirectory.path(percentEncoded: false)
+            let rightPath = rightDirectory.path(percentEncoded: false)
+
+            let config = await Config.load(leftPath: leftPath, rightPath: rightPath, trustLeft: trustLeft)
+
+            var expected: [String: String] = [:]
+            var ignored: [String] = []
+            var loaded: [String] = []
+            for (index, (file, directory)) in [(left, leftPath), (right, rightPath)].enumerated() {
+                guard case .text(_, var settings) = file else {
+                    continue
+                }
+                let path = URL(fileURLWithPath: directory).appendingPathComponent(".files").path(percentEncoded: false)
+                loaded.append(path)
+                if index == 0 && !trustLeft {
+                    for key in Self.keys where key.destructive {
+                        if let value = settings[key.name] ?? nil {
+                            ignored.append("\(path): \(key.name) = \(value)")
+                        }
+                        settings[key.name] = nil
+                    }
+                }
+                if index == 1, settings.contains(where: { $0.value != nil && expected[$0.key] != nil }) {
+                    try tc.event("right overrode left")
+                }
+                expected.merge(settings.compactMapValues { $0 }) { $1 }
+            }
+
+            #expect(Self.fields(config) == expected)
+            #expect(config.ignoredSettings.map { "\($0.file): \($0.setting)" } == ignored)
+            #expect(config.loadedFiles == loaded)
+            if !ignored.isEmpty { try tc.event("dropped a setting") }
+            if case .text(let content, _) = left, content.hasPrefix("\u{FEFF}") { try tc.event("byte order mark") }
+            if case .text(let content, _) = right, content.hasPrefix("\u{FEFF}") { try tc.event("byte order mark") }
+        }
+    }
+
+    static let config: Gen<Config> = Gen { tc in
+        var config = Config()
+        config.matchPrecision = try tc.draw(.optional(.double(in: 0...1)))
+        config.sizeTolerance = try tc.draw(.optional(.double(in: 0...1)))
+        config.concurrentReads = try tc.draw(.optional(.int(in: 1...8)))
+        config.recursive = try tc.draw(.optional(.bool()))
+        config.deletions = try tc.draw(.optional(.bool()))
+        config.showMoreRight = try tc.draw(.optional(.bool()))
+        config.dryRun = try tc.draw(.optional(.bool()))
+        config.verbose = try tc.draw(.optional(.bool()))
+        config.format = try tc.draw(.optional(.element(of: ["text", "json", ""])))
+        config.twoWay = try tc.draw(.optional(.bool()))
+        config.conflictResolution = try tc.draw(.optional(.element(of: ["newest", "left", "skip"])))
+        config.noIgnore = try tc.draw(.optional(.bool()))
+        return config
+    }
+    .printed { config, printer in printer.text(Self.fields(config).sorted { $0.key < $1.key }.description) }
+
+    /// Merging takes each of the other's set values and keeps the rest, so an empty config
+    /// changes nothing on either side and merging is associative.
+    @Test(.hegel(testCases: 500))
+    func mergingTakesTheOthersSetValues() throws {
+        try property { tc in
+            let base = try tc.draw(Self.config, named: "base")
+            let other = try tc.draw(Self.config, named: "other")
+            let third = try tc.draw(Self.config, named: "third")
+
+            #expect(Self.fields(base.merged(with: other)) == Self.fields(base).merging(Self.fields(other)) { $1 })
+            #expect(Self.fields(Config().merged(with: base)) == Self.fields(base))
+            #expect(Self.fields(base.merged(with: Config())) == Self.fields(base))
+            #expect(
+                Self.fields(base.merged(with: other).merged(with: third))
+                    == Self.fields(base.merged(with: other.merged(with: third))))
+        }
     }
 }

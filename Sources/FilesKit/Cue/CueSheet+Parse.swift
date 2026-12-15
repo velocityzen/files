@@ -10,9 +10,11 @@ extension CueSheet {
             .flatMap(assemble)
     }
 
-    /// Lines with text, numbered from 1 and trimmed of whitespace and byte order marks
+    /// Lines with text, numbered from 1 and trimmed of whitespace and byte order marks. Only
+    /// CR and LF end a line: a title can hold other line separators, such as U+0085, which
+    /// Latin-1 decodes byte 0x85 to.
     private static func numberedLines(_ text: String) -> [(number: Int, text: Substring)] {
-        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }
             .enumerated()
             .map { ($0.offset + 1, $0.element.trimmingWhitespace()) }
             .filter { !$0.text.isEmpty }

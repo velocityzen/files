@@ -55,12 +55,15 @@ func stringSimilarity(_ s1: [Character], _ s2: [Character]) -> Double {
         return 1.0
     }
 
-    return 1.0 - (Double(levenshteinDistance(s1, s2)) / Double(maxLength))
+    // One rounding, of the exact ratio: a pair exactly as alike as a threshold the user
+    // typed, such as 1 of 5 characters at 0.2, gets that threshold's value. `1 - d / n`
+    // rounds twice and can fall just below it.
+    return Double(maxLength - levenshteinDistance(s1, s2)) / Double(maxLength)
 }
 
 /// The most two strings of these lengths can be alike: their distance is at least the
 /// difference in length, so a pair below the threshold here can skip computing it
 func maximumSimilarity(_ length1: Int, _ length2: Int) -> Double {
     let maxLength = max(length1, length2)
-    return maxLength == 0 ? 1.0 : 1.0 - Double(abs(length1 - length2)) / Double(maxLength)
+    return maxLength == 0 ? 1.0 : Double(maxLength - abs(length1 - length2)) / Double(maxLength)
 }

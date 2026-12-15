@@ -139,8 +139,12 @@ public struct Config: Sendable, CustomStringConvertible {
     @concurrent
     private static func loadFromFile(_ path: String) async -> Config? {
         await Task.detached {
-            guard let content = try? String(contentsOfFile: path, encoding: .utf8) else {
+            guard var content = try? String(contentsOfFile: path, encoding: .utf8) else {
                 return nil
+            }
+            // Foundation keeps a byte order mark on some platforms
+            if content.hasPrefix("\u{FEFF}") {
+                content.removeFirst()
             }
 
             var config = Config()
@@ -162,9 +166,9 @@ public struct Config: Sendable, CustomStringConvertible {
 
                 switch key {
                     case "matchPrecision":
-                        config.matchPrecision = Double(value)
+                        config.matchPrecision = Double(value).flatMap { (0...1).contains($0) ? $0 : nil }
                     case "sizeTolerance":
-                        config.sizeTolerance = Double(value)
+                        config.sizeTolerance = Double(value).flatMap { (0...1).contains($0) ? $0 : nil }
                     case "concurrentReads":
                         config.concurrentReads = Int(value).flatMap { $0 >= 1 ? $0 : nil }
                     case "recursive":
