@@ -21,6 +21,8 @@ A fast and efficient command-line tool for comparing and synchronizing directori
 - **Conflict resolution strategies** - Keep newest, source, destination, or skip
 - **Dry-run mode** - Preview changes before applying them
 - **Safe operations** - Creates intermediate directories and validates paths. Sync refuses two directories when one is inside the other, and a copy never replaces a file or folder that it did not compare
+- **Names the volume treats as one** - On a case-insensitive volume, `photo.jpg` and `Photo.jpg` are one file. Sync updates it under its existing name. A mirror (`--deletions`) gives it the source's name: it deletes the file and copies it again
+- **Links and pipes left alone** - Symbolic links, named pipes and other items that are not files or folders are skipped on both sides, with everything at their paths on the other side. Sync and compare list each one as skipped
 
 ### Cue Sheet Splitting
 - **Lossless, bit-exact cuts** - Tracks keep the source format and bit depth
@@ -140,6 +142,7 @@ Right directory values override left directory values. CLI flags override all `.
 
 For `sync` and `cp`, the settings that can delete or overwrite files are read only from the destination `.files` or from CLI flags:
 
+- `matchPrecision`, because a loose match pairs files with different names, and a sync then writes one over the other
 - `deletions`
 - `twoWay`
 - `conflictResolution`
@@ -149,12 +152,12 @@ If the source `.files` contains any of them, they are ignored and a warning nami
 
 ### Format
 
-Simple `key = value` format, one per line. Comments start with `#`:
+Simple `key = value` format, one per line. A comment starts with `#`, on its own line or after a value:
 
 ```
 # Fuzzy matching settings
 matchPrecision = 0.8
-sizeTolerance = 0.2
+sizeTolerance = 0.2 # similar sizes count as renamed
 
 # Sync behavior
 recursive = true
@@ -316,7 +319,7 @@ files sync <source-directory> <destination-directory> [options]
 
 #### Conflict Resolution Strategies
 
-- `newest` - Keep the file with the most recent modification time (default)
+- `newest` - Keep the file with the most recent modification time (default). If both files have the same modification time, sync skips the file and lists it as skipped, on every run, until one of them changes
 - `source` - Always prefer the source file
 - `destination` - Always prefer the destination file
 - `skip` - Skip conflicting files, leave both unchanged

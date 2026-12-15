@@ -382,7 +382,7 @@ struct ConfigProperties {
 
     /// Every setting, in the order `removeDestructiveSettings` reports them
     static let keys: [(name: String, kind: Kind, destructive: Bool)] = [
-        ("matchPrecision", .fraction, false), ("sizeTolerance", .fraction, false),
+        ("matchPrecision", .fraction, true), ("sizeTolerance", .fraction, false),
         ("concurrentReads", .count, false), ("recursive", .flag, false),
         ("deletions", .flag, true), ("showMoreRight", .flag, false), ("dryRun", .flag, false),
         ("verbose", .flag, false), ("format", .text, false), ("twoWay", .flag, true),
@@ -434,8 +434,9 @@ struct ConfigProperties {
                     ("maybe", nil), ("on", nil), ("2", nil),
                 ])
             case .text:
+                // A `#` starts a comment, so the value ends before it
                 return Gen.string(of: .characters("aZ é=#-_\t"), count: 1...8).map { written in
-                    let trimmed = written.trimmingCharacters(in: .whitespaces)
+                    let trimmed = written.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
                     return (written, trimmed.isEmpty ? nil : trimmed)
                 }
         }
@@ -469,7 +470,8 @@ struct ConfigProperties {
             let (written, expected) = try tc.draw(Self.value(key.kind))
             let indentation = try tc.draw(.element(of: ["", "  ", "\t"]))
             let separator = try tc.draw(.element(of: ["=", " = ", "  =", "= ", "\t=\t"]))
-            lines.append((try tc.draw(.int(in: 0...100)), indentation + key.name + separator + written))
+            let comment = try tc.draw(.element(of: ["", "", " # note", "#", "\t# a = b", " ## x # y"]))
+            lines.append((try tc.draw(.int(in: 0...100)), indentation + key.name + separator + written + comment))
             settings[key.name] = expected
         }
         let noise = try tc.draw(
@@ -501,13 +503,29 @@ struct ConfigProperties {
     }
 
     /// Each setting comes from the right `.files` when it sets it, else from the left one.
-    /// A value that doesn't parse as its type, a comment, an unknown key and a line without
-    /// a value set nothing. Without `trustLeft`, the left's settings that can delete or
+    /// A comment runs from `#` to the end of its line, also after a value. A value that
+    /// doesn't parse as its type, an unknown key and a line without a value set nothing. Without `trustLeft`, the left's settings that can delete or
     /// overwrite files are dropped and reported, in order, as `key = value`. Only the files
     /// that exist and are text are listed as loaded.
     @Test(.hegel(testCases: 500))
     func loadingFollowsEachFileAndPrecedence() async throws {
-        try await property(reaching: ["dropped a setting", "right overrode left", "byte order mark"]) { tc in
+        try await property(
+            examples: [
+                // A comment after a value once made the value invalid, so this set nothing
+                [
+                    "left": File.absent,
+                    "right": File.text(content: "dryRun = true # preview first\n", settings: ["dryRun": "true"]),
+                    "trustLeft": true,
+                ],
+                // A source's matchPrecision once paired unrelated files in a sync
+                [
+                    "left": File.text(content: "matchPrecision = 0\n", settings: ["matchPrecision": "0.0"]),
+                    "right": File.absent,
+                    "trustLeft": false,
+                ],
+            ],
+            reaching: ["dropped a setting", "right overrode left", "byte order mark", "a comment after a value"]
+        ) { tc in
             let left = try tc.draw(Self.file, named: "left")
             let right = try tc.draw(Self.file, named: "right")
             let trustLeft = try tc.draw(.bool(), named: "trustLeft")
@@ -551,6 +569,15 @@ struct ConfigProperties {
             #expect(config.ignoredSettings.map { "\($0.file): \($0.setting)" } == ignored)
             #expect(config.loadedFiles == loaded)
             if !ignored.isEmpty { try tc.event("dropped a setting") }
+            for file in [left, right] {
+                if case .text(let content, let settings) = file,
+                    content.split(whereSeparator: \.isNewline).contains(where: { line in
+                        settings.keys.contains { line.drop { $0 == " " || $0 == "\t" }.hasPrefix($0) } && line.contains("#")
+                    })
+                {
+                    try tc.event("a comment after a value")
+                }
+            }
             if case .text(let content, _) = left, content.hasPrefix("\u{FEFF}") { try tc.event("byte order mark") }
             if case .text(let content, _) = right, content.hasPrefix("\u{FEFF}") { try tc.event("byte order mark") }
         }

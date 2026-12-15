@@ -316,18 +316,32 @@ enum Trees {
         return directory
     }
 
-    /// The files in a directory, by the names they have on disk
+    /// The kind of the item at a path in a directory, not following a symbolic link, or nil
+    /// when it is inside something other than a folder, such as a link to a folder
+    static func kind(_ path: String, in root: String) -> FileAttributeType? {
+        var prefix = root
+        let components = path.split(separator: "/")
+        for (index, component) in components.enumerated() {
+            prefix = (prefix as NSString).appendingPathComponent(String(component))
+            let type = (try? FileManager.default.attributesOfItem(atPath: prefix))?[.type] as? FileAttributeType
+            if index == components.count - 1 {
+                return type
+            }
+            if type != .typeDirectory {
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// The files in a directory, by the names they have on disk. Symbolic links, named pipes
+    /// and what is inside a link to a folder are not files.
     static func read(_ directory: URL) throws -> Tree {
         let root = directory.path(percentEncoded: false)
         var tree = Tree()
-        for path in try FileManager.default.subpathsOfDirectory(atPath: root) {
-            var isDirectory: ObjCBool = false
-            let full = (root as NSString).appendingPathComponent(path)
-            if FileManager.default.fileExists(atPath: full, isDirectory: &isDirectory),
-                !isDirectory.boolValue
-            {
-                tree[path] = try String(contentsOfFile: full, encoding: .utf8)
-            }
+        for path in try FileManager.default.subpathsOfDirectory(atPath: root)
+        where kind(path, in: root) == .typeRegular {
+            tree[path] = try String(contentsOfFile: (root as NSString).appendingPathComponent(path), encoding: .utf8)
         }
         return tree
     }
@@ -336,12 +350,107 @@ enum Trees {
     static func folders(_ directory: URL) throws -> Set<String> {
         let root = directory.path(percentEncoded: false)
         return Set(
-            try FileManager.default.subpathsOfDirectory(atPath: root).filter { path in
-                var isDirectory: ObjCBool = false
-                return FileManager.default.fileExists(
-                    atPath: (root as NSString).appendingPathComponent(path), isDirectory: &isDirectory)
-                    && isDirectory.boolValue
-            })
+            try FileManager.default.subpathsOfDirectory(atPath: root).filter { kind($0, in: root) == .typeDirectory })
+    }
+
+    /// An item that is neither a file nor a folder
+    enum Special: Sendable, CaseIterable, CustomStringConvertible {
+        case linkToFile, danglingLink, linkToFolder, pipe
+
+        var description: String {
+            switch self {
+                case .linkToFile: "linkToFile"
+                case .danglingLink: "danglingLink"
+                case .linkToFolder: "linkToFolder"
+                case .pipe: "pipe"
+            }
+        }
+    }
+
+    /// A special item on one side
+    struct SpecialItem: Sendable, CustomStringConvertible {
+        var right: Bool
+        var path: String
+        var kind: Special
+
+        var description: String { "\(right ? "right" : "left") \(path): \(kind)" }
+    }
+
+    /// Items to place on either side, at paths that meet the trees' files and folders: the
+    /// left's file paths and their folders among them
+    static func specials(near pair: Pair) -> Gen<[SpecialItem]> {
+        let leftPaths = pair.left.keys.flatMap { path in
+            let components = (path as NSString).pathComponents
+            return components.indices.map { components[...$0].joined(separator: "/") }
+        }
+        let paths = Array(Set(["s", "a", "x", "a/s", "x/s", "a/b", "b/s", "a/a/s"] + leftPaths)).sorted()
+        return .array(
+            of: Hegel.zip(Gen.bool(), Gen.element(of: paths), Gen.element(of: Special.allCases))
+                .map { SpecialItem(right: $0, path: $1, kind: $2) },
+            count: 0...3)
+    }
+
+    /// Places special items where they fit: nothing is at the path on its side, and no
+    /// folder on the way is a file on either side. Their targets go in `targets`.
+    /// - Returns: The items placed, by side and path
+    static func place(
+        _ items: [SpecialItem], left: URL, right: URL, targets: URL
+    ) throws -> [SpecialItem] {
+        let manager = FileManager.default
+        try manager.createDirectory(at: targets.appendingPathComponent("folder"), withIntermediateDirectories: true)
+        try Data("1".utf8).write(to: targets.appendingPathComponent("file"))
+        try Data("1".utf8).write(to: targets.appendingPathComponent("folder/y.txt"))
+        try Data("2".utf8).write(to: targets.appendingPathComponent("folder/s"))
+        var placed: [SpecialItem] = []
+        for item in items {
+            let side = (item.right ? right : left).path(percentEncoded: false)
+            let folders = (item.path as NSString).pathComponents.dropLast().indices.map {
+                (item.path as NSString).pathComponents[...$0].joined(separator: "/")
+            }
+            let fits =
+                kind(item.path, in: side) == nil
+                && !placed.contains { $0.right == item.right && $0.path == item.path }
+                && folders.allSatisfy { folder in
+                    [left, right].allSatisfy {
+                        let type = kind(folder, in: $0.path(percentEncoded: false))
+                        return type == nil || type == .typeDirectory
+                    }
+                }
+            guard fits else {
+                continue
+            }
+            let url = URL(fileURLWithPath: (side as NSString).appendingPathComponent(item.path))
+            try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            switch item.kind {
+                case .linkToFile:
+                    try manager.createSymbolicLink(at: url, withDestinationURL: targets.appendingPathComponent("file"))
+                case .danglingLink:
+                    try manager.createSymbolicLink(at: url, withDestinationURL: targets.appendingPathComponent("none"))
+                case .linkToFolder:
+                    try manager.createSymbolicLink(at: url, withDestinationURL: targets.appendingPathComponent("folder"))
+                case .pipe:
+                    guard mkfifo(url.path(percentEncoded: false), 0o644) == 0 else {
+                        continue
+                    }
+            }
+            placed.append(item)
+        }
+        return placed
+    }
+
+    /// Each special item's kind and link target, to see that nothing changed it
+    static func describe(_ items: [SpecialItem], left: URL, right: URL) -> [String] {
+        items.map { item in
+            let path = (item.right ? right : left).appendingPathComponent(item.path).path(percentEncoded: false)
+            let type = (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType
+            let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path)
+            return "\(item.right ? "right" : "left") \(item.path): \(type?.rawValue ?? "missing") \(target ?? "")"
+        }
+    }
+
+    /// Whether a path is one of these paths or inside one
+    static func isAtOrInside(_ path: String, _ paths: Set<String>) -> Bool {
+        paths.contains { path == $0 || path.hasPrefix($0 + "/") }
     }
 
     /// The contents at a path, found the way the volume finds it

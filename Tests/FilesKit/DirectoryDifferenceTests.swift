@@ -1437,12 +1437,25 @@ struct DirectoryDifferenceProperties {
         ).get()
     }
 
-    /// A full comparison sorts every visible file by exact path: on one side only, or on both
-    /// with the same or different contents. Names that differ only in case, and a file
-    /// facing a folder, are different paths.
+    /// A full comparison sorts every visible file by path: on one side only, or on both with
+    /// the same or different contents. Two names the volume takes as one, such as `a` and `A`
+    /// on a case-insensitive volume, are one file, paired in `matches`. A file facing a
+    /// folder is two different paths.
     @Test(.hegel(testCases: 200))
     func fullComparisonMatchesTheModel() async throws {
-        try await property(reaching: ["only left", "only right", "same", "modified", "ignored a file"]) { tc in
+        let reach =
+            ["only left", "only right", "same", "modified", "ignored a file"]
+            + (Trees.caseInsensitive ? ["names differ only in case"] : [])
+        try await property(
+            examples: [
+                // `a` and `A` were two files, so a two-way sync failed on them every run
+                [
+                    "trees": Trees.Pair(left: ["a": "1"], right: ["A": "1"]), "recursive": true,
+                    "ignore": [String](), "concurrentReads": 1,
+                ]
+            ],
+            reaching: reach
+        ) { tc in
             let trees = try tc.draw(Trees.pair(clashes: true), named: "trees")
             let recursive = try tc.draw(.bool(probability: 0.8), named: "recursive")
             let patterns = try tc.draw(Trees.ignorePatterns, named: "ignore")
@@ -1463,11 +1476,24 @@ struct DirectoryDifferenceProperties {
             let left = Trees.visible(try Trees.read(leftDirectory), recursive: recursive, ignore: ignore)
             let right = Trees.visible(try Trees.read(rightDirectory), recursive: recursive, ignore: ignore)
             let both = Set(left.keys).intersection(right.keys)
-            #expect(diff.onlyInLeft == Set(left.keys).subtracting(right.keys))
-            #expect(diff.onlyInRight == Set(right.keys).subtracting(left.keys))
-            #expect(diff.common == both.filter { left[$0] == right[$0] })
-            #expect(diff.modified == both.filter { left[$0] != right[$0] })
-            #expect(diff.matches.isEmpty)
+            // One volume holds one name for each key, so each file pairs with one at most
+            let rightOnly = Dictionary(
+                uniqueKeysWithValues: Set(right.keys).subtracting(left.keys).map { (Trees.key($0), $0) })
+            let pairs = Dictionary(
+                uniqueKeysWithValues: Set(left.keys).subtracting(right.keys).compactMap { name in
+                    rightOnly[Trees.key(name)].map { (name, $0) }
+                })
+            let paired = Set(pairs.keys)
+            #expect(diff.onlyInLeft == Set(left.keys).subtracting(right.keys).subtracting(paired))
+            #expect(diff.onlyInRight == Set(right.keys).subtracting(left.keys).subtracting(pairs.values))
+            #expect(
+                diff.common
+                    == both.filter { left[$0] == right[$0] }.union(paired.filter { left[$0] == right[pairs[$0]!] }))
+            #expect(
+                diff.modified
+                    == both.filter { left[$0] != right[$0] }.union(paired.filter { left[$0] != right[pairs[$0]!] }))
+            #expect(diff.matches == pairs)
+            if !pairs.isEmpty { try tc.event("names differ only in case") }
 
             if !diff.onlyInLeft.isEmpty { try tc.event("only left") }
             if !diff.onlyInRight.isEmpty { try tc.event("only right") }
@@ -1478,20 +1504,24 @@ struct DirectoryDifferenceProperties {
     }
 
     /// The comparisons that skip right-only files are optimizations: they find the same
-    /// left-only, same and modified files as the full one; one reports no right-only files,
-    /// the other only those in the folders that hold the left's files and no subfolders.
-    /// Names that differ only in case are left out: see `partialComparisonsMatchCaseVariants`.
+    /// left-only, same and modified files as the full one, also for names the volume takes
+    /// as one; one reports no right-only files, the other only those in the folders that
+    /// hold the left's files and no subfolders, by the left's name for the folder.
     @Test(.hegel(testCases: 200))
     func partialComparisonsAgreeWithTheFullOne() async throws {
         try await property(
             examples: [
                 // A folder on the right where the left has a file was a modified file
-                ["clashes": true, "trees": Trees.Pair(left: ["a": "1"], right: ["a/b": "2"]), "concurrentReads": 1]
+                ["clashes": true, "trees": Trees.Pair(left: ["a": "1"], right: ["a/b": "2"]), "concurrentReads": 1],
+                // The full comparison found two files where the others found one
+                ["clashes": true, "trees": Trees.Pair(left: ["a": ""], right: ["A": ""]), "concurrentReads": 1],
+                // The leaf folder `x` held `x/A`, which was also a right-only file
+                ["clashes": true, "trees": Trees.Pair(left: ["x/a": "1"], right: ["x/A": "2"]), "concurrentReads": 1],
             ],
             reaching: ["found right-only files in leaf folders"]
         ) { tc in
             let clashes = try tc.draw(.bool(), named: "clashes")
-            let trees = try tc.draw(Trees.pair(clashes: clashes, caseVariants: false), named: "trees")
+            let trees = try tc.draw(Trees.pair(clashes: clashes), named: "trees")
             let concurrentReads = try tc.draw(Self.concurrentReads, named: "concurrentReads")
             let ignore = Ignore(patterns: [])
 
@@ -1523,10 +1553,96 @@ struct DirectoryDifferenceProperties {
             let leafFolders = folders.filter { folder in
                 !folder.isEmpty && !folders.contains { $0.hasPrefix(folder + "/") }
             }
+            let leafKeys = Set(leafFolders.map(Trees.key))
             #expect(
-                leaves.onlyInRight
-                    == full.onlyInRight.filter { leafFolders.contains(($0 as NSString).deletingLastPathComponent) })
+                Set(leaves.onlyInRight.map(Trees.key))
+                    == Set(
+                        full.onlyInRight.map(Trees.key).filter {
+                            leafKeys.contains(($0 as NSString).deletingLastPathComponent)
+                        }))
             if !leaves.onlyInRight.isEmpty { try tc.event("found right-only files in leaf folders") }
+        }
+    }
+
+    /// Items that are neither files nor folders, such as symbolic links and named pipes, are
+    /// skipped on both sides with everything inside them: nothing is read through a link or
+    /// from a pipe. A full comparison lists every one and sorts the remaining files as if
+    /// they were not there. The other modes skip only items it skips, and with exact names
+    /// agree with it on the left's files. (A fuzzy leaf comparison pairs fewer files.)
+    @Test(.hegel(testCases: 200))
+    func specialItemsAreSkippedOnBothSides() async throws {
+        try await property(
+            examples: [
+                // A dangling link on the right made the whole comparison fail
+                [
+                    "trees": Trees.Pair(left: ["a": "1"], right: [:]),
+                    "specials": [Trees.SpecialItem(right: true, path: "a", kind: .danglingLink)],
+                    "precision": 1.0,
+                ],
+                // A link to a folder on the right was read as a folder of the left's files
+                [
+                    "trees": Trees.Pair(left: ["x/y.txt": "1"], right: [:]),
+                    "specials": [Trees.SpecialItem(right: true, path: "x", kind: .linkToFolder)],
+                    "precision": 1.0,
+                ],
+            ],
+            reaching: ["skipped on the left", "skipped on the right", "a file faced a skipped item"]
+        ) { tc in
+            let trees = try tc.draw(Trees.pair(clashes: false), named: "trees")
+            let specials = try tc.draw(Trees.specials(near: trees), named: "specials")
+            let precision = try tc.draw(.element(of: [1.0, 0.5]), named: "precision")
+            let leftDirectory = try Trees.write(trees.left)
+            let rightDirectory = try Trees.write(trees.right)
+            let targets = FileManager.default.temporaryDirectory.appendingPathComponent("targets-\(UUID().uuidString)")
+            defer {
+                for directory in [leftDirectory, rightDirectory, targets] {
+                    try? FileManager.default.removeItem(at: directory)
+                }
+            }
+            let placed = try Trees.place(specials, left: leftDirectory, right: rightDirectory, targets: targets)
+            let skipped = Set(placed.map(\.path))
+
+            var diffs: [IncludeOnlyInRight: DirectoryDifference] = [:]
+            for mode in [IncludeOnlyInRight.all, .none, .leafFoldersOnly] {
+                diffs[mode] = try await directoryDifference(
+                    left: leftDirectory.path(percentEncoded: false), right: rightDirectory.path(percentEncoded: false),
+                    includeOnlyInRight: mode, ignore: Ignore(patterns: []), matchPrecision: precision
+                ).get()
+            }
+            let full = diffs[.all]!
+
+            let left = try Trees.read(leftDirectory).filter { !Trees.isAtOrInside($0.key, skipped) }
+            let right = try Trees.read(rightDirectory).filter { !Trees.isAtOrInside($0.key, skipped) }
+            #expect(full.skipped == skipped)
+            if precision == 1.0 {
+                let both = Set(left.keys).intersection(right.keys)
+                #expect(full.onlyInLeft == Set(left.keys).subtracting(right.keys))
+                #expect(full.onlyInRight == Set(right.keys).subtracting(left.keys))
+                #expect(full.common == both.filter { left[$0] == right[$0] })
+                #expect(full.modified == both.filter { left[$0] != right[$0] })
+            }
+            let listed = full.onlyInLeft.union(full.onlyInRight).union(full.common).union(full.modified)
+                .union(full.matches.values)
+            #expect(!listed.contains { Trees.isAtOrInside($0, skipped) })
+            for mode in [IncludeOnlyInRight.none, .leafFoldersOnly] {
+                let diff = diffs[mode]!
+                if precision == 1.0 {
+                    #expect(diff.onlyInLeft == full.onlyInLeft, "\(mode)")
+                    #expect(diff.common == full.common, "\(mode)")
+                    #expect(diff.modified == full.modified, "\(mode)")
+                }
+                #expect(diff.skipped.isSubset(of: full.skipped), "\(mode)")
+                #expect(!diff.onlyInLeft.union(diff.common).union(diff.modified).contains { Trees.isAtOrInside($0, skipped) })
+            }
+
+            if placed.contains(where: { !$0.right }) { try tc.event("skipped on the left") }
+            if placed.contains(where: \.right) { try tc.event("skipped on the right") }
+            // A file can't be at or inside an item on its own side, so this one is on the other
+            if try Trees.read(leftDirectory).keys.contains(where: { Trees.isAtOrInside($0, skipped) })
+                || Trees.read(rightDirectory).keys.contains(where: { Trees.isAtOrInside($0, skipped) })
+            {
+                try tc.event("a file faced a skipped item")
+            }
         }
     }
 
@@ -1665,27 +1781,6 @@ struct DirectoryDifferenceProperties {
                 #expect(diff.common.contains(leftFile) == same, "\(leftFile)")
                 if diff.matches[leftFile] != nil && !same { try tc.event("modified pair") }
             }
-        }
-    }
-
-    /// Known issue: on a case-insensitive volume the full comparison matches names exactly,
-    /// so left `a` and right `A` are two files, but the partial ones ask the volume, which
-    /// finds one file. Sync stays safe either way, since a copy never replaces an item.
-    @Test(.enabled(if: Trees.caseInsensitive))
-    func partialComparisonsMatchCaseVariants() async throws {
-        let leftDirectory = try Trees.write(["a": ""])
-        let rightDirectory = try Trees.write(["A": ""])
-        defer {
-            try? FileManager.default.removeItem(at: leftDirectory)
-            try? FileManager.default.removeItem(at: rightDirectory)
-        }
-        let ignore = Ignore(patterns: [])
-        let full = try await Self.difference(
-            leftDirectory, rightDirectory, mode: .all, recursive: true, ignore: ignore, concurrentReads: 1)
-        let none = try await Self.difference(
-            leftDirectory, rightDirectory, mode: .none, recursive: true, ignore: ignore, concurrentReads: 1)
-        withKnownIssue("The full comparison matches names exactly on a case-insensitive volume") {
-            #expect(none.common == full.common)
         }
     }
 

@@ -79,7 +79,7 @@ struct TransferStatus {
             case .copy: "Copying \(operation.relativePath)"
             case .update: "Updating \(operation.relativePath)"
             case .delete: "Deleting \(operation.relativePath)"
-            case .info, .compare: nil
+            case .info, .skip, .compare: nil
         }
     }
 }

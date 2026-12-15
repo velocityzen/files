@@ -73,6 +73,16 @@ enum OutputFormatter {
     private static func printTextFormat(results: [OperationResult], verbose: Bool, dryRun: Bool) {
         let operations = fileOperations(results)
         let failedOperations = results.failedOperations
+        let skipped = results.operations.filter { $0.type == .skip }
+
+        // Skipped files always show, since sync did not do what their mode asks
+        if !skipped.isEmpty {
+            print()
+            print("⚠ Skipped (\(skipped.count)):")
+            for operation in skipped.sorted(by: { $0.relativePath < $1.relativePath }) {
+                print("  ! \(operation.relativePath): \(operation.reason ?? "skipped")")
+            }
+        }
 
         if operations.isEmpty && failedOperations.isEmpty {
             print("✓ No operations needed")
@@ -109,8 +119,9 @@ enum OutputFormatter {
         }
 
         if !dryRun {
+            // A skipped file is not a success
             print(
-                "Summary: \(results.succeeded) succeeded, \(results.failed) failed"
+                "Summary: \(results.succeeded - skipped.count) succeeded, \(results.failed) failed"
             )
         }
 
@@ -125,9 +136,10 @@ enum OutputFormatter {
         }
     }
 
-    /// Operations that touch files, without `.compare` entries that only carry an error
+    /// Operations that touch files, without `.compare` entries that only carry an error and
+    /// `.skip` entries for files left alone
     private static func fileOperations(_ results: [OperationResult]) -> [FileOperation] {
-        results.operations.filter { $0.type != .compare }
+        results.operations.filter { $0.type != .compare && $0.type != .skip }
     }
 
     static func printOperationList(
@@ -147,12 +159,14 @@ enum OutputFormatter {
 
     private static func printJSONFormat(results: [OperationResult]) {
         let operations = results.operations.map { op in
-            [
+            var entry = [
                 "type": String(describing: op.type),
                 "path": op.relativePath,
                 "left": op.left ?? "",
                 "right": op.right,
             ]
+            entry["reason"] = op.reason
+            return entry
         }
 
         let failedOps = results.failedOperations.map { (operation, error) in
@@ -187,6 +201,7 @@ enum OutputFormatter {
         print("Update: \(updates.count)")
         print("Delete: \(deletes.count)")
         print("Info: \(infos.count)")
+        print("Skipped: \(results.operations.filter { $0.type == .skip }.count)")
 
         if !dryRun {
             print("Succeeded: \(results.succeeded)")
@@ -216,6 +231,7 @@ enum OutputFormatter {
             diff.onlyInLeft.count + diff.onlyInRight.count + diff.modified.count
 
         if totalDifferences == 0 {
+            printSkipped(diff)
             print("✓ Directories are identical")
             if verbose {
                 print("  Common files: \(diff.common.count)")
@@ -239,9 +255,23 @@ enum OutputFormatter {
             verbose: verbose)
         print()
 
+        printSkipped(diff)
+
         print(
             "Summary: \(diff.onlyInLeft.count) left-only, \(diff.onlyInRight.count) right-only, \(diff.modified.count) modified, \(diff.common.count) unchanged"
         )
+    }
+
+    /// Items left out of the comparison always show, since they were not compared
+    private static func printSkipped(_ diff: DirectoryDifference) {
+        guard !diff.skipped.isEmpty else {
+            return
+        }
+        print("⚠ Skipped, not a file or folder (\(diff.skipped.count)):")
+        for path in diff.skipped.sorted() {
+            print("  ! \(path)")
+        }
+        print()
     }
 
     static func printFileList(
@@ -273,6 +303,7 @@ enum OutputFormatter {
             "modified": Array(diff.modified).sorted(),
             "common": Array(diff.common).sorted(),
             "matches": diff.matches,
+            "skipped": Array(diff.skipped).sorted(),
             "summary": [
                 "onlyInLeftCount": diff.onlyInLeft.count,
                 "onlyInRightCount": diff.onlyInRight.count,
@@ -294,6 +325,7 @@ enum OutputFormatter {
         print("Only in right: \(diff.onlyInRight.count)")
         print("Modified: \(diff.modified.count)")
         print("Unchanged: \(diff.common.count)")
+        print("Skipped: \(diff.skipped.count)")
         print(
             "Total files: \(diff.onlyInLeft.count + diff.onlyInRight.count + diff.modified.count + diff.common.count)"
         )

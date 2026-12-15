@@ -10,6 +10,8 @@ public struct FileOperation: Sendable, Equatable, Hashable {
         case delete
         case update
         case info
+        /// A file sync left alone, with the reason in `FileOperation.reason`
+        case skip
         case compare  // Special type for comparison/validation errors
 
         public var description: String {
@@ -18,6 +20,7 @@ public struct FileOperation: Sendable, Equatable, Hashable {
                 case .delete: "-"
                 case .update: "^"
                 case .info: "i"
+                case .skip: "!"
                 case .compare: "❌"
             }
         }
@@ -27,6 +30,8 @@ public struct FileOperation: Sendable, Equatable, Hashable {
     public let relativePath: String
     public let left: String?  // nil for delete operations
     public let right: String
+    /// Why sync left the file alone, for `.skip`
+    public internal(set) var reason: String? = nil
 
     /// Creates a special comparison operation for representing directory comparison errors
     public static func compareOperation(leftPath: String, rightPath: String, error: String)
@@ -114,6 +119,10 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
 ///   copy of 10 MiB or more also yields successes along the way, with the
 ///   bytes copied so far; the `Array` helpers count only each operation's last result.
 /// - Note: If directory validation fails, the stream will yield a single initialization error and finish
+/// - Note: When the task that compares the directories is cancelled, sync changes nothing
+///   and yields a single `CancellationError`. When the task that reads the stream is
+///   cancelled, or stops reading and drops the stream, sync stops before its next
+///   operation: the one under way finishes, so no file is left half copied.
 public func directorySync(
     left leftPath: String,
     right rightPath: String,
@@ -155,6 +164,12 @@ public func directorySync(
         sizeTolerance: sizeTolerance,
         concurrentReads: concurrentReads
     )
+
+    if Task.isCancelled {
+        return .fastFail(
+            on: FileOperation.compareOperation(leftPath: leftPath, rightPath: rightPath, error: "cancelled"),
+            with: CancellationError())
+    }
 
     let diff: DirectoryDifference
     switch diffResult {
@@ -202,6 +217,14 @@ public func directorySync(
                 on: operation,
                 with: planError
             )
+    }
+
+    // Items that are neither files nor folders, such as symbolic links and named pipes,
+    // are left alone on both sides
+    operations += diff.skipped.map {
+        FileOperation(
+            type: .skip, relativePath: $0, left: joinPath(leftBase, $0), right: joinPath(rightBase, $0),
+            reason: "not a file or folder, such as a symbolic link")
     }
 
     if rightMode == .leafFoldersOnly {
@@ -289,8 +312,16 @@ private func planOneWaySync(
     rightPath: String,
     deletions: Bool
 ) -> [FileOperation] {
+    // A mirror gives the right the left's names: a file the left names another way that
+    // the volume takes as the same name, such as `A` for the right's `a` on a
+    // case-insensitive volume, is deleted and copied again by the left's name
+    let renamed =
+        deletions
+        ? diff.matches.filter { namesSameItem(joinPath(rightPath, $0.key), joinPath(rightPath, $0.value)) }
+        : [:]
+
     // Copy files only in left
-    let copyOps = diff.onlyInLeft.map {
+    let copyOps = diff.onlyInLeft.union(renamed.keys).map {
         createFileOperation(
             type: .copy,
             relativePath: $0,
@@ -302,7 +333,7 @@ private func planOneWaySync(
     // Delete files only in right (only if deletions flag is true)
     let deleteOps =
         deletions
-        ? diff.onlyInRight.map {
+        ? diff.onlyInRight.union(renamed.values).map {
             createFileOperation(
                 type: .delete,
                 relativePath: $0,
@@ -312,7 +343,7 @@ private func planOneWaySync(
         } : []
 
     // Update modified files
-    let updateOps = diff.modified.map {
+    let updateOps = diff.modified.subtracting(renamed.keys).map {
         createFileOperation(
             type: .update,
             relativePath: $0,
@@ -419,8 +450,9 @@ private func resolveConflictByNewest(
         .map { left, right in
             guard let leftDate = left.modificationDate, let rightDate = right.modificationDate
             else {
-                // If we can't determine dates, skip
-                return nil
+                return FileOperation(
+                    type: .skip, relativePath: relativePath, left: leftFile, right: rightFile,
+                    reason: "changed on both sides, and a modification time is unknown")
             }
 
             if leftDate > rightDate {
@@ -440,8 +472,10 @@ private func resolveConflictByNewest(
                     right: leftFile
                 )
             } else {
-                // Same modification time, skip
-                return nil
+                // Neither is newer, so the strategy can't choose
+                return FileOperation(
+                    type: .skip, relativePath: relativePath, left: leftFile, right: rightFile,
+                    reason: "changed on both sides at the same time")
             }
         }
 }
@@ -490,8 +524,14 @@ private func executeFileOperationsStream(
     _ operations: [FileOperation]
 ) -> AsyncStream<OperationResult> {
     AsyncStream<OperationResult> { continuation in
-        Task {
+        let task = Task {
             await executeFileOperations(operations, with: continuation)
+        }
+        // A reader that is cancelled, or drops the stream, stops the sync
+        continuation.onTermination = { termination in
+            if case .cancelled = termination {
+                task.cancel()
+            }
         }
     }
 }
@@ -505,6 +545,9 @@ private func executeFileOperations(
     }
 
     for operation in operations {
+        if Task.isCancelled {
+            return
+        }
         await executeFileOperation(operation, with: continuation)
     }
 }
@@ -522,7 +565,7 @@ private func executeFileOperation(
                 let result = deleteOperation(for: operation)
                 continuation.yield(result)
 
-            case .info, .compare:
+            case .info, .skip, .compare:
                 // just forward operations
                 continuation.success(operation: operation, bytesTransferred: 0)
         }

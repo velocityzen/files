@@ -10,9 +10,15 @@ public struct DirectoryDifference: Sendable, Codable {
     /// Files that exist in both but have different content
     public let modified: Set<String>
 
-    /// Fuzzy-matched pairs: left relative path (as listed in `common` or `modified`)
-    /// to the right relative path it was matched with
+    /// Pairs of files with different names: left relative path (as listed in `common` or
+    /// `modified`) to the right relative path it was matched with. A pair is a fuzzy match,
+    /// or two names the volume takes as one, such as `a` and `A` on a case-insensitive volume.
     public let matches: [String: String]
+
+    /// Items on either side that are neither files nor folders, such as symbolic links and
+    /// named pipes. They are left out of the comparison on both sides, with everything
+    /// inside them, so a sync neither copies over them nor deletes what faces them.
+    public let skipped: Set<String>
 
     /// Returns true if there are any differences between the directories
     public var hasDifferences: Bool {
@@ -26,7 +32,7 @@ public struct DirectoryDifference: Sendable, Codable {
 
     // Custom coding keys to maintain JSON compatibility
     private enum CodingKeys: String, CodingKey {
-        case onlyInLeft, onlyInRight, common, modified, matches, summary
+        case onlyInLeft, onlyInRight, common, modified, matches, skipped, summary
     }
 
     // Helper struct for JSON encoding/decoding summary
@@ -55,6 +61,7 @@ public struct DirectoryDifference: Sendable, Codable {
         // Snapshots written before fuzzy pairs were recorded have no matches
         self.matches =
             try container.decodeIfPresent([String: String].self, forKey: .matches) ?? [:]
+        self.skipped = Set(try container.decodeIfPresent([String].self, forKey: .skipped) ?? [])
 
         // Summary is optional and we don't need to store it
         _ = try? container.decodeIfPresent(Summary.self, forKey: .summary)
@@ -69,6 +76,7 @@ public struct DirectoryDifference: Sendable, Codable {
         try container.encode(Array(common).sorted(), forKey: .common)
         try container.encode(Array(modified).sorted(), forKey: .modified)
         try container.encode(matches, forKey: .matches)
+        try container.encode(Array(skipped).sorted(), forKey: .skipped)
 
         // Add summary for better readability
         let summary = Summary(
@@ -83,13 +91,21 @@ public struct DirectoryDifference: Sendable, Codable {
 
     public init(
         onlyInLeft: Set<String>, onlyInRight: Set<String>, common: Set<String>,
-        modified: Set<String>, matches: [String: String] = [:]
+        modified: Set<String>, matches: [String: String] = [:], skipped: Set<String> = []
     ) {
         self.onlyInLeft = onlyInLeft
         self.onlyInRight = onlyInRight
         self.common = common
         self.modified = modified
         self.matches = matches
+        self.skipped = skipped
+    }
+
+    /// The same difference, with these items skipped
+    fileprivate func skipping(_ items: Set<String>) -> DirectoryDifference {
+        DirectoryDifference(
+            onlyInLeft: onlyInLeft, onlyInRight: onlyInRight, common: common, modified: modified,
+            matches: matches, skipped: skipped.union(items))
     }
 }
 
@@ -115,7 +131,10 @@ public enum IncludeOnlyInRight: Sendable {
     case leafFoldersOnly
 }
 
-/// Compares two directories and returns their differences
+/// Compares two directories and returns their differences. A left file and a right file
+/// whose names differ but that the volume takes as one name, such as `a` and `A` on a
+/// case-insensitive volume, are one file in every mode: a copy of either would replace the
+/// other.
 /// - Parameters:
 ///   - leftPath: Path to the left directory
 ///   - rightPath: Path to the right directory
@@ -156,7 +175,7 @@ public func directoryDifference(
 
     // Scan left directory and choose comparison strategy
     do {
-        let filesLeft = try await scanDirectory(
+        let left = try await scanDirectory(
             at: leftPath,
             recursive: recursive,
             ignore: patterns
@@ -169,7 +188,7 @@ public func directoryDifference(
                     try await fullComparison(
                         leftPath: leftPath,
                         rightPath: rightPath,
-                        filesLeft: filesLeft,
+                        left: left,
                         recursive: recursive,
                         ignore: patterns,
                         matchPrecision: matchPrecision,
@@ -180,7 +199,7 @@ public func directoryDifference(
                     try await optimizedComparison(
                         leftPath: leftPath,
                         rightPath: rightPath,
-                        filesLeft: filesLeft,
+                        left: left,
                         recursive: recursive,
                         ignore: patterns,
                         matchPrecision: matchPrecision,
@@ -191,7 +210,7 @@ public func directoryDifference(
                     try await leafFoldersComparison(
                         leftPath: leftPath,
                         rightPath: rightPath,
-                        filesLeft: filesLeft,
+                        left: left,
                         ignore: patterns,
                         matchPrecision: matchPrecision,
                         sizeTolerance: sizeTolerance,
@@ -224,35 +243,39 @@ private func validateDirectories(leftPath: String, rightPath: String) -> Result<
 private func fullComparison(
     leftPath: String,
     rightPath: String,
-    filesLeft: Set<String>,
+    left: Scan,
     recursive: Bool,
     ignore: Ignore,
     matchPrecision: Double,
     sizeTolerance: Double,
     concurrentReads: Int
 ) async throws -> DirectoryDifference {
-    let filesRight = try await scanDirectory(
+    let right = try await scanDirectory(
         at: rightPath, recursive: recursive, ignore: ignore)
+    let filesLeft = left.files.excluding(right.skipped)
+    let filesRight = right.files.excluding(left.skipped)
 
-    if matchPrecision >= 1.0 {
-        return try await exactComparison(
-            leftPath: leftPath,
-            rightPath: rightPath,
-            filesLeft: filesLeft,
-            filesRight: filesRight,
-            concurrentReads: concurrentReads
-        )
-    }
-
-    return try await fuzzyComparison(
-        leftPath: leftPath,
-        rightPath: rightPath,
-        filesLeft: filesLeft,
-        filesRight: filesRight,
-        matchPrecision: matchPrecision,
-        sizeTolerance: sizeTolerance,
-        concurrentReads: concurrentReads
-    )
+    let diff =
+        if matchPrecision >= 1.0 {
+            try await exactComparison(
+                leftPath: leftPath,
+                rightPath: rightPath,
+                filesLeft: filesLeft,
+                filesRight: filesRight,
+                concurrentReads: concurrentReads
+            )
+        } else {
+            try await fuzzyComparison(
+                leftPath: leftPath,
+                rightPath: rightPath,
+                filesLeft: filesLeft,
+                filesRight: filesRight,
+                matchPrecision: matchPrecision,
+                sizeTolerance: sizeTolerance,
+                concurrentReads: concurrentReads
+            )
+        }
+    return diff.skipping(left.skipped.union(right.skipped))
 }
 
 /// Compares directories using exact filename matching
@@ -267,6 +290,7 @@ private func exactComparison(
     let onlyInLeft = filesLeft.subtracting(filesRight)
     let onlyInRight = filesRight.subtracting(filesLeft)
     let common = filesLeft.intersection(filesRight)
+    let pairs = namesakes(left: onlyInLeft, right: onlyInRight, leftPath: leftPath, rightPath: rightPath)
 
     let modified = try await findModifiedFiles(
         common: common,
@@ -274,12 +298,15 @@ private func exactComparison(
         rightPath: rightPath,
         concurrentReads: concurrentReads
     )
+    let paired = try await classifyFuzzyMatches(
+        pairs, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0)
 
     return DirectoryDifference(
-        onlyInLeft: onlyInLeft,
-        onlyInRight: onlyInRight,
-        common: common.subtracting(modified),
-        modified: modified
+        onlyInLeft: onlyInLeft.subtracting(pairs.keys),
+        onlyInRight: onlyInRight.subtracting(pairs.values),
+        common: common.subtracting(modified).union(paired.common),
+        modified: modified.union(paired.modified),
+        matches: pairs
     )
 }
 
@@ -295,8 +322,11 @@ private func fuzzyComparison(
     concurrentReads: Int
 ) async throws -> DirectoryDifference {
     let exactCommon = filesLeft.intersection(filesRight)
-    let unmatchedLeft = filesLeft.subtracting(filesRight)
-    let unmatchedRight = filesRight.subtracting(filesLeft)
+    let pairs = namesakes(
+        left: filesLeft.subtracting(filesRight), right: filesRight.subtracting(filesLeft),
+        leftPath: leftPath, rightPath: rightPath)
+    let unmatchedLeft = filesLeft.subtracting(filesRight).subtracting(pairs.keys)
+    let unmatchedRight = filesRight.subtracting(filesLeft).subtracting(pairs.values)
 
     let fuzzyMatches = findFuzzyMatches(
         leftFiles: unmatchedLeft,
@@ -310,6 +340,8 @@ private func fuzzyComparison(
         rightPath: rightPath,
         concurrentReads: concurrentReads
     )
+    let paired = try await classifyFuzzyMatches(
+        pairs, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0)
     let fuzzy = try await classifyFuzzyMatches(
         fuzzyMatches,
         leftPath: leftPath,
@@ -320,10 +352,68 @@ private func fuzzyComparison(
     return DirectoryDifference(
         onlyInLeft: unmatchedLeft.subtracting(fuzzyMatches.keys),
         onlyInRight: unmatchedRight.subtracting(fuzzyMatches.values),
-        common: exactCommon.subtracting(exactModified).union(fuzzy.common),
-        modified: exactModified.union(fuzzy.modified),
-        matches: fuzzyMatches
+        common: exactCommon.subtracting(exactModified).union(paired.common).union(fuzzy.common),
+        modified: exactModified.union(paired.modified).union(fuzzy.modified),
+        matches: pairs.merging(fuzzyMatches) { pair, _ in pair }
     )
+}
+
+/// Pairs left and right files whose names differ but that the volume takes as one name,
+/// such as `a` and `A` on a case-insensitive volume: the left's name finds the right file
+/// on the right, or the right's name finds the left file on the left. The file system
+/// decides, so its own rules for case and Unicode forms apply. A file that two names
+/// reach, such as a hard link, pairs with neither.
+/// - Returns: Left relative path to right relative path, each file in one pair at most
+private func namesakes(left: Set<String>, right: Set<String>, leftPath: String, rightPath: String)
+    -> [String: String]
+{
+    guard !left.isEmpty, !right.isEmpty else {
+        return [:]
+    }
+    let leftBase = absolutePath(leftPath)
+    let rightBase = absolutePath(rightPath)
+
+    func identities(_ files: Set<String>, in base: String) -> [ItemIdentity: String] {
+        var found: [ItemIdentity: String] = [:]
+        var shared = Set<ItemIdentity>()
+        for file in files {
+            guard let identity = itemIdentity(at: joinPath(base, file)) else {
+                continue
+            }
+            if found.updateValue(file, forKey: identity) != nil {
+                shared.insert(identity)
+            }
+        }
+        return found.filter { !shared.contains($0.key) }
+    }
+
+    var pairs: [String: String] = [:]
+    var pairedRight = Set<String>()
+    // Most names find nothing on the other side, so each side's identities are read only
+    // once a name finds something
+    var rightIdentities: [ItemIdentity: String]?
+    for file in left.sorted() {
+        guard let identity = itemIdentity(at: joinPath(rightBase, file)) else {
+            continue
+        }
+        rightIdentities = rightIdentities ?? identities(right, in: rightBase)
+        if let match = rightIdentities?[identity], !pairedRight.contains(match) {
+            pairs[file] = match
+            pairedRight.insert(match)
+        }
+    }
+    var leftIdentities: [ItemIdentity: String]?
+    for file in right.sorted() where !pairedRight.contains(file) {
+        guard let identity = itemIdentity(at: joinPath(leftBase, file)) else {
+            continue
+        }
+        leftIdentities = leftIdentities ?? identities(left, in: leftBase)
+        if let match = leftIdentities?[identity], pairs[match] == nil {
+            pairs[match] = file
+            pairedRight.insert(file)
+        }
+    }
+    return pairs
 }
 
 /// Compares the content of fuzzy-matched pairs
@@ -367,7 +457,7 @@ private func classifyFuzzyMatches(
 private func optimizedComparison(
     leftPath: String,
     rightPath: String,
-    filesLeft: Set<String>,
+    left: Scan,
     recursive: Bool,
     ignore: Ignore,
     matchPrecision: Double,
@@ -376,55 +466,43 @@ private func optimizedComparison(
 ) async throws -> DirectoryDifference {
     // If matchPrecision is 1.0, use exact matching
     if matchPrecision >= 1.0 {
-        let (common, modified) = try await checkLeftFilesInRight(
-            leftFiles: filesLeft,
+        let (common, modified, skipped) = try await checkLeftFilesInRight(
+            leftFiles: left.files,
             leftPath: leftPath,
             rightPath: rightPath,
             concurrentReads: concurrentReads
         )
 
         return DirectoryDifference(
-            onlyInLeft: filesLeft.subtracting(common).subtracting(modified),
+            onlyInLeft: left.files.subtracting(common).subtracting(modified).excluding(skipped),
             onlyInRight: [],
             common: common,
-            modified: modified
+            modified: modified,
+            skipped: left.skipped.union(skipped)
         )
     }
 
     // For fuzzy matching in optimized mode, we need to scan the right directory
     // because we don't know which files might be similar
-    let filesRight = try await scanDirectory(
+    let right = try await scanDirectory(
         at: rightPath, recursive: recursive, ignore: ignore)
-
-    let exactCommon = filesLeft.intersection(filesRight)
-    let unmatchedLeft = filesLeft.subtracting(filesRight)
-    let unmatchedRight = filesRight.subtracting(filesLeft)
-
-    let fuzzyMatches = findFuzzyMatches(
-        leftFiles: unmatchedLeft,
-        rightFiles: unmatchedRight,
-        threshold: matchPrecision
-    )
-
-    let exactModified = try await findModifiedFiles(
-        common: exactCommon,
+    let full = try await fuzzyComparison(
         leftPath: leftPath,
         rightPath: rightPath,
+        filesLeft: left.files.excluding(right.skipped),
+        filesRight: right.files.excluding(left.skipped),
+        matchPrecision: matchPrecision,
+        sizeTolerance: sizeTolerance,
         concurrentReads: concurrentReads
-    )
-    let fuzzy = try await classifyFuzzyMatches(
-        fuzzyMatches,
-        leftPath: leftPath,
-        rightPath: rightPath,
-        sizeTolerance: sizeTolerance
     )
 
     return DirectoryDifference(
-        onlyInLeft: unmatchedLeft.subtracting(fuzzyMatches.keys),
+        onlyInLeft: full.onlyInLeft,
         onlyInRight: [],
-        common: exactCommon.subtracting(exactModified).union(fuzzy.common),
-        modified: exactModified.union(fuzzy.modified),
-        matches: fuzzyMatches
+        common: full.common,
+        modified: full.modified,
+        matches: full.matches,
+        skipped: left.skipped.union(right.skipped)
     )
 }
 
@@ -433,32 +511,40 @@ private func optimizedComparison(
 private func leafFoldersComparison(
     leftPath: String,
     rightPath: String,
-    filesLeft: Set<String>,
+    left: Scan,
     ignore: Ignore,
     matchPrecision: Double,
     sizeTolerance: Double,
     concurrentReads: Int
 ) async throws -> DirectoryDifference {
     // Derive leaf directories from the files we already scanned
-    let leftLeafDirs = findLeafDirectoriesFromFiles(filesLeft)
-    let filesInRightLeaves = try await scanLeafDirectories(
+    let leftLeafDirs = findLeafDirectoriesFromFiles(left.files)
+    let rightLeaves = try await scanLeafDirectories(
         at: rightPath,
         leafDirs: leftLeafDirs,
         ignore: ignore
     )
+    let filesLeft = left.files.excluding(rightLeaves.skipped)
+    let filesInRightLeaves = rightLeaves.files.excluding(left.skipped)
 
     // If matchPrecision is 1.0, use exact matching
     if matchPrecision >= 1.0 {
         // First, do the optimized check for all left files
-        let (common, modified) = try await checkLeftFilesInRight(
+        let (common, modified, skipped) = try await checkLeftFilesInRight(
             leftFiles: filesLeft,
             leftPath: leftPath,
             rightPath: rightPath,
             concurrentReads: concurrentReads
         )
 
+        // A left file the volume found under another name in a leaf folder is that file
+        let pairs = namesakes(
+            left: common.union(modified).subtracting(filesInRightLeaves),
+            right: filesInRightLeaves.subtracting(filesLeft),
+            leftPath: leftPath, rightPath: rightPath)
+
         // Calculate what's only in right (within left's leaf directories)
-        let onlyInRightLeaves = filesInRightLeaves.subtracting(filesLeft)
+        let onlyInRightLeaves = filesInRightLeaves.subtracting(filesLeft).subtracting(pairs.values)
 
         // For files in both, check if they're modified (but only within left's leaf dirs)
         let commonInLeaves = filesInRightLeaves.intersection(filesLeft)
@@ -470,24 +556,30 @@ private func leafFoldersComparison(
         )
 
         return DirectoryDifference(
-            onlyInLeft: filesLeft.subtracting(common).subtracting(modified),
+            onlyInLeft: filesLeft.subtracting(common).subtracting(modified).excluding(skipped),
             onlyInRight: onlyInRightLeaves,
             common: common.union(commonInLeaves.subtracting(modifiedInLeaves)),
-            modified: modified.union(modifiedInLeaves)
+            modified: modified.union(modifiedInLeaves),
+            matches: pairs,
+            skipped: left.skipped.union(rightLeaves.skipped).union(skipped)
         )
     }
 
     // Use fuzzy matching. Every left file is looked for on the right first, since the
     // leaf folders scanned hold only some of them; the files with no namesake are paired
     // with the right files in the leaf folders.
-    let (exactSame, exactModified) = try await checkLeftFilesInRight(
+    let (exactSame, exactModified, skipped) = try await checkLeftFilesInRight(
         leftFiles: filesLeft,
         leftPath: leftPath,
         rightPath: rightPath,
         concurrentReads: concurrentReads
     )
-    let unmatchedLeft = filesLeft.subtracting(exactSame).subtracting(exactModified)
-    let unmatchedRight = filesInRightLeaves.subtracting(filesLeft)
+    let pairs = namesakes(
+        left: exactSame.union(exactModified).subtracting(filesInRightLeaves),
+        right: filesInRightLeaves.subtracting(filesLeft),
+        leftPath: leftPath, rightPath: rightPath)
+    let unmatchedLeft = filesLeft.subtracting(exactSame).subtracting(exactModified).excluding(skipped)
+    let unmatchedRight = filesInRightLeaves.subtracting(filesLeft).subtracting(pairs.values)
 
     let fuzzyMatches = findFuzzyMatches(
         leftFiles: unmatchedLeft,
@@ -507,11 +599,13 @@ private func leafFoldersComparison(
         onlyInRight: unmatchedRight.subtracting(fuzzyMatches.values),
         common: exactSame.union(fuzzy.common),
         modified: exactModified.union(fuzzy.modified),
-        matches: fuzzyMatches
+        matches: pairs.merging(fuzzyMatches) { pair, _ in pair },
+        skipped: left.skipped.union(rightLeaves.skipped).union(skipped)
     )
 }
 
-/// Checks which files from left exist in right and which are modified
+/// Checks which files from left exist in right and which are modified, and which face an
+/// item on the right that is neither a file nor a folder, such as a symbolic link
 /// This is an optimization that avoids scanning the entire right directory
 @concurrent
 private func checkLeftFilesInRight(
@@ -519,15 +613,22 @@ private func checkLeftFilesInRight(
     leftPath: String,
     rightPath: String,
     concurrentReads: Int
-) async throws -> (common: Set<String>, modified: Set<String>) {
+) async throws -> (common: Set<String>, modified: Set<String>, skipped: Set<String>) {
     let leftBase = absolutePath(leftPath)
     let rightBase = absolutePath(rightPath)
-    let statuses = try await Array(leftFiles).traverseAsync(concurrency: concurrentReads) {
+    // The full scan doesn't look inside a symbolic link to a folder, so neither does this
+    let blocked = otherItems(among: Set(leftFiles.flatMap(folders(of:))), in: rightBase)
+    let statuses = try await Array(leftFiles.excluding(blocked)).traverseAsync(concurrency: concurrentReads) {
         relativePath -> Result<(String, FileStatus), FileSystemError> in
         let fileRight = joinPath(rightBase, relativePath)
-        // A folder where the left has a file is not that file
-        guard regularFileExists(at: fileRight) else {
-            return .success((relativePath, .onlyInLeft))
+        switch itemKind(at: fileRight) {
+            case .file:
+                break
+            case .other:
+                return .success((relativePath, .skipped))
+            case .folder, nil:
+                // A folder where the left has a file is not that file
+                return .success((relativePath, .onlyInLeft))
         }
 
         return filesAreDifferent(joinPath(leftBase, relativePath), fileRight)
@@ -537,23 +638,71 @@ private func checkLeftFilesInRight(
 
     var common = Set<String>()
     var modified = Set<String>()
+    var skipped = blocked
     for (file, status) in statuses {
         switch status {
             case .same:
                 common.insert(file)
             case .modified:
                 modified.insert(file)
+            case .skipped:
+                skipped.insert(file)
             case .onlyInLeft:
                 break  // Will be in onlyInLeft by subtraction
         }
     }
-    return (common, modified)
+    return (common, modified, skipped)
 }
 
 private enum FileStatus {
     case same
     case modified
     case onlyInLeft
+    case skipped
+}
+
+/// The folders a relative path is in, outermost first
+private func folders(of path: String) -> [String] {
+    var folders: [String] = []
+    var index = path.startIndex
+    while let slash = path[index...].firstIndex(of: "/") {
+        folders.append(String(path[..<slash]))
+        index = path.index(after: slash)
+    }
+    return folders
+}
+
+/// The paths among these whose items are neither files nor folders, such as symbolic links
+private func otherItems(among paths: Set<String>, in base: String) -> Set<String> {
+    paths.filter { itemKind(at: joinPath(base, $0)) == .other }
+}
+
+/// What a scan found: the files, and the items that are neither files nor folders, such as
+/// symbolic links and named pipes, which are left out of the comparison
+private struct Scan {
+    var files = Set<String>()
+    var skipped = Set<String>()
+}
+
+extension Set<String> {
+    /// The paths that are not one of `skipped`, nor inside one
+    fileprivate func excluding(_ skipped: Set<String>) -> Set<String> {
+        guard !skipped.isEmpty else {
+            return self
+        }
+        return filter { path in
+            var folder = Substring(path)
+            while true {
+                if skipped.contains(String(folder)) {
+                    return false
+                }
+                guard let slash = folder.lastIndex(of: "/") else {
+                    return true
+                }
+                folder = folder[..<slash]
+            }
+        }
+    }
 }
 
 /// Derives leaf directories from a set of file paths
@@ -593,21 +742,25 @@ private func scanLeafDirectories(
     at path: String,
     leafDirs: Set<String>,
     ignore: Ignore
-) async throws -> Set<String> {
+) async throws -> Scan {
     try await Task.detached {
         let baseURL = URL(fileURLWithPath: path)
         let root = ScanRoot(baseURL)
 
-        var files = Set<String>()
+        // A leaf folder on the right that is, or is in, a symbolic link is not scanned: the
+        // full scan doesn't look inside one
+        var scan = Scan()
+        scan.skipped = otherItems(
+            among: Set(leafDirs.flatMap { folders(of: $0) + [$0] }), in: baseURL.path(percentEncoded: false))
 
         // Scan each leaf directory
-        for leafDir in leafDirs {
+        for leafDir in leafDirs.excluding(scan.skipped) {
             let leafURL = baseURL.appendingPathComponent(leafDir)
 
             guard
                 case .success(let enumerator) = directoryEnumerator(
                     at: leafURL,
-                    includingPropertiesForKeys: [.isDirectoryKey],
+                    includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey],
                     options: [.skipsSubdirectoryDescendants]
                 )
             else {
@@ -615,43 +768,48 @@ private func scanLeafDirectories(
             }
 
             while let fileURL = enumerator.nextObject() as? URL {
-                let resourceValues = try fileURL.resourceValues(forKeys: [.isDirectoryKey])
+                let resourceValues = try fileURL.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
                 if resourceValues.isDirectory == true {
                     continue
                 }
 
                 let relativePath = root.relativePath(of: fileURL)
-                if !ignore.shouldIgnore(relativePath, isDirectory: false) {
-                    files.insert(relativePath)
+                if ignore.shouldIgnore(relativePath, isDirectory: false) {
+                    continue
+                }
+                if resourceValues.isRegularFile == true {
+                    scan.files.insert(relativePath)
+                } else {
+                    scan.skipped.insert(relativePath)
                 }
             }
         }
 
-        return files
+        return scan
     }.value
 }
 
 /// Scans a directory and returns relative paths of all files
 @concurrent
 private func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
-    async throws -> Set<String>
+    async throws -> Scan
 {
     let baseURL = URL(fileURLWithPath: path)
 
     return try await Task.detached {
         let enumerator = try directoryEnumerator(
             at: baseURL,
-            includingPropertiesForKeys: [.isDirectoryKey],
+            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey],
             options: recursive ? [] : [.skipsSubdirectoryDescendants]
         )
         .mapError { _ in DirectoryDifferenceError.accessDenied(path) }
         .get()
 
         let root = ScanRoot(baseURL)
-        var files = Set<String>()
+        var scan = Scan()
 
         while let fileURL = enumerator.nextObject() as? URL {
-            let resourceValues = try fileURL.resourceValues(forKeys: [.isDirectoryKey])
+            let resourceValues = try fileURL.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
             let relativePath = root.relativePath(of: fileURL)
 
             if resourceValues.isDirectory == true {
@@ -660,12 +818,17 @@ private func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
                 if ignore.shouldIgnore(relativePath, isDirectory: true) {
                     enumerator.skipDescendants()
                 }
-            } else if !ignore.shouldIgnore(relativePath, isDirectory: false) {
-                files.insert(relativePath)
+            } else if ignore.shouldIgnore(relativePath, isDirectory: false) {
+                continue
+            } else if resourceValues.isRegularFile == true {
+                scan.files.insert(relativePath)
+            } else {
+                // A symbolic link or named pipe: reading one can fail or never end
+                scan.skipped.insert(relativePath)
             }
         }
 
-        return files
+        return scan
     }.value
 }
 

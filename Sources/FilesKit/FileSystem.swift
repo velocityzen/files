@@ -98,6 +98,51 @@ func joinPath(_ directory: String, _ relativePath: String) -> String {
     directory.hasSuffix("/") ? directory + relativePath : directory + "/" + relativePath
 }
 
+/// Which item a path names on its volume
+struct ItemIdentity: Hashable {
+    let device: UInt64
+    let inode: UInt64
+}
+
+/// The identity of the item at the path, a symbolic link itself rather than its target
+func itemIdentity(at path: String) -> ItemIdentity? {
+    var info = stat()
+    guard lstat(path, &info) == 0 else {
+        return nil
+    }
+    return ItemIdentity(
+        device: UInt64(truncatingIfNeeded: info.st_dev), inode: UInt64(truncatingIfNeeded: info.st_ino))
+}
+
+/// What kind of item a path names, a symbolic link itself rather than its target
+enum ItemKind {
+    case file
+    case folder
+    /// A symbolic link, named pipe, socket or device
+    case other
+}
+
+func itemKind(at path: String) -> ItemKind? {
+    var info = stat()
+    guard lstat(path, &info) == 0 else {
+        return nil
+    }
+    switch info.st_mode & mode_t(S_IFMT) {
+        case mode_t(S_IFREG): return .file
+        case mode_t(S_IFDIR): return .folder
+        default: return .other
+    }
+}
+
+/// Whether two different paths name one item, such as `a` and `A` on a case-insensitive
+/// volume
+func namesSameItem(_ path: String, _ other: String) -> Bool {
+    guard path != other, let identity = itemIdentity(at: path) else {
+        return false
+    }
+    return identity == itemIdentity(at: other)
+}
+
 // MARK: - Reading
 
 /// The attributes of the item itself, a symbolic link included, as

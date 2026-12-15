@@ -3,6 +3,8 @@ import Foundation
 /// Manages file ignore patterns similar to .gitignore
 public struct Ignore: Sendable {
     private let patterns: [Pattern]
+    /// Patterns no negation can undo, see `init(patterns:)`
+    private let alwaysIgnored: [Pattern]
 
     /// Paths of .filesignore files that were successfully loaded
     public var loadedFiles: [String] = []
@@ -162,20 +164,21 @@ public struct Ignore: Sendable {
         }
     }
 
-    /// Creates an empty Ignore instance
+    /// Creates an Ignore instance that ignores nothing
     public init() {
         self.patterns = []
+        self.alwaysIgnored = []
     }
 
-    /// Creates an Ignore instance from an array of pattern strings
+    /// Creates an Ignore instance from an array of pattern strings. It also ignores
+    /// `.files`, `.filesignore` and the temporary files an interrupted copy can leave, and no
+    /// negation such as `!.files` includes them again: a source folder can't sync its own
+    /// settings into the destination, where the next run trusts them.
     public init(patterns: [String]) {
-        // Always include default patterns to ignore .filesignore files, and the temporary
-        // files an interrupted run can leave
-        let defaultPatterns = [
+        self.patterns = patterns.compactMap { Pattern(line: $0) }
+        self.alwaysIgnored = [
             ".filesignore", ".files", "*\(temporaryFileMarker)", "*\(temporaryFileMarker).*",
-        ]
-        let allPatterns = defaultPatterns + patterns
-        self.patterns = allPatterns.compactMap { Pattern(line: $0) }
+        ].compactMap { Pattern(line: $0) }
     }
 
     /// Loads ignore patterns from .filesignore files from home directory and left and right directories
@@ -243,6 +246,10 @@ public struct Ignore: Sendable {
 
     /// Checks if a file should be ignored
     public func shouldIgnore(_ relativePath: String, isDirectory: Bool = false) -> Bool {
+        if alwaysIgnored.contains(where: { $0.matches(relativePath, isDirectory: isDirectory) }) {
+            return true
+        }
+
         var ignored = false
 
         for pattern in patterns {

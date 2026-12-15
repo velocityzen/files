@@ -879,8 +879,8 @@ struct DirectorySyncTests {
         #expect(TestHelpers.fileExists(at: rightDir.appendingPathComponent("config.json")))
     }
 
-    @Test(".filesignore can be explicitly included with negation pattern")
-    func filesignoreCanBeIncludedExplicitly() async throws {
+    @Test(".filesignore stays ignored with a negation pattern")
+    func filesignoreCannotBeIncludedExplicitly() async throws {
         let leftFiles = [
             ".filesignore": "*.log\n!.filesignore",
             "data.txt": "important data",
@@ -905,14 +905,12 @@ struct DirectorySyncTests {
             results.append(opResult)
         }
 
-        // With !.filesignore in the patterns, it should be included
-        // Should copy both files
-        #expect(results.succeeded == 2)
-        #expect(results.operations.count == 2)
+        // A source's !.filesignore could otherwise sync its settings into the destination
+        #expect(results.succeeded == 1)
+        #expect(results.operations.count == 1)
 
-        // Verify .filesignore WAS copied this time
         let filesignorePath = rightDir.appendingPathComponent(".filesignore")
-        #expect(TestHelpers.fileExists(at: filesignorePath))
+        #expect(!TestHelpers.fileExists(at: filesignorePath))
         #expect(TestHelpers.fileExists(at: rightDir.appendingPathComponent("data.txt")))
     }
 
@@ -1262,7 +1260,8 @@ struct DirectorySyncProperties {
 
     /// Without names that differ only in case or files facing folders, every mode leaves
     /// exactly the trees it promises, reports no failures, and a second run finds nothing
-    /// to do.
+    /// to do. When the newest copy wins and both copies changed at the same time, sync
+    /// can't choose: it reports the file as skipped, on every run.
     @Test(.hegel(testCases: 300))
     func syncLeavesThePromisedTrees() async throws {
         try await property(
@@ -1271,9 +1270,19 @@ struct DirectorySyncProperties {
                     "trees": Trees.Pair(left: ["a/b": "1"], right: ["a/a": "2"]), "mode": Mode.oneWay(deletions: false),
                     "recursive": true, "showMoreRight": true, "concurrentReads": 1, "ignore": [String](),
                     "leftDates": [String: Date](), "rightDates": [String: Date](),
-                ]
+                ],
+                // Both changed at the same time, and sync said nothing
+                [
+                    "trees": Trees.Pair(left: ["a": "1"], right: ["a": "2"]), "mode": Mode.twoWay(.keepNewest),
+                    "recursive": true, "showMoreRight": false, "concurrentReads": 1, "ignore": [String](),
+                    "leftDates": ["a": Date(timeIntervalSince1970: 1_600_000_000)],
+                    "rightDates": ["a": Date(timeIntervalSince1970: 1_600_000_000)],
+                ],
             ],
-            reaching: ["copied", "updated", "deleted", "skipped a difference", "showed more of the right"]
+            reaching: [
+                "copied", "updated", "deleted", "skipped a difference", "showed more of the right",
+                "changed at the same time",
+            ]
         ) { tc in
             let trees = try tc.draw(Trees.pair(clashes: false), named: "trees")
             let mode = try tc.draw(Self.mode, named: "mode")
@@ -1293,7 +1302,24 @@ struct DirectorySyncProperties {
             #expect(try Trees.read(setup.left) == expected.left)
             #expect(try Trees.read(setup.right) == expected.right)
             let again = await Self.sync(setup, mode, recursive: recursive, ignore: ignore, dryRun: true)
-            #expect(again.operations.map(\.relativePath) == [])
+            #expect(again.operations.filter { $0.type != .skip }.map(\.relativePath) == [])
+
+            // Equal times were once skipped without a word
+            var simultaneous = Set<String>()
+            if case .twoWay(.keepNewest) = mode {
+                let left = Trees.visible(setup.leftTree, recursive: recursive, ignore: ignore)
+                let right = Trees.visible(setup.rightTree, recursive: recursive, ignore: ignore)
+                simultaneous = Set(
+                    left.keys.filter {
+                        right[$0] != nil && right[$0] != left[$0] && setup.leftDates[$0] == setup.rightDates[$0]
+                    })
+            }
+            for run in [results.operations, again.operations] {
+                let skips = run.filter { $0.type == .skip }
+                #expect(Set(skips.map(\.relativePath)) == simultaneous)
+                #expect(skips.allSatisfy { $0.reason == "changed on both sides at the same time" })
+            }
+            if !simultaneous.isEmpty { try tc.event("changed at the same time") }
 
             // Showing more of the right lists, and changes nothing for, the right-only files
             // in the folders that hold the left's files and no subfolders
@@ -1328,8 +1354,9 @@ struct DirectorySyncProperties {
         Dictionary(uniqueKeysWithValues: dates.map { (Trees.key($0.key), $0.value) })
     }
 
-    /// With names that differ only in case and files where the other side has a folder,
-    /// sync can't always finish, but it never loses what its mode keeps. The left never
+    /// With files where the other side has a folder, sync can't always finish, but it never
+    /// loses what its mode keeps, and with none it finishes: names that differ only in case
+    /// on a case-insensitive volume are one file. The left never
     /// changes in one-way. One-way without deletions keeps every right file, as it was or
     /// as the left's file at that path. Two-way keeps every file on both sides, each as it
     /// was or as the other side's file at that path, as the strategy allows. When sync
@@ -1350,6 +1377,11 @@ struct DirectorySyncProperties {
                 // The update replaced the right's folder `a`, and `a/b` in it
                 [
                     "trees": Trees.Pair(left: ["a": "1"], right: ["a/b": "2"]), "mode": Mode.oneWay(deletions: false),
+                    "leftDates": [String: Date](), "rightDates": [String: Date](),
+                ],
+                // `a` and `A` were two files, so each copy failed on every run
+                [
+                    "trees": Trees.Pair(left: ["a": "1"], right: ["A": "2"]), "mode": Mode.twoWay(.keepLeft),
                     "leftDates": [String: Date](), "rightDates": [String: Date](),
                 ],
             ],
@@ -1414,13 +1446,129 @@ struct DirectorySyncProperties {
             if leftNames.contains(where: { name in rightNames.contains { $0 != name && Trees.key($0) == Trees.key(name) } }) {
                 try tc.event("names differ only in case")
             }
-            if leftBefore.keys.contains(where: { name in
+            let fileFacesFolder = leftBefore.keys.contains { name in
                 rightBefore.keys.contains { $0.hasPrefix(name + "/") || name.hasPrefix($0 + "/") }
-            }) {
+            }
+            if fileFacesFolder {
                 try tc.event("file facing a folder")
+            } else {
+                #expect(results.failed == 0, "\(results.failedOperations.map { "\($0.operation.relativePath): \($0.error)" })")
             }
             try tc.event(results.failed == 0 ? "finished" : "failed")
         }
+    }
+
+    /// Sync leaves items that are neither files nor folders, such as symbolic links and named
+    /// pipes, as they are, and everything on the other side at or inside their paths, in
+    /// every mode; it reports each one it meets as skipped, and finishes. Every one is met
+    /// when the whole right is compared: in a mirror and in two-way sync.
+    @Test(.hegel(testCases: 200))
+    func specialItemsAreLeftAlone() async throws {
+        try await property(
+            examples: [
+                // A dangling link made the whole sync fail
+                [
+                    "trees": Trees.Pair(left: ["a": "1", "b": "2"], right: [:]), "mode": Mode.oneWay(deletions: true),
+                    "specials": [Trees.SpecialItem(right: false, path: "s", kind: .danglingLink)],
+                ]
+            ],
+            reaching: ["a file faced a skipped item", "skipped a pipe"]
+        ) { tc in
+            let trees = try tc.draw(Trees.pair(clashes: false), named: "trees")
+            let mode = try tc.draw(Self.mode, named: "mode")
+            let specials = try tc.draw(Trees.specials(near: trees), named: "specials")
+            let setup = try Self.write(trees, leftDates: [:], rightDates: [:])
+            let targets = FileManager.default.temporaryDirectory.appendingPathComponent("targets-\(UUID().uuidString)")
+            defer {
+                setup.remove()
+                try? FileManager.default.removeItem(at: targets)
+            }
+            let placed = try Trees.place(specials, left: setup.left, right: setup.right, targets: targets)
+            let paths = Set(placed.map(\.path))
+            let before = Trees.describe(placed, left: setup.left, right: setup.right)
+            let facing = (
+                left: try Trees.read(setup.left).filter { Trees.isAtOrInside($0.key, paths) },
+                right: try Trees.read(setup.right).filter { Trees.isAtOrInside($0.key, paths) })
+
+            let results = await Self.sync(setup, mode, ignore: Ignore(patterns: []))
+
+            #expect(results.failed == 0, "\(results.failedOperations.map { "\($0.operation.relativePath): \($0.error)" })")
+            #expect(Trees.describe(placed, left: setup.left, right: setup.right) == before)
+            #expect(try Trees.read(setup.left).filter { Trees.isAtOrInside($0.key, paths) } == facing.left)
+            #expect(try Trees.read(setup.right).filter { Trees.isAtOrInside($0.key, paths) } == facing.right)
+            let reported = Set(results.operations.filter { $0.type == .skip }.map(\.relativePath))
+            #expect(reported.isSubset(of: paths))
+            #expect(Set(placed.filter { !$0.right }.map(\.path)).isSubset(of: reported))
+            if case .oneWay(deletions: false) = mode {} else {
+                #expect(reported == paths)
+            }
+
+            if !facing.left.isEmpty || !facing.right.isEmpty { try tc.event("a file faced a skipped item") }
+            if placed.contains(where: { $0.kind == .pipe }) { try tc.event("skipped a pipe") }
+        }
+    }
+
+    /// A sync whose task is cancelled while it compares changes nothing, in every mode, and
+    /// reports the cancellation as its one result.
+    @Test(.hegel(testCases: 100))
+    func aCancelledSyncChangesNothing() async throws {
+        try await property { tc in
+            let trees = try tc.draw(Trees.pair(clashes: false), named: "trees")
+            let mode = try tc.draw(Self.mode, named: "mode")
+            let setup = try Self.write(trees, leftDates: [:], rightDates: [:])
+            defer { setup.remove() }
+
+            let reader = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return await Self.sync(setup, mode, ignore: Ignore(patterns: []))
+            }
+            let results = await reader.value
+
+            #expect(results.count == 1 && results.failed == 1)
+            if case .failure(let failure) = results.first {
+                #expect(failure.error is CancellationError)
+            }
+            #expect(try Trees.read(setup.left) == setup.leftTree)
+            #expect(try Trees.read(setup.right) == setup.rightTree)
+        }
+    }
+
+    /// A sync whose reader is cancelled finishes the operation under way, so no file is left
+    /// half copied, and starts no other: it once copied every file.
+    @Test
+    func cancellingTheReaderStopsBeforeTheNextOperation() async throws {
+        let left = try TestHelpers.createTestDirectory(files: [:])
+        let right = try TestHelpers.createTestDirectory(files: [:])
+        defer {
+            try? TestHelpers.cleanupTestDirectory(left)
+            try? TestHelpers.cleanupTestDirectory(right)
+        }
+        // The large file comes first and reports progress while it copies
+        let large = Data(repeating: 7, count: 64 * 1024 * 1024)
+        try large.write(to: left.appendingPathComponent("a.bin"))
+        for index in 0..<10 {
+            try Data("\(index)".utf8).write(to: left.appendingPathComponent("b\(index)"))
+        }
+
+        let reader = Task {
+            for await _ in await directorySync(
+                left: left.path(percentEncoded: false), right: right.path(percentEncoded: false), mode: .oneWay,
+                ignore: Ignore(patterns: []))
+            {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        await reader.value
+
+        // The copy under way finishes on its own time
+        let copied = right.appendingPathComponent("a.bin")
+        for _ in 0..<500 where (try? Data(contentsOf: copied))?.count != large.count {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        let names = try FileManager.default.contentsOfDirectory(atPath: right.path(percentEncoded: false))
+        #expect(names == ["a.bin"])
+        #expect(try Data(contentsOf: copied) == large)
     }
 
     /// A mirror can delete whatever is in its way, so it always finishes, whatever the right

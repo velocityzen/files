@@ -47,7 +47,9 @@ public struct Config: Sendable, CustomStringConvertible {
     /// Loads config from .files in both left and right directories
     /// Right directory values override left directory values
     /// - Parameter trustLeft: When false, settings that can delete or overwrite files
-    ///   (deletions, twoWay, conflictResolution, noIgnore) are dropped from the left .files
+    ///   (matchPrecision, deletions, twoWay, conflictResolution, noIgnore) are dropped from
+    ///   the left .files. A loose fuzzy match pairs files of different names, and a sync
+    ///   then writes one over the other, so matchPrecision is one of them.
     ///   and reported in `ignoredSettings`. Pass false when left is a sync source.
     public static func load(
         leftPath: String,
@@ -98,6 +100,10 @@ public struct Config: Sendable, CustomStringConvertible {
     /// Clears settings that can delete or overwrite files and returns them as "key = value"
     private mutating func removeDestructiveSettings() -> [String] {
         var removed: [String] = []
+        if let v = matchPrecision {
+            removed.append("matchPrecision = \(v)")
+            matchPrecision = nil
+        }
         if let v = deletions {
             removed.append("deletions = \(v)")
             deletions = nil
@@ -150,9 +156,10 @@ public struct Config: Sendable, CustomStringConvertible {
             var config = Config()
 
             for line in content.components(separatedBy: .newlines) {
-                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                // A comment starts at `#`, also after a value. No value holds a `#`.
+                let trimmed = line.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
 
-                guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else {
+                guard !trimmed.isEmpty else {
                     continue
                 }
 

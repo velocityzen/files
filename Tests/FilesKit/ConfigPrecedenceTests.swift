@@ -34,10 +34,10 @@ struct ConfigPrecedenceTests {
         #expect(config.twoWay == nil)
         #expect(config.conflictResolution == nil)
         #expect(config.noIgnore == nil)
-        #expect(config.matchPrecision == 0.8)
+        #expect(config.matchPrecision == nil)
         #expect(
             config.ignoredSettings.map(\.setting) == [
-                "deletions = true", "twoWay = true", "conflictResolution = left",
+                "matchPrecision = 0.8", "deletions = true", "twoWay = true", "conflictResolution = left",
                 "noIgnore = true",
             ])
         #expect(config.ignoredSettings.allSatisfy { $0.file.hasSuffix("/.files") })

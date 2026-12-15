@@ -173,14 +173,13 @@ struct IgnoreTests {
         #expect(!withPatterns.shouldIgnore(".filesignore.backup"))
     }
 
-    @Test("Can explicitly include .filesignore with negation")
-    func testFilesignoreCanBeIncluded() {
-        // Negation pattern should allow including .filesignore
-        let patterns = Ignore(patterns: ["!.filesignore"])
+    @Test("No negation includes .filesignore or .files again")
+    func testFilesignoreCannotBeIncluded() {
+        // A source folder's .filesignore could otherwise sync its .files into the destination
+        let patterns = Ignore(patterns: ["!.filesignore", "!.files"])
 
-        // The default pattern ignores it first, but negation should include it
-        // Last matching pattern wins
-        #expect(!patterns.shouldIgnore(".filesignore"))
+        #expect(patterns.shouldIgnore(".filesignore"))
+        #expect(patterns.shouldIgnore(".files"))
     }
 
     @Test("Text a pattern needs is found wherever its wildcards and escapes put it")
@@ -246,6 +245,38 @@ struct IgnoreProperties {
         count: 1...4
     )
     .map { $0.joined(separator: "/") }
+
+    /// `.files`, `.filesignore` and leftover temporary files are ignored in any folder,
+    /// whatever patterns come after them, negations included.
+    @Test(.hegel(testCases: 1_000))
+    func noPatternIncludesTheToolsOwnFiles() throws {
+        // `!.files` in a source's .filesignore once synced its .files into the destination
+        try property(
+            examples: [["patterns": ["!.files"], "folders": [String](), "name": ".files", "isDirectory": false]],
+            reaching: ["with a negation"]
+        ) { tc in
+            let patterns = try tc.draw(
+                .array(
+                    of: .oneOf(
+                        .element(of: ["!.files", "!.filesignore", "!*", "!**", "!.*", "!*.files-tmp*", "!**/.files", "!/.files"]),
+                        Self.pattern),
+                    count: 0...4),
+                named: "patterns")
+            let folders = try tc.draw(.array(of: .element(of: ["a", "b.c", ".files-dir"]), count: 0...2), named: "folders")
+            let name = try tc.draw(
+                .oneOf(
+                    .element(of: [".files", ".filesignore"]),
+                    Gen.string(of: .characters("ab."), count: 0...4).map { ".\($0).files-tmp" },
+                    Hegel.zip(Gen.string(of: .characters("ab"), count: 0...3), .element(of: [".flac", ".a.b", "."]))
+                        .map { ".\($0)AAAA.files-tmp\($1)" }),
+                named: "name")
+            let isDirectory = try tc.draw(.bool(probability: 0.2), named: "isDirectory")
+            let path = (folders + [name]).joined(separator: "/")
+
+            #expect(Ignore(patterns: patterns).shouldIgnore(path, isDirectory: isDirectory), "\(path.debugDescription)")
+            if patterns.contains(where: { $0.hasPrefix("!") }) { try tc.event("with a negation") }
+        }
+    }
 
     /// Whether a path is ignored is what the reference matcher says, for files and folders.
     @Test(.hegel(testCases: 2_000))
@@ -400,9 +431,12 @@ struct IgnoreProperties {
         }
 
         let patterns: [Pattern]
+        /// Ignored whatever the patterns say
+        let alwaysIgnored: [Pattern]
 
         init(patterns lines: [String]) {
-            patterns = ([".filesignore", ".files"] + lines).compactMap(Self.pattern)
+            patterns = lines.compactMap(Self.pattern)
+            alwaysIgnored = [".filesignore", ".files", "*.files-tmp", "*.files-tmp.*"].compactMap(Self.pattern)
         }
 
         static func pattern(_ line: String) -> Pattern? {
@@ -457,6 +491,9 @@ struct IgnoreProperties {
         /// true when ignored, false when a negation re-included it, nil when no pattern matched
         func ignores(_ path: String, isDirectory: Bool) -> Bool? {
             let scalars = Array(path.unicodeScalars)
+            if alwaysIgnored.contains(where: { matches($0, scalars, isDirectory: isDirectory) }) {
+                return true
+            }
             return patterns.last { matches($0, scalars, isDirectory: isDirectory) }
                 .map { !$0.isNegation }
         }
