@@ -230,7 +230,8 @@ enum Trees {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         FileManager.default.createFile(
-            atPath: directory.appendingPathComponent("a").path(percentEncoded: false), contents: nil)
+            atPath: directory.appendingPathComponent("a").path(percentEncoded: false), contents: nil
+        )
         return FileManager.default.fileExists(
             atPath: directory.appendingPathComponent("A").path(percentEncoded: false))
     }()
@@ -243,7 +244,8 @@ enum Trees {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         FileManager.default.createFile(
-            atPath: directory.appendingPathComponent("\u{E9}").path(percentEncoded: false), contents: nil)
+            atPath: directory.appendingPathComponent("\u{E9}").path(percentEncoded: false),
+            contents: nil)
         return access(directory.path(percentEncoded: false) + "/e\u{301}", F_OK) == 0
     }()
 
@@ -256,7 +258,8 @@ enum Trees {
     /// A path's exact spelling, scalar by scalar: two Unicode forms of a name are equal as
     /// strings but are spelled apart
     static func spelled(_ path: String) -> String {
-        path.unicodeScalars.map { $0.isASCII ? String($0) : "\\u{\(String($0.value, radix: 16))}" }.joined()
+        path.unicodeScalars.map { $0.isASCII ? String($0) : "\\u{\(String($0.value, radix: 16))}" }
+            .joined()
     }
 
     /// The exact spellings of these paths
@@ -292,7 +295,8 @@ enum Trees {
     static func isInside(_ path: String, _ folder: String) -> Bool {
         let components = path.split(separator: "/")
         let depth = folder.split(separator: "/").count
-        return components.count > depth && sameOnVolume(components.prefix(depth).joined(separator: "/"), folder)
+        return components.count > depth
+            && sameOnVolume(components.prefix(depth).joined(separator: "/"), folder)
     }
 
     /// The folders a path is in, outermost first
@@ -316,8 +320,10 @@ enum Trees {
         var description: String {
             let folders =
                 leftFolders.isEmpty && rightFolders.isEmpty
-                ? "" : ", left folders: \(leftFolders.sorted()), right folders: \(rightFolders.sorted())"
-            return "left: \(left.sorted { $0.key < $1.key }), right: \(right.sorted { $0.key < $1.key })\(folders)"
+                ? ""
+                : ", left folders: \(leftFolders.sorted()), right folders: \(rightFolders.sorted())"
+            return
+                "left: \(left.sorted { $0.key < $1.key }), right: \(right.sorted { $0.key < $1.key })\(folders)"
         }
     }
 
@@ -338,10 +344,13 @@ enum Trees {
     /// The folders among these that can be empty next to the tree's files: none at or inside
     /// a file, nor holding one. Unless `facing` is allowed, none sits where `other` has a
     /// file, or inside one.
-    static func emptyFolders(_ paths: [String], in tree: Tree, other: Tree, facing: Bool) -> Set<String> {
+    static func emptyFolders(_ paths: [String], in tree: Tree, other: Tree, facing: Bool) -> Set<
+        String
+    > {
         Set(
             paths.filter { folder in
-                !tree.keys.contains { clash($0, folder) } && (facing || !facesFile(folder, other.keys))
+                !tree.keys.contains { clash($0, folder) }
+                    && (facing || !facesFile(folder, other.keys))
             })
     }
 
@@ -351,7 +360,9 @@ enum Trees {
     /// compare. A volume that keeps the two forms apart, as Linux's usually do, holds both as
     /// two names, which the models here don't describe, so they are drawn only where the
     /// volume takes them as one. Twice, so that they come up as often as a case variant.
-    static let unicodeForms = normalizationInsensitive ? [["\u{E9}", "e\u{301}", "b"], ["\u{E9}", "e\u{301}", "a"]] : []
+    static let unicodeForms =
+        normalizationInsensitive
+        ? [["\u{E9}", "e\u{301}", "b"], ["\u{E9}", "e\u{301}", "a"]] : []
 
     /// Two trees. The right one starts from the left one, each file dropped, kept or changed,
     /// and gets files of its own, some in the left's folders. Each side can have empty
@@ -364,7 +375,8 @@ enum Trees {
                 .element(
                     of: clashes
                         ? [["a", "A", "b"], ["a", "b"], ["x.txt", "X.TXT", "b", "B"]] + unicodeForms
-                        : [["a", "b"], ["a", "b", "c.txt"], ["x", "y.txt", "z"]] + (caseInsensitive ? [] : [["a", "A", "b"]])))
+                        : [["a", "b"], ["a", "b", "c.txt"], ["x", "y.txt", "z"]]
+                            + (caseInsensitive ? [] : [["a", "A", "b"]])))
             let path = Gen.array(of: .element(of: names), count: 1...3)
                 .map { $0.joined(separator: "/") }
             let left = build(try tc.draw(.array(of: Hegel.zip(path, content), count: 0...6)))
@@ -377,9 +389,15 @@ enum Trees {
                     default:
                         // The same path, spelled another way in case or Unicode form
                         let spelled = try path.split(separator: "/").map { component in
-                            try tc.draw(.element(of: names.filter { $0.lowercased() == component.lowercased() }))
+                            try tc.draw(
+                                .element(
+                                    of: names.filter { $0.lowercased() == component.lowercased() }))
                         }
-                        rightEntries.append((spelled.joined(separator: "/"), try tc.draw(.element(of: [content, "2"]))))
+                        rightEntries.append(
+                            (
+                                spelled.joined(separator: "/"),
+                                try tc.draw(.element(of: [content, "2"]))
+                            ))
                 }
             }
             rightEntries += try tc.draw(.array(of: Hegel.zip(path, content), count: 0...4))
@@ -387,21 +405,27 @@ enum Trees {
             let folders = Set(left.keys.map { ($0 as NSString).deletingLastPathComponent })
                 .filter { !$0.isEmpty }.sorted()
             if !folders.isEmpty {
-                let sibling = Hegel.zip(Gen.element(of: folders), Gen.element(of: names)).map { "\($0)/\($1)" }
+                let sibling = Hegel.zip(Gen.element(of: folders), Gen.element(of: names)).map {
+                    "\($0)/\($1)"
+                }
                 rightEntries += try tc.draw(.array(of: Hegel.zip(sibling, content), count: 0...2))
             }
             let right = build(rightEntries, avoiding: clashes ? [:] : left)
             let folderPaths = Gen.array(of: path, count: 0...2)
             return Pair(
                 left: left, right: right,
-                leftFolders: emptyFolders(try tc.draw(folderPaths), in: left, other: right, facing: clashes),
-                rightFolders: emptyFolders(try tc.draw(folderPaths), in: right, other: left, facing: clashes))
+                leftFolders: emptyFolders(
+                    try tc.draw(folderPaths), in: left, other: right, facing: clashes),
+                rightFolders: emptyFolders(
+                    try tc.draw(folderPaths), in: right, other: left, facing: clashes))
         }
     }
 
     /// Writes the tree into a new temporary directory, with these empty folders and
     /// modification dates
-    static func write(_ tree: Tree, folders: Set<String> = [], modified: [String: Date] = [:]) throws -> URL {
+    static func write(_ tree: Tree, folders: Set<String> = [], modified: [String: Date] = [:])
+        throws -> URL
+    {
         let directory = TestHelpers.temporaryDirectory
             .appendingPathComponent("tree-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -448,7 +472,8 @@ enum Trees {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: path])
         }
         defer { close(descriptor) }
-        try FileHandle(fileDescriptor: descriptor, closeOnDealloc: false).write(contentsOf: Data(content.utf8))
+        try FileHandle(fileDescriptor: descriptor, closeOnDealloc: false).write(
+            contentsOf: Data(content.utf8))
     }
 
     /// The kind of the item at a path in a directory, not following a symbolic link, or nil
@@ -458,7 +483,9 @@ enum Trees {
         let components = path.split(separator: "/")
         for (index, component) in components.enumerated() {
             prefix = (prefix as NSString).appendingPathComponent(String(component))
-            let type = (try? FileManager.default.attributesOfItem(atPath: prefix))?[.type] as? FileAttributeType
+            let type =
+                (try? FileManager.default.attributesOfItem(atPath: prefix))?[.type]
+                as? FileAttributeType
             if index == components.count - 1 {
                 return type
             }
@@ -477,7 +504,8 @@ enum Trees {
         var tree = Tree()
         for path in try FileManager.default.subpathsOfDirectory(atPath: root)
         where marker.map({ !path.contains($0) }) ?? true && kind(path, in: root) == .typeRegular {
-            tree[path] = try String(contentsOfFile: (root as NSString).appendingPathComponent(path), encoding: .utf8)
+            tree[path] = try String(
+                contentsOfFile: (root as NSString).appendingPathComponent(path), encoding: .utf8)
         }
         return tree
     }
@@ -486,7 +514,9 @@ enum Trees {
     static func folders(_ directory: URL) throws -> Set<String> {
         let root = directory.path(percentEncoded: false)
         return Set(
-            try FileManager.default.subpathsOfDirectory(atPath: root).filter { kind($0, in: root) == .typeDirectory })
+            try FileManager.default.subpathsOfDirectory(atPath: root).filter {
+                kind($0, in: root) == .typeDirectory
+            })
     }
 
     /// An item that is neither a file nor a folder
@@ -522,14 +552,17 @@ enum Trees {
             }
         }
         let (leftPaths, rightPaths) = (prefixes(pair.left), prefixes(pair.right))
-        let paths = Array(Set(["s", "a", "x", "a/s", "x/s", "a/b", "b/s", "a/a/s"] + leftPaths + rightPaths)).sorted()
+        let paths = Array(
+            Set(["s", "a", "x", "a/s", "x/s", "a/b", "b/s", "a/a/s"] + leftPaths + rightPaths)
+        ).sorted()
         let item = Hegel.zip(Gen.bool(), Gen.element(of: paths))
         // On a volume that ignores case, an item can meet a path of the other side's under
         // another spelling
         let respelled =
             Set(leftPaths.map { $0.uppercased() }).subtracting(leftPaths).map { (true, $0) }
             + Set(rightPaths.map { $0.uppercased() }).subtracting(rightPaths).map { (false, $0) }
-        let placed = caseInsensitive && !respelled.isEmpty
+        let placed =
+            caseInsensitive && !respelled.isEmpty
             ? Gen.oneOf(item, Gen.element(of: respelled.sorted { "\($0)" < "\($1)" })) : item
         return .array(
             of: Hegel.zip(placed, Gen.element(of: Special.allCases))
@@ -544,7 +577,8 @@ enum Trees {
         _ items: [SpecialItem], left: URL, right: URL, targets: URL
     ) throws -> [SpecialItem] {
         let manager = FileManager.default
-        try manager.createDirectory(at: targets.appendingPathComponent("folder"), withIntermediateDirectories: true)
+        try manager.createDirectory(
+            at: targets.appendingPathComponent("folder"), withIntermediateDirectories: true)
         try Data("1".utf8).write(to: targets.appendingPathComponent("file"))
         try Data("1".utf8).write(to: targets.appendingPathComponent("folder/y.txt"))
         try Data("2".utf8).write(to: targets.appendingPathComponent("folder/s"))
@@ -552,7 +586,8 @@ enum Trees {
         for drawn in items {
             let side = (drawn.right ? right : left).path(percentEncoded: false)
             // The item lands in the folders the side has, by the names they have there
-            let item = SpecialItem(right: drawn.right, path: spelledOnDisk(drawn.path, in: side), kind: drawn.kind)
+            let item = SpecialItem(
+                right: drawn.right, path: spelledOnDisk(drawn.path, in: side), kind: drawn.kind)
             let folders = (item.path as NSString).pathComponents.dropLast().indices.map {
                 (item.path as NSString).pathComponents[...$0].joined(separator: "/")
             }
@@ -569,14 +604,18 @@ enum Trees {
                 continue
             }
             let url = URL(fileURLWithPath: (side as NSString).appendingPathComponent(item.path))
-            try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try manager.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             switch item.kind {
                 case .linkToFile:
-                    try manager.createSymbolicLink(at: url, withDestinationURL: targets.appendingPathComponent("file"))
+                    try manager.createSymbolicLink(
+                        at: url, withDestinationURL: targets.appendingPathComponent("file"))
                 case .danglingLink:
-                    try manager.createSymbolicLink(at: url, withDestinationURL: targets.appendingPathComponent("none"))
+                    try manager.createSymbolicLink(
+                        at: url, withDestinationURL: targets.appendingPathComponent("none"))
                 case .linkToFolder:
-                    try manager.createSymbolicLink(at: url, withDestinationURL: targets.appendingPathComponent("folder"))
+                    try manager.createSymbolicLink(
+                        at: url, withDestinationURL: targets.appendingPathComponent("folder"))
                 case .pipe:
                     guard mkfifo(url.path(percentEncoded: false), 0o644) == 0 else {
                         continue
@@ -594,7 +633,9 @@ enum Trees {
         let components = path.split(separator: "/").map(String.init)
         for (index, component) in components.enumerated() {
             let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
-            let name = index < components.count - 1 ? names.first { sameOnVolume($0, component) } ?? component : component
+            let name =
+                index < components.count - 1
+                ? names.first { sameOnVolume($0, component) } ?? component : component
             spelled.append(name)
             folder = (folder as NSString).appendingPathComponent(name)
         }
@@ -604,10 +645,14 @@ enum Trees {
     /// Each special item's kind and link target, to see that nothing changed it
     static func describe(_ items: [SpecialItem], left: URL, right: URL) -> [String] {
         items.map { item in
-            let path = (item.right ? right : left).appendingPathComponent(item.path).path(percentEncoded: false)
-            let type = (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType
+            let path = (item.right ? right : left).appendingPathComponent(item.path).path(
+                percentEncoded: false)
+            let type =
+                (try? FileManager.default.attributesOfItem(atPath: path))?[.type]
+                as? FileAttributeType
             let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path)
-            return "\(item.right ? "right" : "left") \(item.path): \(type?.rawValue ?? "missing") \(target ?? "")"
+            return
+                "\(item.right ? "right" : "left") \(item.path): \(type?.rawValue ?? "missing") \(target ?? "")"
         }
     }
 

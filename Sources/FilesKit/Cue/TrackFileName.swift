@@ -26,9 +26,12 @@ enum TrackFileName {
     static func stem(number: Int, width: Int, performer: String?, title: String?) -> String {
         let paddedNumber =
             String(repeating: "0", count: max(0, width - String(number).count)) + String(number)
-        return [paddedNumber, performer.flatMap(nonBlank), title.flatMap(usableTitle) ?? "Track \(paddedNumber)"]
-            .compact()
-            .joined(separator: " - ")
+        return [
+            paddedNumber, performer.flatMap(nonBlank),
+            title.flatMap(usableTitle) ?? "Track \(paddedNumber)",
+        ]
+        .compact()
+        .joined(separator: " - ")
     }
 
     /// The text, or nil when it holds nothing but whitespace

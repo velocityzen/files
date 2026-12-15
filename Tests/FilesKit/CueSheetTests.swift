@@ -155,13 +155,15 @@ struct CueSheetTests {
     @Test(
         "Detects a legacy code page from one short title",
         arguments: [
-            (String.Encoding.windowsCP1252, "Ñandú"), (.windowsCP1252, "Ça va"), (.windowsCP1252, "Señorita"),
+            (String.Encoding.windowsCP1252, "Ñandú"), (.windowsCP1252, "Ça va"),
+            (.windowsCP1252, "Señorita"),
             (.shiftJIS, "花束を君に"), (.shiftJIS, "ヒカル"), (.shiftJIS, "夜"),
             (.windowsCP1251, "Кукушка"), (.windowsCP1251, "Пачка сигарет"),
             (.windowsCP1250, "Łódź"), (.windowsCP1250, "Zażółć gęślą jaźń"),
             (.windowsCP1253, "Ζορμπάς"), (.windowsCP1253, "Μίκης Θεοδωράκης"),
             (.windowsCP1254, "Ağlama"), (.windowsCP1254, "Şımarık"),
-            (Self.codePage(.windowsArabic), "فيروز"), (Self.codePage(.windowsArabic), "نسم علينا الهوى"),
+            (Self.codePage(.windowsArabic), "فيروز"),
+            (Self.codePage(.windowsArabic), "نسم علينا الهوى"),
             (Self.codePage(.dosThai), "รักเธอ"), (Self.codePage(.big5), "周杰倫 葉惠美 以父之名"),
             (Self.codePage(.EUC_KR), "아이유 꽃갈피 나의 옛날이야기"),
         ])
@@ -192,7 +194,9 @@ struct CueSheetTests {
             (.windowsCP1251, "Кино", "Группа крови", "Группа крови"),
             (.shiftJIS, "宇多田ヒカル", "First Love", "Automatic"),
         ])
-    func detectsEncodingOfASheet(encoding: String.Encoding, performer: String, album: String, track: String) throws {
+    func detectsEncodingOfASheet(
+        encoding: String.Encoding, performer: String, album: String, track: String
+    ) throws {
         let path = try writeCue(
             "PERFORMER \"\(performer)\"\nTITLE \"\(album)\"\nFILE \"\(performer) - \(album).flac\" WAVE\n"
                 + "  TRACK 01 AUDIO\n    TITLE \"\(track)\"\n    INDEX 01 00:00:00\n",
@@ -203,11 +207,14 @@ struct CueSheetTests {
         #expect(sheet.performer == performer)
         #expect(sheet.title == album)
         #expect(sheet.tracks.first?.title == track)
-        #expect(String(data: try Data(contentsOf: URL(fileURLWithPath: path)), encoding: used) != nil)
+        #expect(
+            String(data: try Data(contentsOf: URL(fileURLWithPath: path)), encoding: used) != nil)
     }
 
     static func codePage(_ encoding: CFStringEncodings) -> String.Encoding {
-        String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(encoding.rawValue)))
+        String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(encoding.rawValue))
+        )
     }
     #endif
 
@@ -264,7 +271,9 @@ struct CueTimeProperties {
 
     /// Sample rates people use, and any whole rate
     static let wholeRate: Gen<Int> = .oneOf(
-        .element(of: [44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 8_000, 11_025, 22_050, 32_000]),
+        .element(of: [
+            44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 8_000, 11_025, 22_050, 32_000,
+        ]),
         .int(in: 1...1_000_000)
     )
 
@@ -279,7 +288,10 @@ struct CueTimeProperties {
         // So many minutes once overflowed the frame count, which crashed
         try property(
             examples: [
-                ["minutes": 999_999_999_999_999_999, "seconds": 0, "frames": 0, "zeros": [0, 0, 0]]
+                [
+                    "minutes": 999_999_999_999_999_999, "seconds": 0, "frames": 0,
+                    "zeros": [0, 0, 0],
+                ]
             ],
             reaching: ["too long to count", "parsed"]
         ) { tc in
@@ -291,7 +303,8 @@ struct CueTimeProperties {
                 .map { Self.padded($1, zeros[$0]) }.joined(separator: ":")
 
             let (minuteFrames, overflow) = minutes.multipliedReportingOverflow(by: 4_500)
-            let (expected, totalOverflow) = minuteFrames.addingReportingOverflow(seconds * 75 + frames)
+            let (expected, totalOverflow) = minuteFrames.addingReportingOverflow(
+                seconds * 75 + frames)
             if overflow || totalOverflow {
                 #expect(CueTime(text) == nil)
                 try tc.event("too long to count")
@@ -311,7 +324,9 @@ struct CueTimeProperties {
             let frames = try tc.draw(
                 .oneOf(.int(in: 0...(100 * 4_500)), .int(in: 0...Int.max)), named: "frames")
             let time = CueTime(frames: frames)
-            #expect(time.description.wholeMatch(of: /[0-9]{2,}:[0-9]{2}:[0-9]{2}/) != nil, "\(time.description)")
+            #expect(
+                time.description.wholeMatch(of: /[0-9]{2,}:[0-9]{2}:[0-9]{2}/) != nil,
+                "\(time.description)")
             #expect(CueTime(time.description) == time, "\(time.description)")
         }
     }
@@ -336,7 +351,8 @@ struct CueTimeProperties {
                 .oneOf(
                     .just(""),
                     .element(of: [
-                        "60", "75", "-1", "1.5", "a", " 1", "1 ", "+1", "-0", "+0", "٣", "1\u{301}", "\u{301}1",
+                        "60", "75", "-1", "1.5", "a", " 1", "1 ", "+1", "-0", "+0", "٣", "1\u{301}",
+                        "\u{301}1",
                         "１", "²",
                     ]),
                     .string(of: .characters("0123456789:x+-"), count: 0...4),
@@ -347,10 +363,13 @@ struct CueTimeProperties {
             parts.insert(bad, at: min(position, parts.count))
             let text = parts.joined(separator: ":")
 
-            let fieldsInText = text.unicodeScalars.split(separator: ":", omittingEmptySubsequences: false)
+            let fieldsInText = text.unicodeScalars.split(
+                separator: ":", omittingEmptySubsequences: false)
             let isTime =
                 fieldsInText.count == 3
-                && fieldsInText.allSatisfy { !$0.isEmpty && $0.allSatisfy { ("0"..."9").contains($0) } }
+                && fieldsInText.allSatisfy {
+                    !$0.isEmpty && $0.allSatisfy { ("0"..."9").contains($0) }
+                }
                 && Int(String(String.UnicodeScalarView(fieldsInText[1]))).map { $0 < 60 } == true
                 && Int(String(String.UnicodeScalarView(fieldsInText[2]))).map { $0 < 75 } == true
             if !isTime {
@@ -368,7 +387,8 @@ struct CueTimeProperties {
             let rate = try tc.draw(Self.wholeRate, named: "rate")
             let fraction = try tc.draw(Self.fraction, named: "fraction")
             let time = CueTime(frames: seconds * 75)
-            #expect(time.samples(atSampleRate: Double(rate) + fraction) == Int64(seconds) * Int64(rate))
+            #expect(
+                time.samples(atSampleRate: Double(rate) + fraction) == Int64(seconds) * Int64(rate))
         }
     }
 
@@ -386,13 +406,16 @@ struct CueTimeProperties {
             ]
         ) { tc in
             let samplesPerFrame = try tc.draw(
-                .oneOf(.element(of: [588, 640, 1_176, 1_280, 2_352, 2_560, 147, 294]), .int(in: 1...2_560)),
+                .oneOf(
+                    .element(of: [588, 640, 1_176, 1_280, 2_352, 2_560, 147, 294]),
+                    .int(in: 1...2_560)),
                 named: "samplesPerFrame")
             let frames = try tc.draw(
                 .oneOf(.int(in: 0...1_000_000), .int(in: 0...(Int.max / 2_560))), named: "frames")
             let rate = Double(samplesPerFrame * 75)
             #expect(
-                CueTime(frames: frames).samples(atSampleRate: rate) == Int64(frames) * Int64(samplesPerFrame))
+                CueTime(frames: frames).samples(atSampleRate: rate) == Int64(frames)
+                    * Int64(samplesPerFrame))
         }
     }
 
@@ -405,9 +428,12 @@ struct CueTimeProperties {
             examples: [["earlier": 0, "later": Int.max, "rate": 44_100, "fraction": 0.0]],
             reaching: ["too long to count"]
         ) { tc in
-            let earlier = try tc.draw(.oneOf(.int(in: 0...1_000_000), .int(in: 0...Int.max)), named: "earlier")
+            let earlier = try tc.draw(
+                .oneOf(.int(in: 0...1_000_000), .int(in: 0...Int.max)), named: "earlier")
             let later = try tc.draw(.int(in: earlier...Int.max), named: "later")
-            let rate = Double(try tc.draw(Self.wholeRate, named: "rate")) + (try tc.draw(Self.fraction, named: "fraction"))
+            let rate =
+                Double(try tc.draw(Self.wholeRate, named: "rate"))
+                + (try tc.draw(Self.fraction, named: "fraction"))
             let laterSamples = CueTime(frames: later).samples(atSampleRate: rate)
             #expect(CueTime(frames: earlier).samples(atSampleRate: rate) <= laterSamples)
             if laterSamples == .max {
@@ -422,11 +448,13 @@ struct CueTimeProperties {
     func unusableRatesArePastTheEnd() throws {
         // NaN once crashed converting the rate to a whole number
         try property(examples: [["frames": 0, "rate": Double.nan]]) { tc in
-            let frames = try tc.draw(.oneOf(.int(in: 0...1_000_000), .int(in: 0...Int.max)), named: "frames")
+            let frames = try tc.draw(
+                .oneOf(.int(in: 0...1_000_000), .int(in: 0...Int.max)), named: "frames")
             let rate = try tc.draw(
                 .oneOf(
                     .element(of: [
-                        Double.nan, .infinity, -.infinity, 0, 0.4, 0.5.nextDown, -0.5, -1, -44_100, 1e19, -1e19,
+                        Double.nan, .infinity, -.infinity, 0, 0.4, 0.5.nextDown, -0.5, -1, -44_100,
+                        1e19, -1e19,
                     ]),
                     .double(in: -1e6...0.5.nextDown)),
                 named: "rate")
@@ -452,7 +480,10 @@ struct CueSheetParsingProperties {
 
         /// The lines after TRACK: the metadata, then the indexes
         var fields: [(String, String?)] {
-            [("TITLE", title), ("PERFORMER", performer), ("SONGWRITER", songwriter), ("ISRC", isrc)]
+            [
+                ("TITLE", title), ("PERFORMER", performer), ("SONGWRITER", songwriter),
+                ("ISRC", isrc),
+            ]
         }
 
         var lineCount: Int {
@@ -517,7 +548,8 @@ struct CueSheetParsingProperties {
                     let isCut = trackIndex == file.tracks.count - 1 && fileIndex + 1 < files.count
                     let metadataLines = model.fields.count { $0.1 != nil }
                     for (position, index) in model.indexes.enumerated() {
-                        let inNextFile = isCut && metadataLines + position >= file.linesBeforeNextFile
+                        let inNextFile =
+                            isCut && metadataLines + position >= file.linesBeforeNextFile
                         track.indexes[index.number] = CueSheet.Position(
                             file: inNextFile ? fileIndex + 1 : fileIndex, time: index.time)
                     }
@@ -535,14 +567,19 @@ struct CueSheetParsingProperties {
                     return false
                 }
                 let metadataLines = last.fields.count { $0.1 != nil }
-                return last.indexes.indices.contains { metadataLines + $0 >= file.linesBeforeNextFile }
+                return last.indexes.indices.contains {
+                    metadataLines + $0 >= file.linesBeforeNextFile
+                }
             }
         }
 
         var values: [String] {
             [title, performer, songwriter, genre, date, discNumber, totalDiscs].compactMap { $0 }
                 + files.flatMap { file in
-                    [file.name] + file.tracks.flatMap { [$0.title, $0.performer, $0.songwriter].compactMap { $0 } }
+                    [file.name]
+                        + file.tracks.flatMap {
+                            [$0.title, $0.performer, $0.songwriter].compactMap { $0 }
+                        }
                 }
         }
     }
@@ -593,7 +630,8 @@ struct CueSheetParsingProperties {
             Gen.optional(value), Gen.optional(value), Gen.optional(value),
             Gen.optional(Gen.string(of: .characters("ABCZ0129"), count: 12...12)),
             Gen.array(
-                of: Hegel.zip(Gen.oneOf(Gen.int(in: 0...2), Gen.int(in: 0...99)), time).map(Index.init),
+                of: Hegel.zip(Gen.oneOf(Gen.int(in: 0...2), Gen.int(in: 0...99)), time).map(
+                    Index.init),
                 count: 0...3)
         )
         .map(TrackModel.init)
@@ -604,8 +642,10 @@ struct CueSheetParsingProperties {
             Gen.optional(value), Gen.optional(value), Gen.optional(value), Gen.optional(value),
             Gen.optional(value), Gen.optional(value), Gen.optional(value),
             Gen.array(
-                of: Hegel.zip(value, Gen.array(of: track(values: value), count: 0...4), Gen.int(in: 0...12))
-                    .map(FileModel.init),
+                of: Hegel.zip(
+                    value, Gen.array(of: track(values: value), count: 0...4), Gen.int(in: 0...12)
+                )
+                .map(FileModel.init),
                 count: 0...3),
             Gen.int(in: 0...12)
         )
@@ -650,7 +690,8 @@ struct CueSheetParsingProperties {
     )
     .map {
         Spelling(
-            lineEndings: $0, byteOrderMark: $1, trailingLineEnding: $2, keywordCase: $3, indentation: $4,
+            lineEndings: $0, byteOrderMark: $1, trailingLineEnding: $2, keywordCase: $3,
+            indentation: $4,
             separators: $5, bare: $6, skipped: $7.map { (line: $0, position: $1) })
     }
 
@@ -687,14 +728,16 @@ struct CueSheetParsingProperties {
             }
         }
         let albumFields: [(String, String?)] = [
-            ("PERFORMER", sheet.performer), ("SONGWRITER", sheet.songwriter), ("TITLE", sheet.title),
+            ("PERFORMER", sheet.performer), ("SONGWRITER", sheet.songwriter),
+            ("TITLE", sheet.title),
         ]
         for (field, value) in albumFields {
             if let value {
                 album.append(line(keyword(field), quoted(value)))
             }
         }
-        let albumFirst = sheet.files.isEmpty ? album.count : sheet.albumLinesFirst % (album.count + 1)
+        let albumFirst =
+            sheet.files.isEmpty ? album.count : sheet.albumLinesFirst % (album.count + 1)
         func fileLine(_ file: FileModel) -> String {
             line(keyword("FILE"), quoted(file.name), keyword("WAVE"))
         }
@@ -720,24 +763,30 @@ struct CueSheetParsingProperties {
                 }
                 for index in track.indexes {
                     trackLines.append(
-                        line(keyword("INDEX"), String(format: "%02d", index.number), "\(index.time)"))
+                        line(
+                            keyword("INDEX"), String(format: "%02d", index.number), "\(index.time)")
+                    )
                 }
                 if trackIndex == file.tracks.count - 1, fileIndex + 1 < sheet.files.count {
-                    trackLines.insert(fileLine(sheet.files[fileIndex + 1]), at: file.linesBeforeNextFile)
+                    trackLines.insert(
+                        fileLine(sheet.files[fileIndex + 1]), at: file.linesBeforeNextFile)
                     nextFileWritten = true
                 }
                 lines += trackLines
             }
         }
         for skipped in spelling.skipped {
-            lines.insert(next(spelling.indentation) + skipped.line, at: skipped.position % (lines.count + 1))
+            lines.insert(
+                next(spelling.indentation) + skipped.line, at: skipped.position % (lines.count + 1))
         }
         return lines
     }
 
     /// The lines joined with their endings. Keeping line numbers, an empty line after one that
     /// a CR ends doesn't end with LF: CR and LF in a row are one CRLF, not two endings.
-    static func text(_ lines: [String], _ spelling: Spelling, keepingLineNumbers: Bool = false) -> String {
+    static func text(_ lines: [String], _ spelling: Spelling, keepingLineNumbers: Bool = false)
+        -> String
+    {
         var text = spelling.byteOrderMark ? "\u{FEFF}" : ""
         var previous = ""
         for (index, line) in lines.enumerated() {
@@ -767,7 +816,8 @@ struct CueSheetParsingProperties {
         indentation: [""], separators: [" "], bare: [false], skipped: [])
 
     static let empty = SheetModel(
-        title: nil, performer: nil, songwriter: nil, genre: nil, date: nil, discNumber: nil, totalDiscs: nil,
+        title: nil, performer: nil, songwriter: nil, genre: nil, date: nil, discNumber: nil,
+        totalDiscs: nil,
         files: [])
 
     /// A sheet parses to the files, tracks, indexes and metadata it was written with, however
@@ -792,8 +842,10 @@ struct CueSheetParsingProperties {
                 ],
             ],
             reaching: [
-                "several files", "a track with indexes", "a bare value", "a line separator in a value",
-                "an index in the next file", "album lines after FILE", "mixed line endings", "a quote in a value",
+                "several files", "a track with indexes", "a bare value",
+                "a line separator in a value",
+                "an index in the next file", "album lines after FILE", "mixed line endings",
+                "a quote in a value",
                 "a joining scalar at a value's edge",
             ]
         ) { tc in
@@ -808,17 +860,25 @@ struct CueSheetParsingProperties {
                 try tc.event("a track with indexes")
             }
             if sheet.hasIndexInNextFile { try tc.event("an index in the next file") }
-            if !sheet.files.isEmpty, sheet.albumLinesFirst % (Self.albumLineCount(sheet) + 1) < Self.albumLineCount(sheet) {
+            if !sheet.files.isEmpty,
+                sheet.albumLinesFirst % (Self.albumLineCount(sheet) + 1)
+                    < Self.albumLineCount(sheet)
+            {
                 try tc.event("album lines after FILE")
             }
             if Set(spelling.lineEndings).count > 1 { try tc.event("mixed line endings") }
             if spelling.bare.contains(true) { try tc.event("a bare value") }
-            if text.unicodeScalars.contains(where: { ["\u{85}", "\u{2028}", "\u{0B}", "\u{0C}"].contains($0) }) {
+            if text.unicodeScalars.contains(where: {
+                ["\u{85}", "\u{2028}", "\u{0B}", "\u{0C}"].contains($0)
+            }) {
                 try tc.event("a line separator in a value")
             }
-            if sheet.values.contains(where: { $0.unicodeScalars.contains("\"") }) { try tc.event("a quote in a value") }
+            if sheet.values.contains(where: { $0.unicodeScalars.contains("\"") }) {
+                try tc.event("a quote in a value")
+            }
             if sheet.values.contains(where: { value in
-                value.unicodeScalars.first.map(Self.joinsBefore) == true || value.unicodeScalars.last == "\u{0D4E}"
+                value.unicodeScalars.first.map(Self.joinsBefore) == true
+                    || value.unicodeScalars.last == "\u{0D4E}"
             }) {
                 try tc.event("a joining scalar at a value's edge")
             }
@@ -826,8 +886,11 @@ struct CueSheetParsingProperties {
     }
 
     static func albumLineCount(_ sheet: SheetModel) -> Int {
-        [sheet.title, sheet.performer, sheet.songwriter, sheet.genre, sheet.date, sheet.discNumber, sheet.totalDiscs]
-            .count { $0 != nil }
+        [
+            sheet.title, sheet.performer, sheet.songwriter, sheet.genre, sheet.date,
+            sheet.discNumber, sheet.totalDiscs,
+        ]
+        .count { $0 != nil }
     }
 
     /// Text in the script of a legacy code page, so a sheet saved in one is not ASCII: real
@@ -837,28 +900,53 @@ struct CueSheetParsingProperties {
             switch encoding {
                 case .windowsCP1251:
                     (
-                        ["Группа", "крови", "Кино", "Звезда", "Солнце", "Кукушка", "Ночь", "Пачка", "сигарет"],
+                        [
+                            "Группа", "крови", "Кино", "Звезда", "Солнце", "Кукушка", "Ночь",
+                            "Пачка", "сигарет",
+                        ],
                         "абвгдеёжзийклмнопрстуфхцчшщъыьэюяАБВГДЕЖЗИКЛМНОПРСТУЯ "
                     )
                 case .windowsCP1252:
-                    (["Café", "Über", "Straße", "Señorita", "Garçon", "Déjà", "vu", "Noël", "Ça", "€5"], "aeäéèßüçñöÄÉÜ€–’ ")
-                case .isoLatin1: (["Café", "Über", "Straße", "Señorita", "Garçon", "Déjà", "Noël", "Ça"], "aeäéèßüçñöÄÉÜ ")
-                case .shiftJIS: (["花束を君に", "東京", "さくら", "ヒカル", "君の名は", "夜", "ありがとう"], "あいうえおかアイウエオ東京花束君夜 ")
+                    (
+                        [
+                            "Café", "Über", "Straße", "Señorita", "Garçon", "Déjà", "vu", "Noël",
+                            "Ça", "€5",
+                        ], "aeäéèßüçñöÄÉÜ€–’ "
+                    )
+                case .isoLatin1:
+                    (
+                        ["Café", "Über", "Straße", "Señorita", "Garçon", "Déjà", "Noël", "Ça"],
+                        "aeäéèßüçñöÄÉÜ "
+                    )
+                case .shiftJIS:
+                    (["花束を君に", "東京", "さくら", "ヒカル", "君の名は", "夜", "ありがとう"], "あいうえおかアイウエオ東京花束君夜 ")
                 case .windowsCP1250:
-                    (["Zażółć", "gęślą", "jaźń", "Łódź", "Kraków", "Wiśnia", "Śpiewaj", "Dvořák"], "aeąćęłńóśźżĄĆĘŁŃÓŚŹŻčřš ")
+                    (
+                        [
+                            "Zażółć", "gęślą", "jaźń", "Łódź", "Kraków", "Wiśnia", "Śpiewaj",
+                            "Dvořák",
+                        ], "aeąćęłńóśźżĄĆĘŁŃÓŚŹŻčřš "
+                    )
                 case .windowsCP1253:
-                    (["Ζορμπάς", "Μίκης", "Θεοδωράκης", "Αγάπη", "θάλασσα", "Ελλάδα"], "αβγδεζηθικλμνξοπρστυφχψωάέήίόύώΑΒΓΔΕΖΗΘ ")
+                    (
+                        ["Ζορμπάς", "Μίκης", "Θεοδωράκης", "Αγάπη", "θάλασσα", "Ελλάδα"],
+                        "αβγδεζηθικλμνξοπρστυφχψωάέήίόύώΑΒΓΔΕΖΗΘ "
+                    )
                 default: ([], "")
             }
         guard !words.isEmpty else {
             return value
         }
-        let phrase = Gen.array(of: Gen.element(of: words), count: 1...3).map { $0.joined(separator: " ") }
-        return Gen.oneOf(phrase, phrase, Gen.string(of: .characters(letters), count: 1...12).map(expressible))
+        let phrase = Gen.array(of: Gen.element(of: words), count: 1...3).map {
+            $0.joined(separator: " ")
+        }
+        return Gen.oneOf(
+            phrase, phrase, Gen.string(of: .characters(letters), count: 1...12).map(expressible))
     }
 
     static let encodings: [String.Encoding] = [
-        .utf8, .utf16, .isoLatin1, .windowsCP1251, .windowsCP1252, .shiftJIS, .windowsCP1250, .windowsCP1253,
+        .utf8, .utf16, .isoLatin1, .windowsCP1251, .windowsCP1252, .shiftJIS, .windowsCP1250,
+        .windowsCP1253,
     ]
 
     /// Which family of legacy code pages an encoding is in
@@ -876,15 +964,20 @@ struct CueSheetParsingProperties {
     /// A sheet saved in an encoding, as a file, and the encoding it was saved in. Most of its
     /// values are in the encoding's script; with `anyText`, some are anything, which the
     /// encoding may not hold. Text it can't hold is saved as UTF-8.
-    static func save(_ tc: TestCase) throws -> (sheet: SheetModel, data: Data, encoding: String.Encoding, path: String) {
+    static func save(_ tc: TestCase) throws -> (
+        sheet: SheetModel, data: Data, encoding: String.Encoding, path: String
+    ) {
         let wanted = try tc.draw(.element(of: Self.encodings), named: "encoding")
         let native = Self.native(wanted)
         let anyText = try tc.draw(.bool(probability: 0.25), named: "anyText")
-        let sheet = try tc.draw(Self.sheet(values: anyText ? .oneOf(native, Self.value) : native), named: "sheet")
+        let sheet = try tc.draw(
+            Self.sheet(values: anyText ? .oneOf(native, Self.value) : native), named: "sheet")
         let spelling = try tc.draw(Self.spelling, named: "spelling")
         let text = Self.text(Self.lines(sheet, spelling), spelling)
         let (data, encoding) =
-            text.data(using: wanted, allowLossyConversion: false).map { ($0, wanted) } ?? (Data(text.utf8), .utf8)
+            text.data(using: wanted, allowLossyConversion: false).map { ($0, wanted) } ?? (
+                Data(text.utf8), .utf8
+            )
         let path = TestHelpers.temporaryDirectory
             .appendingPathComponent("sheet-\(UUID().uuidString).cue").path(percentEncoded: false)
         try data.write(to: URL(fileURLWithPath: path))
@@ -915,7 +1008,8 @@ struct CueSheetParsingProperties {
     func loadingDetectsTheEncoding() throws {
         #if canImport(Darwin)
         let reaching = [
-            "read as UTF-8", "read back Cyrillic", "read back Western", "read back Japanese", "read back UTF-16",
+            "read as UTF-8", "read back Cyrillic", "read back Western", "read back Japanese",
+            "read back UTF-16",
             "read back Central European", "read back Greek",
         ]
         #else
@@ -961,13 +1055,18 @@ struct CueSheetParsingProperties {
     /// Track and index numbers that are not ASCII digits: signs, decimals, digits of other
     /// scripts or with an accent, a number too large for an `Int`, and any other text
     static let badNumber: Gen<String> = Gen.oneOf(
-        Gen.element(of: ["X1", "x1", "1.5", "１", "99999999999999999999", "+3", "-1", "1\u{301}", "\u{301}1", "٣"]),
+        Gen.element(of: [
+            "X1", "x1", "1.5", "１", "99999999999999999999", "+3", "-1", "1\u{301}", "\u{301}1", "٣",
+        ]),
         Gen.string(of: .characters("0123456789xX.+-\u{301}"), count: 1...4),
         Gen.string(count: 1...4)
     )
     .map { token in
-        let word = String(String.UnicodeScalarView(token.unicodeScalars.filter { !$0.properties.isWhitespace }))
-        let isNumber = !word.isEmpty && word.unicodeScalars.allSatisfy { ("0"..."9").contains($0) } && Int(word) != nil
+        let word = String(
+            String.UnicodeScalarView(token.unicodeScalars.filter { !$0.properties.isWhitespace }))
+        let isNumber =
+            !word.isEmpty && word.unicodeScalars.allSatisfy { ("0"..."9").contains($0) }
+            && Int(word) != nil
         return word.isEmpty || isNumber ? word + "x" : word
     }
 
@@ -979,12 +1078,19 @@ struct CueSheetParsingProperties {
         try property(
             examples: [
                 // The number was reported uppercased, as "X1", which is not on the line
-                ["sheet": Self.empty, "spelling": Self.plain, "kind": 0, "token": "x1", "position": 0],
+                [
+                    "sheet": Self.empty, "spelling": Self.plain, "kind": 0, "token": "x1",
+                    "position": 0,
+                ],
                 // A sign was taken for part of the number
-                ["sheet": Self.empty, "spelling": Self.plain, "kind": 0, "token": "+3", "position": 0],
+                [
+                    "sheet": Self.empty, "spelling": Self.plain, "kind": 0, "token": "+3",
+                    "position": 0,
+                ],
             ],
             reaching: [
-                "bad track number", "bad time", "bad index number", "missing time", "track outside a file",
+                "bad track number", "bad time", "bad index number", "missing time",
+                "track outside a file",
                 "index outside a track", "index after FILE before any TRACK",
             ]
         ) { tc in
@@ -1008,7 +1114,9 @@ struct CueSheetParsingProperties {
                     try tc.event("bad track number")
                 case 1:
                     let position = try tc.draw(.int(in: 0...lines.count), named: "position")
-                    let time = try tc.draw(.element(of: ["1:60:00", "00:00:75", "00::00", "1:2:3:4", "x"]), named: "time")
+                    let time = try tc.draw(
+                        .element(of: ["1:60:00", "00:00:75", "00::00", "1:2:3:4", "x"]),
+                        named: "time")
                     lines.insert("  INDEX 01 \(time)", at: position)
                     expected = .invalidTime(line: position + 1, "01 \(time)")
                     try tc.event("bad time")

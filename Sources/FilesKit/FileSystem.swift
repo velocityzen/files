@@ -111,7 +111,8 @@ func itemIdentity(at path: String) -> ItemIdentity? {
         return nil
     }
     return ItemIdentity(
-        device: UInt64(truncatingIfNeeded: info.st_dev), inode: UInt64(truncatingIfNeeded: info.st_ino))
+        device: UInt64(truncatingIfNeeded: info.st_dev),
+        inode: UInt64(truncatingIfNeeded: info.st_ino))
 }
 
 /// What kind of item a path names, a symbolic link itself rather than its target

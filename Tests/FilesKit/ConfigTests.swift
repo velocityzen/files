@@ -386,8 +386,12 @@ struct ConfigProperties {
         ("matchPrecision", .fraction, true), ("sizeTolerance", .fraction, false),
         ("concurrentReads", .count, false), ("recursive", .flag, false),
         ("deletions", .flag, true), ("showMoreRight", .flag, false), ("dryRun", .flag, false),
-        ("verbose", .flag, false), ("format", .name(["text", "json", "summary"]), false), ("twoWay", .flag, true),
-        ("conflictResolution", .name(["newest", "source", "destination", "skip", "left", "right"]), true),
+        ("verbose", .flag, false), ("format", .name(["text", "json", "summary"]), false),
+        ("twoWay", .flag, true),
+        (
+            "conflictResolution",
+            .name(["newest", "source", "destination", "skip", "left", "right"]), true
+        ),
         ("noIgnore", .flag, true),
     ]
 
@@ -411,7 +415,9 @@ struct ConfigProperties {
     }
 
     /// The words a flag takes, as the README lists them, in any case
-    static let flagWords = ["true": "true", "yes": "true", "1": "true", "false": "false", "no": "false", "0": "false"]
+    static let flagWords = [
+        "true": "true", "yes": "true", "1": "true", "false": "false", "no": "false", "0": "false",
+    ]
 
     /// The text written after `=`, and the value it should set, as `fields` prints it
     static func value(_ kind: Kind) -> Gen<(written: String, expected: String?)> {
@@ -438,12 +444,17 @@ struct ConfigProperties {
             case .flag:
                 // The README's six words in any case, and words close to them
                 return .oneOf(
-                    Hegel.zip(Gen.element(of: Array(Self.flagWords.keys).sorted()), .array(of: .bool(), count: 5...5))
-                        .map { word, upper in
-                            let written = String(zip(word, upper + [false]).map { $1 ? Character($0.uppercased()) : $0 })
-                            return (written, Self.flagWords[word])
-                        },
-                    Gen.string(of: .characters("aeflnorstuyAEFLNORSTUY012"), count: 0...6).map { written in
+                    Hegel.zip(
+                        Gen.element(of: Array(Self.flagWords.keys).sorted()),
+                        .array(of: .bool(), count: 5...5)
+                    )
+                    .map { word, upper in
+                        let written = String(
+                            zip(word, upper + [false]).map { $1 ? Character($0.uppercased()) : $0 })
+                        return (written, Self.flagWords[word])
+                    },
+                    Gen.string(of: .characters("aeflnorstuyAEFLNORSTUY012"), count: 0...6).map {
+                        written in
                         (written, written.isEmpty ? nil : Self.flagWords[written.lowercased()])
                     })
             case .name(let names):
@@ -452,14 +463,17 @@ struct ConfigProperties {
                 let known = Gen.element(of: names.sorted())
                 return .oneOf(
                     known.map { ($0, $0) },
-                    Hegel.zip(known, Gen.element(of: [" # note", "\t", "s", "X"])).map { name, suffix in
+                    Hegel.zip(known, Gen.element(of: [" # note", "\t", "s", "X"])).map {
+                        name, suffix in
                         let written = name + suffix
-                        let trimmed = written.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
+                        let trimmed = written.prefix { $0 != "#" }.trimmingCharacters(
+                            in: .whitespaces)
                         return (written, names.contains(trimmed) ? trimmed : nil)
                     },
                     known.map { ($0.uppercased(), nil) },
                     Gen.string(of: .characters("aZ é=#-_\t"), count: 1...8).map { written in
-                        let trimmed = written.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
+                        let trimmed = written.prefix { $0 != "#" }.trimmingCharacters(
+                            in: .whitespaces)
                         return (written, names.contains(trimmed) ? trimmed : nil)
                     })
         }
@@ -490,15 +504,20 @@ struct ConfigProperties {
         }
         // A key line knows its key and the value it should set; a noise line sets nothing
         var lines: [(order: Int, line: String, key: String?, expected: String?)] = []
-        let keyLines = try tc.draw(.array(of: .element(of: Array(Self.keys.indices)), count: 0...12))
+        let keyLines = try tc.draw(
+            .array(of: .element(of: Array(Self.keys.indices)), count: 0...12))
         for index in keyLines {
             let key = Self.keys[index]
             let (written, expected) = try tc.draw(Self.value(key.kind))
             let indentation = try tc.draw(.element(of: ["", "  ", "\t"]))
             let separator = try tc.draw(.element(of: ["=", " = ", "  =", "= ", "\t=\t"]))
-            let comment = try tc.draw(.element(of: ["", "", " # note", "#", "\t# a = b", " ## x # y"]))
+            let comment = try tc.draw(
+                .element(of: ["", "", " # note", "#", "\t# a = b", " ## x # y"]))
             lines.append(
-                (try tc.draw(.int(in: 0...100)), indentation + key.name + separator + written + comment, key.name, expected))
+                (
+                    try tc.draw(.int(in: 0...100)),
+                    indentation + key.name + separator + written + comment, key.name, expected
+                ))
         }
         let noise = try tc.draw(
             .array(
@@ -510,7 +529,9 @@ struct ConfigProperties {
         for line in noise {
             lines.append((try tc.draw(.int(in: 0...100)), line, nil, nil))
         }
-        let ordered = lines.enumerated().sorted { ($0.element.order, $0.offset) < ($1.element.order, $1.offset) }.map(\.element)
+        let ordered = lines.enumerated().sorted {
+            ($0.element.order, $0.offset) < ($1.element.order, $1.offset)
+        }.map(\.element)
         // A value that doesn't parse sets nothing, so an earlier one stays
         var settings: [String: String?] = [:]
         for line in ordered {
@@ -554,12 +575,14 @@ struct ConfigProperties {
                 // A comment after a value once made the value invalid, so this set nothing
                 [
                     "left": File.absent,
-                    "right": File.text(content: "dryRun = true # preview first\n", settings: ["dryRun": "true"]),
+                    "right": File.text(
+                        content: "dryRun = true # preview first\n", settings: ["dryRun": "true"]),
                     "trustLeft": true,
                 ],
                 // A source's matchPrecision once paired unrelated files in a sync
                 [
-                    "left": File.text(content: "matchPrecision = 0\n", settings: ["matchPrecision": "0.0"]),
+                    "left": File.text(
+                        content: "matchPrecision = 0\n", settings: ["matchPrecision": "0.0"]),
                     "right": File.absent,
                     "trustLeft": false,
                 ],
@@ -567,7 +590,8 @@ struct ConfigProperties {
                 // preview ran for real
                 [
                     "left": File.absent,
-                    "right": File.text(content: "dryRun = true\ndryRun = ture\n", settings: ["dryRun": "true"]),
+                    "right": File.text(
+                        content: "dryRun = true\ndryRun = ture\n", settings: ["dryRun": "true"]),
                     "trustLeft": true,
                 ],
                 // A misspelled strategy or format was kept as text, so the command fell back to
@@ -575,13 +599,15 @@ struct ConfigProperties {
                 [
                     "left": File.absent,
                     "right": File.text(
-                        content: "conflictResolution = skip\nformat = json\nconflictResolution = Newest\nformat = jsno\n",
+                        content:
+                            "conflictResolution = skip\nformat = json\nconflictResolution = Newest\nformat = jsno\n",
                         settings: ["conflictResolution": "skip", "format": "json"]),
                     "trustLeft": true,
                 ],
             ],
             reaching: [
-                "dropped a setting", "right overrode left", "byte order mark", "a comment after a value",
+                "dropped a setting", "right overrode left", "byte order mark",
+                "a comment after a value",
                 "a bad value kept an earlier one", "a later value replaced an earlier one",
             ]
         ) { tc in
@@ -599,7 +625,8 @@ struct ConfigProperties {
             let leftPath = leftDirectory.path(percentEncoded: false)
             let rightPath = rightDirectory.path(percentEncoded: false)
 
-            let config = await Config.load(leftPath: leftPath, rightPath: rightPath, trustLeft: trustLeft)
+            let config = await Config.load(
+                leftPath: leftPath, rightPath: rightPath, trustLeft: trustLeft)
 
             var expected: [String: String] = [:]
             var ignored: [String] = []
@@ -608,7 +635,8 @@ struct ConfigProperties {
                 guard case .text(_, var settings) = file else {
                     continue
                 }
-                let path = URL(fileURLWithPath: directory).appendingPathComponent(".files").path(percentEncoded: false)
+                let path = URL(fileURLWithPath: directory).appendingPathComponent(".files").path(
+                    percentEncoded: false)
                 loaded.append(path)
                 if index == 0 && !trustLeft {
                     for key in Self.keys where key.destructive {
@@ -618,7 +646,9 @@ struct ConfigProperties {
                         settings[key.name] = nil
                     }
                 }
-                if index == 1, settings.contains(where: { $0.value != nil && expected[$0.key] != nil }) {
+                if index == 1,
+                    settings.contains(where: { $0.value != nil && expected[$0.key] != nil })
+                {
                     try tc.event("right overrode left")
                 }
                 expected.merge(settings.compactMapValues { $0 }) { $1 }
@@ -631,7 +661,9 @@ struct ConfigProperties {
             for file in [left, right] {
                 if case .text(let content, let settings) = file,
                     content.split(whereSeparator: \.isNewline).contains(where: { line in
-                        settings.keys.contains { line.drop { $0 == " " || $0 == "\t" }.hasPrefix($0) } && line.contains("#")
+                        settings.keys.contains {
+                            line.drop { $0 == " " || $0 == "\t" }.hasPrefix($0)
+                        } && line.contains("#")
                     })
                 {
                     try tc.event("a comment after a value")
@@ -644,20 +676,30 @@ struct ConfigProperties {
                 var seen: [String: String] = [:]
                 for line in content.split(whereSeparator: \.isNewline) {
                     let text = line.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
-                    let parts = text.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                    guard parts.count == 2, let key = Self.keys.first(where: { $0.name == parts[0] }) else {
+                    let parts = text.split(separator: "=", maxSplits: 1).map {
+                        $0.trimmingCharacters(in: .whitespaces)
+                    }
+                    guard parts.count == 2,
+                        let key = Self.keys.first(where: { $0.name == parts[0] })
+                    else {
                         continue
                     }
                     let parses = Self.parses(parts[1], as: key.kind)
                     if let earlier = seen[key.name] {
                         if !parses { try tc.event("a bad value kept an earlier one") }
-                        if parses && earlier != parts[1] { try tc.event("a later value replaced an earlier one") }
+                        if parses && earlier != parts[1] {
+                            try tc.event("a later value replaced an earlier one")
+                        }
                     }
                     if parses { seen[key.name] = parts[1] }
                 }
             }
-            if case .text(let content, _) = left, content.hasPrefix("\u{FEFF}") { try tc.event("byte order mark") }
-            if case .text(let content, _) = right, content.hasPrefix("\u{FEFF}") { try tc.event("byte order mark") }
+            if case .text(let content, _) = left, content.hasPrefix("\u{FEFF}") {
+                try tc.event("byte order mark")
+            }
+            if case .text(let content, _) = right, content.hasPrefix("\u{FEFF}") {
+                try tc.event("byte order mark")
+            }
         }
     }
 
@@ -683,11 +725,14 @@ struct ConfigProperties {
         config.verbose = try tc.draw(.optional(.bool()))
         config.format = try tc.draw(.optional(.element(of: ["text", "json", ""])))
         config.twoWay = try tc.draw(.optional(.bool()))
-        config.conflictResolution = try tc.draw(.optional(.element(of: ["newest", "left", "skip"])))
+        config.conflictResolution = try tc.draw(
+            .optional(.element(of: ["newest", "left", "skip"])))
         config.noIgnore = try tc.draw(.optional(.bool()))
         return config
     }
-    .printed { config, printer in printer.text(Self.fields(config).sorted { $0.key < $1.key }.description) }
+    .printed { config, printer in
+        printer.text(Self.fields(config).sorted { $0.key < $1.key }.description)
+    }
 
     /// Merging takes each of the other's set values and keeps the rest, so an empty config
     /// changes nothing on either side and merging is associative.
@@ -698,7 +743,9 @@ struct ConfigProperties {
             let other = try tc.draw(Self.config, named: "other")
             let third = try tc.draw(Self.config, named: "third")
 
-            #expect(Self.fields(base.merged(with: other)) == Self.fields(base).merging(Self.fields(other)) { $1 })
+            #expect(
+                Self.fields(base.merged(with: other))
+                    == Self.fields(base).merging(Self.fields(other)) { $1 })
             #expect(Self.fields(Config().merged(with: base)) == Self.fields(base))
             #expect(Self.fields(base.merged(with: Config())) == Self.fields(base))
             #expect(

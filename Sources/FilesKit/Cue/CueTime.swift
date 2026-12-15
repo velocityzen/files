@@ -55,8 +55,10 @@ public struct CueTime: Sendable, Hashable, Comparable, CustomStringConvertible {
         let (seconds, leftover) = Int64(frames).quotientAndRemainder(dividingBy: framesPerSecond)
         let (secondSamples, overflow) = seconds.multipliedReportingOverflow(by: rate)
         // Under a second's samples is under the rate, which fits
-        let leftoverSamples = framesPerSecond.dividingFullWidth(leftover.multipliedFullWidth(by: rate))
-            .quotient
+        let leftoverSamples = framesPerSecond.dividingFullWidth(
+            leftover.multipliedFullWidth(by: rate)
+        )
+        .quotient
         let (total, totalOverflow) = secondSamples.addingReportingOverflow(leftoverSamples)
         guard !overflow, !totalOverflow else {
             return frames < 0 ? .min : .max

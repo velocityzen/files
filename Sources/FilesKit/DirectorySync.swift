@@ -176,7 +176,8 @@ public func directorySync(
 
     if Task.isCancelled {
         return .fastFail(
-            on: FileOperation.compareOperation(leftPath: leftPath, rightPath: rightPath, error: "cancelled"),
+            on: FileOperation.compareOperation(
+                leftPath: leftPath, rightPath: rightPath, error: "cancelled"),
             with: CancellationError())
     }
 
@@ -232,7 +233,8 @@ public func directorySync(
     // are left alone on both sides
     operations += diff.skipped.map {
         FileOperation(
-            type: .skip, relativePath: $0, left: joinPath(leftBase, $0), right: joinPath(rightBase, $0),
+            type: .skip, relativePath: $0, left: joinPath(leftBase, $0),
+            right: joinPath(rightBase, $0),
             reason: "not a file or folder, such as a symbolic link")
     }
 
@@ -355,8 +357,10 @@ private func planOneWaySync(
     // file. A fuzzy pair is written by the left's name: the right's file stays as it is.
     let updateOps = diff.modified.subtracting(renamed.keys).map { relativePath in
         let rightName = diff.rightPath(for: relativePath)
-        let inPlace = rightName == relativePath || namesSameItem(
-            joinPath(rightPath, relativePath), joinPath(rightPath, rightName))
+        let inPlace =
+            rightName == relativePath
+            || namesSameItem(
+                joinPath(rightPath, relativePath), joinPath(rightPath, rightName))
         var update = FileOperation(
             type: .update,
             relativePath: relativePath,
@@ -601,7 +605,8 @@ private func copyOperation(
     fileAttributes(at: left)
         .flatMap { attributes in
             copyIntoPlace(
-                left, to: operation.right, replacingFile: operation.type == .update && operation.replacesComparedFile,
+                left, to: operation.right,
+                replacingFile: operation.type == .update && operation.replacesComparedFile,
                 attributes
             ) { bytesCopied in
                 continuation.success(operation: operation, bytesTransferred: bytesCopied)
@@ -640,10 +645,14 @@ private func copyIntoPlace(
             break
         case .folder:
             return .failure(
-                FileSystemError(operation: .copy, path: source, destination: destination, reason: .isADirectory))
+                FileSystemError(
+                    operation: .copy, path: source, destination: destination, reason: .isADirectory)
+            )
         case .file, .other:
             return .failure(
-                FileSystemError(operation: .copy, path: source, destination: destination, reason: .alreadyExists))
+                FileSystemError(
+                    operation: .copy, path: source, destination: destination, reason: .alreadyExists
+                ))
     }
     let directory = URL(fileURLWithPath: destination).deletingLastPathComponent()
         .path(percentEncoded: false)

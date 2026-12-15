@@ -285,20 +285,23 @@ struct FuzzyMatchingTests {
         let emptyRight: Set<String> = []
         let someFiles: Set<String> = ["file.txt"]
 
-        #expect(findFuzzyMatches(leftFiles: emptyLeft, rightFiles: emptyRight, threshold: 0.8).isEmpty)
-        #expect(findFuzzyMatches(leftFiles: emptyLeft, rightFiles: someFiles, threshold: 0.8).isEmpty)
-        #expect(findFuzzyMatches(leftFiles: someFiles, rightFiles: emptyRight, threshold: 0.8).isEmpty)
+        #expect(
+            findFuzzyMatches(leftFiles: emptyLeft, rightFiles: emptyRight, threshold: 0.8).isEmpty)
+        #expect(
+            findFuzzyMatches(leftFiles: emptyLeft, rightFiles: someFiles, threshold: 0.8).isEmpty)
+        #expect(
+            findFuzzyMatches(leftFiles: someFiles, rightFiles: emptyRight, threshold: 0.8).isEmpty)
     }
 
     @Test("Complex path matching")
     func testComplexPaths() {
         let leftFiles: Set<String> = [
             "src/components/Header.tsx",
-            "src/components/Footer.tsx"
+            "src/components/Footer.tsx",
         ]
         let rightFiles: Set<String> = [
             "src/components/Heeder.tsx",  // typo in Header
-            "src/components/Footer.tsx"
+            "src/components/Footer.tsx",
         ]
 
         let matches = findFuzzyMatches(
@@ -438,7 +441,9 @@ struct StringDistanceProperties {
             let (left, right) = (Array(a), Array(b))
 
             #expect(stringSimilarity(left, right) <= maximumSimilarity(left.count, right.count))
-            #expect(maximumSimilarity(left.count, right.count) == maximumSimilarity(right.count, left.count))
+            #expect(
+                maximumSimilarity(left.count, right.count)
+                    == maximumSimilarity(right.count, left.count))
             let extended = left + right
             #expect(
                 stringSimilarity(left, extended) == maximumSimilarity(left.count, extended.count),
@@ -461,19 +466,23 @@ struct StringDistanceProperties {
         ) { tc in
             // Lengths whose ratios are short decimals, and their multiples, which give the
             // same ratios from other lengths
-            let base = try tc.draw(.element(of: [1, 2, 4, 5, 8, 10, 16, 20, 25, 40, 50, 100]), named: "base")
+            let base = try tc.draw(
+                .element(of: [1, 2, 4, 5, 8, 10, 16, 20, 25, 40, 50, 100]), named: "base")
             let scale = try tc.draw(.int(in: 1...10), named: "scale")
             let differing = try tc.draw(.int(in: 0...base), named: "differing")
             let (length, distance) = (base * scale, differing * scale)
             let same = String(repeating: "a", count: length)
-            let other = String(repeating: "b", count: distance) + String(repeating: "a", count: length - distance)
+            let other =
+                String(repeating: "b", count: distance)
+                + String(repeating: "a", count: length - distance)
             let written = "\(Decimal(length - distance) / Decimal(length))"
             let threshold = try #require(Double(written))
 
             #expect(stringSimilarity(same, other) >= threshold, "\(written)")
             if distance < length {
                 let lessAlike =
-                    String(repeating: "b", count: distance + 1) + String(repeating: "a", count: length - distance - 1)
+                    String(repeating: "b", count: distance + 1)
+                    + String(repeating: "a", count: length - distance - 1)
                 #expect(stringSimilarity(same, lessAlike) < threshold, "\(written)")
             }
             if scale > 1 { try tc.event("a scaled length") }

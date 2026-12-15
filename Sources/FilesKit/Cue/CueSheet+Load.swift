@@ -51,7 +51,9 @@ private struct DecodedText {
     }
 
     /// The code pages most cue sheets that are not UTF-8 use, suggested to the detector
-    private static let likelyEncodings: [String.Encoding] = [.windowsCP1251, .shiftJIS, .windowsCP1252]
+    private static let likelyEncodings: [String.Encoding] = [
+        .windowsCP1251, .shiftJIS, .windowsCP1252,
+    ]
 
     /// Detects legacy code pages such as Windows-1251 or Shift JIS (macOS only). A short text
     /// fits many code pages, so the detector runs twice: on its own, and with the code pages
@@ -64,7 +66,9 @@ private struct DecodedText {
         let alone = Self.detect(data, suggesting: [])
         let suggested = Self.detect(data, suggesting: Self.likelyEncodings)
         let chosen =
-            if let suggested, alone.map({ suggested.text.plausibility > $0.text.plausibility }) ?? true {
+            if let suggested,
+                alone.map({ suggested.text.plausibility > $0.text.plausibility }) ?? true
+            {
                 suggested
             } else {
                 alone
@@ -84,14 +88,17 @@ private struct DecodedText {
     }
 
     #if canImport(Darwin)
-    private static func detect(_ data: Data, suggesting encodings: [String.Encoding]) -> DecodedText? {
+    private static func detect(_ data: Data, suggesting encodings: [String.Encoding])
+        -> DecodedText?
+    {
         var options: [StringEncodingDetectionOptionsKey: Any] = [.allowLossyKey: false]
         if !encodings.isEmpty {
             options[.suggestedEncodingsKey] = encodings.map { NSNumber(value: $0.rawValue) }
         }
         var converted: NSString?
         let detected = NSString.stringEncoding(
-            for: data, encodingOptions: options, convertedString: &converted, usedLossyConversion: nil)
+            for: data, encodingOptions: options, convertedString: &converted,
+            usedLossyConversion: nil)
         guard detected != 0, let converted else {
             return nil
         }
@@ -116,7 +123,8 @@ private enum Script {
                 case 0x590...0x5FF: .hebrew
                 case 0x600...0x6FF, 0x750...0x77F, 0xFB50...0xFDFF, 0xFE70...0xFEFF: .arabic
                 case 0xE00...0xE7F: .thai
-                case 0x1100...0x11FF, 0x3040...0x30FF, 0x3130...0x318F, 0x31F0...0x31FF, 0x3400...0x4DBF,
+                case 0x1100...0x11FF, 0x3040...0x30FF, 0x3130...0x318F, 0x31F0...0x31FF,
+                    0x3400...0x4DBF,
                     0x4E00...0x9FFF, 0xAC00...0xD7AF, 0xF900...0xFAFF, 0xFF66...0xFF9F:
                     .cjk
                 default: .other
@@ -141,7 +149,9 @@ extension String {
         }
         for scalar in unicodeScalars {
             let category = scalar.properties.generalCategory
-            if scalar.properties.isAlphabetic || category == .nonspacingMark || category == .spacingMark {
+            if scalar.properties.isAlphabetic || category == .nonspacingMark
+                || category == .spacingMark
+            {
                 word.append(scalar)
             } else {
                 endWord()

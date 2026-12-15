@@ -198,7 +198,8 @@ public struct Config: Sendable, CustomStringConvertible {
                         config.twoWay = parseBool(value) ?? config.twoWay
                     case "conflictResolution":
                         config.conflictResolution =
-                            Self.conflictResolutions.contains(value) ? value : config.conflictResolution
+                            Self.conflictResolutions.contains(value)
+                            ? value : config.conflictResolution
                     case "noIgnore":
                         config.noIgnore = parseBool(value) ?? config.noIgnore
                     default:
@@ -214,7 +215,9 @@ public struct Config: Sendable, CustomStringConvertible {
     static let formats: Set<String> = ["text", "json", "summary"]
 
     /// The names `conflictResolution` takes, as `--conflict-resolution` does
-    static let conflictResolutions: Set<String> = ["newest", "source", "destination", "skip", "left", "right"]
+    static let conflictResolutions: Set<String> = [
+        "newest", "source", "destination", "skip", "left", "right",
+    ]
 
     private static func parseFraction(_ value: String) -> Double? {
         Double(value).flatMap { (0...1).contains($0) ? $0 : nil }

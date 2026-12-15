@@ -12,7 +12,8 @@ struct ConfigPrecedenceTests {
     @Test(".files takes exactly the format and strategy names the options take")
     func settingsNamesMatchTheOptions() {
         #expect(Config.formats == Set(OutputFormat.allCases.map(\.rawValue)))
-        let strategies = Files.ConflictResolutionOption.allCases.map(\.rawValue) + ["left", "right"]
+        let strategies =
+            Files.ConflictResolutionOption.allCases.map(\.rawValue) + ["left", "right"]
         #expect(Config.conflictResolutions == Set(strategies))
         #expect(strategies.allSatisfy { Files.ConflictResolutionOption(argument: $0) != nil })
     }
@@ -47,7 +48,8 @@ struct ConfigPrecedenceTests {
         #expect(config.matchPrecision == nil)
         #expect(
             config.ignoredSettings.map(\.setting) == [
-                "matchPrecision = 0.8", "deletions = true", "twoWay = true", "conflictResolution = left",
+                "matchPrecision = 0.8", "deletions = true", "twoWay = true",
+                "conflictResolution = left",
                 "noIgnore = true",
             ])
         #expect(config.ignoredSettings.allSatisfy { $0.file.hasSuffix("/.files") })
@@ -289,13 +291,15 @@ struct CommandLineProperties {
     @Test(.hegel(testCases: 500))
     func conflictStrategiesParseByTheirNames() throws {
         // The README's `--conflict-resolution source` was once rejected
-        try property(examples: [["name": "source"]], reaching: ["a strategy", "a near miss"]) { tc in
+        try property(examples: [["name": "source"]], reaching: ["a strategy", "a near miss"]) {
+            tc in
             let known = Gen.element(of: Array(Self.strategies.keys).sorted())
             let name = try tc.draw(
                 .oneOf(
                     known,
                     // One change to a strategy's name
-                    Hegel.zip(known, Gen.int(in: 0...5), Gen.int(in: 0...20)).map { name, change, position in
+                    Hegel.zip(known, Gen.int(in: 0...5), Gen.int(in: 0...20)).map {
+                        name, change, position in
                         var characters = Array(name)
                         let index = position % characters.count
                         switch change {
@@ -313,14 +317,20 @@ struct CommandLineProperties {
                     .string(count: 0...12)),
                 named: "name")
             let expected = Self.strategies[name]
-            let parsed = try? Files.SyncCommand.parse(["/a", "/b", "--two-way", "--conflict-resolution=\(name)"])
+            let parsed = try? Files.SyncCommand.parse([
+                "/a", "/b", "--two-way", "--conflict-resolution=\(name)",
+            ])
 
             #expect(parsed?.conflictResolution?.toConflictResolution() == expected)
             #expect((parsed != nil) == (expected != nil))
-            #expect(Files.ConflictResolutionOption(argument: name)?.toConflictResolution() == expected)
+            #expect(
+                Files.ConflictResolutionOption(argument: name)?.toConflictResolution() == expected)
             if expected != nil {
                 try tc.event("a strategy")
-            } else if Self.strategies.keys.contains(where: { $0.lowercased() == name.lowercased().trimmingCharacters(in: .whitespaces) || name.hasPrefix(String($0.dropLast())) }) {
+            } else if Self.strategies.keys.contains(where: {
+                $0.lowercased() == name.lowercased().trimmingCharacters(in: .whitespaces)
+                    || name.hasPrefix(String($0.dropLast()))
+            }) {
                 try tc.event("a near miss")
             }
         }
@@ -333,11 +343,14 @@ struct CommandLineProperties {
     func fractionsAreFromZeroToOne() throws {
         try property(reaching: ["accepted", "refused"]) { tc in
             let command = try tc.draw(.element(of: ["compare", "cp", "sync"]), named: "command")
-            let option = try tc.draw(.element(of: ["--match-precision", "--size-tolerance"]), named: "option")
+            let option = try tc.draw(
+                .element(of: ["--match-precision", "--size-tolerance"]), named: "option")
             let value = try tc.draw(
                 .oneOf(
                     Gen.double(), Gen.double(in: -2...2),
-                    .element(of: [0, 1, -0.0, 1.0000001, 1.nextDown, 0.0.nextUp, .nan, .infinity, -.infinity])),
+                    .element(of: [
+                        0, 1, -0.0, 1.0000001, 1.nextDown, 0.0.nextUp, .nan, .infinity, -.infinity,
+                    ])),
                 named: "value")
             let arguments = ["/a", "/b", "\(option)=\(value)"]
             let precision = option == "--match-precision"
@@ -345,11 +358,17 @@ struct CommandLineProperties {
             let parsed: Double?? =
                 switch command {
                     case "compare":
-                        (try? Files.CompareCommand.parse(arguments)).map { precision ? $0.matchPrecision : $0.sizeTolerance }
+                        (try? Files.CompareCommand.parse(arguments)).map {
+                            precision ? $0.matchPrecision : $0.sizeTolerance
+                        }
                     case "cp":
-                        (try? Files.CopyCommand.parse(arguments)).map { precision ? $0.matchPrecision : $0.sizeTolerance }
+                        (try? Files.CopyCommand.parse(arguments)).map {
+                            precision ? $0.matchPrecision : $0.sizeTolerance
+                        }
                     default:
-                        (try? Files.SyncCommand.parse(arguments)).map { precision ? $0.matchPrecision : $0.sizeTolerance }
+                        (try? Files.SyncCommand.parse(arguments)).map {
+                            precision ? $0.matchPrecision : $0.sizeTolerance
+                        }
                 }
 
             #expect((parsed != nil) == (0...1).contains(value), "\(command) \(option)=\(value)")
@@ -367,11 +386,13 @@ struct CommandLineProperties {
         try property(reaching: ["accepted", "refused"]) { tc in
             let command = try tc.draw(.element(of: ["compare", "cp", "sync"]), named: "command")
             let value = try tc.draw(
-                .oneOf(Gen.int(), Gen.int(in: -2...8), .element(of: [Int.min, Int.max, 0, 1])), named: "value")
+                .oneOf(Gen.int(), Gen.int(in: -2...8), .element(of: [Int.min, Int.max, 0, 1])),
+                named: "value")
             let arguments = ["/a", "/b", "--concurrent-reads=\(value)"]
             let parsed: Int?? =
                 switch command {
-                    case "compare": (try? Files.CompareCommand.parse(arguments)).map(\.concurrentReads)
+                    case "compare":
+                        (try? Files.CompareCommand.parse(arguments)).map(\.concurrentReads)
                     case "cp": (try? Files.CopyCommand.parse(arguments)).map(\.concurrentReads)
                     default: (try? Files.SyncCommand.parse(arguments)).map(\.concurrentReads)
                 }
@@ -407,16 +428,22 @@ struct CommandLineProperties {
             reaching: ["ignore files off", "spelled with a capital"]
         ) { tc in
             let command = try tc.draw(.element(of: ["cp", "sync"]), named: "command")
-            let ignoreOff = try tc.draw(.element(of: ["", "--no-ignore", "noIgnore = true"]), named: "ignoreOff")
-            let settingsName = try tc.draw(IgnoreProperties.inAnyCase(.just(".files")), named: "settingsName")
-            let ignoreName = try tc.draw(IgnoreProperties.inAnyCase(.just(".filesignore")), named: "ignoreName")
+            let ignoreOff = try tc.draw(
+                .element(of: ["", "--no-ignore", "noIgnore = true"]), named: "ignoreOff")
+            let settingsName = try tc.draw(
+                IgnoreProperties.inAnyCase(.just(".files")), named: "settingsName")
+            let ignoreName = try tc.draw(
+                IgnoreProperties.inAnyCase(.just(".filesignore")), named: "ignoreName")
             let destinationHasOwn = try tc.draw(.bool(), named: "destinationHasOwn")
 
             let leftDir = try TestHelpers.createTestDirectory(files: [
-                settingsName: "deletions = true\nnoIgnore = true\n", ignoreName: "x\n", "a.txt": "a",
+                settingsName: "deletions = true\nnoIgnore = true\n", ignoreName: "x\n",
+                "a.txt": "a",
             ])
             var rightFiles: [String: String] = [:]
-            let rightSettings = (ignoreOff == "noIgnore = true" ? "noIgnore = true\n" : "") + (destinationHasOwn ? "verbose = false\n" : "")
+            let rightSettings =
+                (ignoreOff == "noIgnore = true" ? "noIgnore = true\n" : "")
+                + (destinationHasOwn ? "verbose = false\n" : "")
             if !rightSettings.isEmpty { rightFiles[".files"] = rightSettings }
             if destinationHasOwn { rightFiles[".filesignore"] = "y\n" }
             let rightDir = try TestHelpers.createTestDirectory(files: rightFiles)
@@ -441,7 +468,9 @@ struct CommandLineProperties {
 
             #expect(try Trees.read(rightDir) == rightBefore.merging(["a.txt": "a"]) { $1 })
             if !ignoreOff.isEmpty { try tc.event("ignore files off") }
-            if settingsName != ".files" || ignoreName != ".filesignore" { try tc.event("spelled with a capital") }
+            if settingsName != ".files" || ignoreName != ".filesignore" {
+                try tc.event("spelled with a capital")
+            }
         }
     }
 }

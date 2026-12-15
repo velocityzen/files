@@ -287,36 +287,53 @@ struct IgnoreProperties {
         // `!.files` in a source's .filesignore once synced its .files into the destination
         try property(
             examples: [
-                ["patterns": ["!.files"], "folders": [String](), "name": ".files", "isDirectory": false],
+                [
+                    "patterns": ["!.files"], "folders": [String](), "name": ".files",
+                    "isDirectory": false,
+                ],
                 // On a case-insensitive volume the next run reads `.Files` as the destination's
                 // settings, so a source's `.Files` with `deletions = true` once synced into it
-                ["patterns": [String](), "folders": [String](), "name": ".Files", "isDirectory": false],
+                [
+                    "patterns": [String](), "folders": [String](), "name": ".Files",
+                    "isDirectory": false,
+                ],
             ],
             reaching: ["with a negation", "spelled with a capital"]
         ) { tc in
             let patterns = try tc.draw(
                 .array(
                     of: .oneOf(
-                        .element(of: ["!.files", "!.filesignore", "!*", "!**", "!.*", "!*.files-tmp*", "!**/.files", "!/.files"]),
+                        .element(of: [
+                            "!.files", "!.filesignore", "!*", "!**", "!.*", "!*.files-tmp*",
+                            "!**/.files", "!/.files",
+                        ]),
                         Self.pattern),
                     count: 0...4),
                 named: "patterns")
-            let folders = try tc.draw(.array(of: .element(of: ["a", "b.c", ".files-dir"]), count: 0...2), named: "folders")
+            let folders = try tc.draw(
+                .array(of: .element(of: ["a", "b.c", ".files-dir"]), count: 0...2), named: "folders"
+            )
             let name = try tc.draw(
                 Self.inAnyCase(
                     .oneOf(
                         .element(of: [".files", ".filesignore"]),
                         Gen.string(of: .characters("ab."), count: 0...4).map { ".\($0).files-tmp" },
-                        Hegel.zip(Gen.string(of: .characters("ab"), count: 0...3), .element(of: [".flac", ".a.b", "."]))
-                            .map { ".\($0)AAAA.files-tmp\($1)" })),
+                        Hegel.zip(
+                            Gen.string(of: .characters("ab"), count: 0...3),
+                            .element(of: [".flac", ".a.b", "."])
+                        )
+                        .map { ".\($0)AAAA.files-tmp\($1)" })),
                 named: "name")
             let isDirectory = try tc.draw(.bool(probability: 0.2), named: "isDirectory")
             let path = (folders + [name]).joined(separator: "/")
 
-            #expect(Ignore(patterns: patterns).shouldIgnore(path, isDirectory: isDirectory), "\(path.debugDescription)")
+            #expect(
+                Ignore(patterns: patterns).shouldIgnore(path, isDirectory: isDirectory),
+                "\(path.debugDescription)")
             if patterns.contains(where: { $0.hasPrefix("!") }) { try tc.event("with a negation") }
             // The tool's own name, not the filler around it
-            if let own = name.range(of: ".files", options: .caseInsensitive), name[own] != ".files" {
+            if let own = name.range(of: ".files", options: .caseInsensitive), name[own] != ".files"
+            {
                 try tc.event("spelled with a capital")
             }
         }
@@ -330,34 +347,44 @@ struct IgnoreProperties {
             examples: [["folders": [String](), "name": ".files.bak", "isDirectory": false]],
             reaching: ["kept", "ignored"]
         ) { tc in
-            let folders = try tc.draw(.array(of: .element(of: ["a", ".files-dir", ".filesx"]), count: 0...2), named: "folders")
+            let folders = try tc.draw(
+                .array(of: .element(of: ["a", ".files-dir", ".filesx"]), count: 0...2),
+                named: "folders")
             let name = try tc.draw(
                 Self.inAnyCase(
                     .oneOf(
                         // One edit away from an own name
                         Hegel.zip(
-                            Gen.element(of: [".files", ".filesignore", ".a.files-tmp", ".a.files-tmp.flac"]),
-                            Gen.int(in: 0...20), Gen.element(of: ["", "x", ".", "-", " ", "/"]))
-                            .map { name, position, insert in
-                                var characters = Array(name)
-                                let index = position % (characters.count + 1)
-                                if insert.isEmpty {
-                                    characters.remove(at: min(index, characters.count - 1))
-                                } else if insert == "/" {
-                                    characters.insert(contentsOf: "x", at: index)
-                                } else {
-                                    characters.insert(contentsOf: insert, at: index)
-                                }
-                                return String(characters)
-                            },
-                        .element(of: [".files.bak", ".filesrc", "x.files", ".files-tmpl", "files", ".file", ".files-tmp-x"]),
+                            Gen.element(of: [
+                                ".files", ".filesignore", ".a.files-tmp", ".a.files-tmp.flac",
+                            ]),
+                            Gen.int(in: 0...20), Gen.element(of: ["", "x", ".", "-", " ", "/"])
+                        )
+                        .map { name, position, insert in
+                            var characters = Array(name)
+                            let index = position % (characters.count + 1)
+                            if insert.isEmpty {
+                                characters.remove(at: min(index, characters.count - 1))
+                            } else if insert == "/" {
+                                characters.insert(contentsOf: "x", at: index)
+                            } else {
+                                characters.insert(contentsOf: insert, at: index)
+                            }
+                            return String(characters)
+                        },
+                        .element(of: [
+                            ".files.bak", ".filesrc", "x.files", ".files-tmpl", "files", ".file",
+                            ".files-tmp-x",
+                        ]),
                         Gen.string(of: .characters(".filesgnortmp-x"), count: 1...12))),
                 named: "name")
             let isDirectory = try tc.draw(.bool(probability: 0.2), named: "isDirectory")
             let path = (folders + [name]).joined(separator: "/")
             let expected = (folders + [name]).contains(where: Self.isOwnFile)
 
-            #expect(Ignore(patterns: []).shouldIgnore(path, isDirectory: isDirectory) == expected, "\(path.debugDescription)")
+            #expect(
+                Ignore(patterns: []).shouldIgnore(path, isDirectory: isDirectory) == expected,
+                "\(path.debugDescription)")
             try tc.event(expected ? "ignored" : "kept")
         }
     }
@@ -399,7 +426,10 @@ struct IgnoreProperties {
                 // Trimming took the escaped space, so no pattern could ignore "a "
                 ["name": "a ", "components": ["a "]],
             ],
-            reaching: ["has the name", "lacks the name", "starts with a mark the backslash joins", "ends with whitespace"]
+            reaching: [
+                "has the name", "lacks the name", "starts with a mark the backslash joins",
+                "ends with whitespace",
+            ]
         ) { tc in
             let name = try tc.draw(Self.literalName, named: "name")
             let components = try tc.draw(
@@ -409,7 +439,9 @@ struct IgnoreProperties {
 
             let escaped = name.unicodeScalars.map { "\\" + String($0) }.joined()
             let ignored = Ignore(patterns: [escaped]).shouldIgnore(path)
-            let expected = components.contains { Array($0.unicodeScalars) == Array(name.unicodeScalars) }
+            let expected = components.contains {
+                Array($0.unicodeScalars) == Array(name.unicodeScalars)
+            }
             #expect(ignored == expected)
             try tc.event(expected ? "has the name" : "lacks the name")
             if let first = name.unicodeScalars.first, "\\\(first)".count == 1 {
@@ -440,11 +472,16 @@ struct IgnoreProperties {
         try property { tc in
             let folder = try tc.draw(.element(of: ["", "a/", "a/b/"]), named: "folder")
             let name = try tc.draw(
-                .oneOf(Gen.string(of: .characters("ab.-"), count: 1...8), .string(count: 1...250)), named: "name")
-            let pathExtension = try tc.draw(.element(of: ["", ".flac", ".mkv", ".a.b", "." + String(repeating: "x", count: 240)]), named: "extension")
+                .oneOf(Gen.string(of: .characters("ab.-"), count: 1...8), .string(count: 1...250)),
+                named: "name")
+            let pathExtension = try tc.draw(
+                .element(of: [
+                    "", ".flac", ".mkv", ".a.b", "." + String(repeating: "x", count: 240),
+                ]), named: "extension")
             let destination = "/tmp/\(folder)\(name.replacing("/", with: "_"))\(pathExtension)"
             let withTemporaryFile = temporaryFile(nextTo: destination)
-            let temporary = try withTemporaryFile { Result<String, FileSystemError>.success($0) }.get()
+            let temporary = try withTemporaryFile { Result<String, FileSystemError>.success($0) }
+                .get()
             let relative = folder + (temporary as NSString).lastPathComponent
 
             #expect(Ignore(patterns: []).shouldIgnore(relative), "\(relative)")
@@ -467,7 +504,8 @@ struct IgnoreProperties {
                 case .absent: "absent"
                 case .unreadable: "unreadable"
                 case .text(let lines, let lineEnding, let byteOrderMark):
-                    ((byteOrderMark ? "\u{FEFF}" : "") + lines.joined(separator: lineEnding)).debugDescription
+                    ((byteOrderMark ? "\u{FEFF}" : "") + lines.joined(separator: lineEnding))
+                        .debugDescription
             }
         }
     }
@@ -476,7 +514,9 @@ struct IgnoreProperties {
     /// short patterns that the paths often meet, so one file can undo another
     static let line: Gen<String> = .oneOf(
         Self.pattern.map { pattern in
-            String(String.UnicodeScalarView(pattern.unicodeScalars.map { CharacterSet.newlines.contains($0) ? "_" : $0 }))
+            String(
+                String.UnicodeScalarView(
+                    pattern.unicodeScalars.map { CharacterSet.newlines.contains($0) ? "_" : $0 }))
         },
         .element(of: ["a", "!a", "b", "!b", "*", "!*", "a*", "!a*", "**/b", "!**/b", "*.", "!*."])
     )
@@ -504,13 +544,18 @@ struct IgnoreProperties {
     /// files it read, in that order, and skips a file that is not text.
     @Test(.hegel(testCases: 300))
     func loadingAppliesEachFileInOrder() async throws {
-        try await property(reaching: ["both files", "byte order mark", "ignored", "skipped a file", "order decided"]) { tc in
+        try await property(reaching: [
+            "both files", "byte order mark", "ignored", "skipped a file", "order decided",
+        ]) { tc in
             let left = try tc.draw(Self.ignoreFile, named: "left")
             // Sometimes the right turns each of the left's lines around, so which file comes
             // first decides
-            let right = try tc.draw(.oneOf(Self.ignoreFile, .just(Self.turnedAround(left))), named: "right")
+            let right = try tc.draw(
+                .oneOf(Self.ignoreFile, .just(Self.turnedAround(left))), named: "right")
             let paths = try tc.draw(
-                .array(of: .oneOf(Self.path, .element(of: ["a", "b", "a/b", "b/a", "ab", "a."])), count: 1...6),
+                .array(
+                    of: .oneOf(Self.path, .element(of: ["a", "b", "a/b", "b/a", "ab", "a."])),
+                    count: 1...6),
                 named: "paths")
             let isDirectory = try tc.draw(.bool(), named: "isDirectory")
             let leftDirectory = try TestHelpers.createTestDirectory(files: [:])
@@ -521,32 +566,41 @@ struct IgnoreProperties {
             }
             var loaded: [String] = []
             let home = URL.homeDirectory.appending(path: ".filesignore").path(percentEncoded: false)
-            let homeLines = (try? String(contentsOfFile: home, encoding: .utf8))?.components(separatedBy: .newlines)
+            let homeLines = (try? String(contentsOfFile: home, encoding: .utf8))?.components(
+                separatedBy: .newlines)
             if homeLines != nil { loaded.append(home) }
             for (file, directory) in [(left, leftDirectory), (right, rightDirectory)] {
-                let url = URL(fileURLWithPath: directory.path(percentEncoded: false)).appendingPathComponent(".filesignore")
+                let url = URL(fileURLWithPath: directory.path(percentEncoded: false))
+                    .appendingPathComponent(".filesignore")
                 switch file {
                     case .absent:
                         break
                     case .unreadable:
                         try Data([0x80, 0x81, 0xFE]).write(to: url)
                     case .text(let lines, let lineEnding, let byteOrderMark):
-                        try Data(((byteOrderMark ? "\u{FEFF}" : "") + lines.joined(separator: lineEnding)).utf8).write(to: url)
+                        try Data(
+                            ((byteOrderMark ? "\u{FEFF}" : "") + lines.joined(separator: lineEnding))
+                                .utf8
+                        ).write(to: url)
                         loaded.append(url.path(percentEncoded: false))
                 }
             }
 
             let ignore = await Ignore.load(
-                leftPath: leftDirectory.path(percentEncoded: false), rightPath: rightDirectory.path(percentEncoded: false))
+                leftPath: leftDirectory.path(percentEncoded: false),
+                rightPath: rightDirectory.path(percentEncoded: false))
             let expected = Ignore(patterns: (homeLines ?? []) + left.lines + right.lines)
             let reordered = Ignore(patterns: (homeLines ?? []) + right.lines + left.lines)
 
             for path in paths {
                 #expect(
-                    ignore.shouldIgnore(path, isDirectory: isDirectory) == expected.shouldIgnore(path, isDirectory: isDirectory),
+                    ignore.shouldIgnore(path, isDirectory: isDirectory)
+                        == expected.shouldIgnore(path, isDirectory: isDirectory),
                     "\(path.debugDescription)")
                 if expected.shouldIgnore(path, isDirectory: isDirectory) { try tc.event("ignored") }
-                if expected.shouldIgnore(path, isDirectory: isDirectory) != reordered.shouldIgnore(path, isDirectory: isDirectory) {
+                if expected.shouldIgnore(path, isDirectory: isDirectory)
+                    != reordered.shouldIgnore(path, isDirectory: isDirectory)
+                {
                     try tc.event("order decided")
                 }
             }
@@ -585,7 +639,8 @@ struct IgnoreProperties {
 
         init(patterns lines: [String]) {
             patterns = lines.compactMap(Self.pattern)
-            alwaysIgnored = [".filesignore", ".files", "*.files-tmp", "*.files-tmp.*"].compactMap(Self.pattern)
+            alwaysIgnored = [".filesignore", ".files", "*.files-tmp", "*.files-tmp.*"].compactMap(
+                Self.pattern)
         }
 
         static func isBlank(_ scalar: Unicode.Scalar) -> Bool {
@@ -653,7 +708,9 @@ struct IgnoreProperties {
         func ignores(_ path: String, isDirectory: Bool) -> Bool? {
             let scalars = Array(path.unicodeScalars)
             let folded = scalars.map(Self.fold)
-            if alwaysIgnored.contains(where: { matches(Self.folded($0), folded, isDirectory: isDirectory) }) {
+            if alwaysIgnored.contains(where: {
+                matches(Self.folded($0), folded, isDirectory: isDirectory)
+            }) {
                 return true
             }
             return patterns.last { matches($0, scalars, isDirectory: isDirectory) }
@@ -662,23 +719,33 @@ struct IgnoreProperties {
 
         /// A scalar with its case folded away, where that gives one scalar
         static func fold(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
-            let folded = String(scalar).folding(options: .caseInsensitive, locale: nil).unicodeScalars
+            let folded = String(scalar).folding(options: .caseInsensitive, locale: nil)
+                .unicodeScalars
             return folded.count == 1 ? folded.first! : scalar
         }
 
         static func folded(_ pattern: Pattern) -> Pattern {
             Pattern(
-                isNegation: pattern.isNegation, isDirectoryOnly: pattern.isDirectoryOnly, isRooted: pattern.isRooted,
+                isNegation: pattern.isNegation, isDirectoryOnly: pattern.isDirectoryOnly,
+                isRooted: pattern.isRooted,
                 tokens: pattern.tokens.map { token in
-                    if case .literal(let scalars) = token { .literal(scalars.map(fold)) } else { token }
+                    if case .literal(let scalars) = token {
+                        .literal(scalars.map(fold))
+                    } else {
+                        token
+                    }
                 })
         }
 
-        private func matches(_ pattern: Pattern, _ path: [Unicode.Scalar], isDirectory: Bool) -> Bool {
+        private func matches(_ pattern: Pattern, _ path: [Unicode.Scalar], isDirectory: Bool)
+            -> Bool
+        {
             if pattern.isDirectoryOnly && !isDirectory {
                 return false
             }
-            let starts = pattern.isRooted ? [0] : [0] + path.indices.filter { path[$0] == "/" }.map { $0 + 1 }
+            let starts =
+                pattern.isRooted
+                ? [0] : [0] + path.indices.filter { path[$0] == "/" }.map { $0 + 1 }
             return starts.contains { start in
                 Self.match(pattern.tokens[...], path, start).contains { end in
                     end == path.count || path[end] == "/"
@@ -687,7 +754,9 @@ struct IgnoreProperties {
         }
 
         /// Every end position the tokens can reach from `start`
-        private static func match(_ tokens: ArraySlice<Token>, _ path: [Unicode.Scalar], _ start: Int) -> Set<Int> {
+        private static func match(
+            _ tokens: ArraySlice<Token>, _ path: [Unicode.Scalar], _ start: Int
+        ) -> Set<Int> {
             guard let token = tokens.first else {
                 return [start]
             }

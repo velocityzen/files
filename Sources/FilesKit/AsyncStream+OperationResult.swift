@@ -12,7 +12,8 @@ extension AsyncStream where Element == OperationResult {
     static func flush(operations: [FileOperation]) -> AsyncStream<OperationResult> {
         return AsyncStream<OperationResult> { continuation in
             for operation in operations {
-                continuation.success(operation: operation, bytesTransferred: 0)  // No bytes transferred in dry-run
+                // No bytes transferred in dry-run
+                continuation.success(operation: operation, bytesTransferred: 0)
             }
             continuation.finish()
         }

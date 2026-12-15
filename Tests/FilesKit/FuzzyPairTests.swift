@@ -220,7 +220,9 @@ struct FuzzyPairProperties {
         Gen.element(of: ["", ".txt", ".mp3"])
     )
     .map { directory, stem, pathExtension in
-        directory + String(String.UnicodeScalarView(stem.unicodeScalars.map { $0 == "/" ? "_" : $0 })) + pathExtension
+        directory
+            + String(String.UnicodeScalarView(stem.unicodeScalars.map { $0 == "/" ? "_" : $0 }))
+            + pathExtension
     }
     .filter { !$0.isEmpty && $0.unicodeScalars.last != "/" }
 
@@ -271,7 +273,10 @@ struct FuzzyPairProperties {
                 // were compared as names and the equal names went unpaired
                 ["left": Set(["a/\u{301}x"]), "right": Set(["b/\u{301}x"]), "threshold": 1.0]
             ],
-            reaching: ["a left file lost its best pair", "a file stayed unpaired", "a slash joined to a mark"]
+            reaching: [
+                "a left file lost its best pair", "a file stayed unpaired",
+                "a slash joined to a mark",
+            ]
         ) { tc in
             let left = try tc.draw(Self.paths, named: "left")
             let right = try tc.draw(Self.paths, named: "right")
@@ -286,8 +291,10 @@ struct FuzzyPairProperties {
                     guard rank.similarity >= threshold else {
                         continue
                     }
-                    let leftPrefers = matches[leftFile].map { rank < Self.rank(leftFile, $0) } ?? true
-                    let rightPrefers = partner[rightFile].map { rank < Self.rank($0, rightFile) } ?? true
+                    let leftPrefers =
+                        matches[leftFile].map { rank < Self.rank(leftFile, $0) } ?? true
+                    let rightPrefers =
+                        partner[rightFile].map { rank < Self.rank($0, rightFile) } ?? true
                     #expect(
                         !(leftPrefers && rightPrefers),
                         "\(leftFile) and \(rightFile) rank above the pairs they got")
@@ -300,7 +307,9 @@ struct FuzzyPairProperties {
                 try tc.event("a file stayed unpaired")
             }
             // A slash that a mark after it joins into one `Character`
-            if left.union(right).contains(where: { $0.lastIndex(of: "/") != $0.unicodeScalars.lastIndex(of: "/") }) {
+            if left.union(right).contains(where: {
+                $0.lastIndex(of: "/") != $0.unicodeScalars.lastIndex(of: "/")
+            }) {
                 try tc.event("a slash joined to a mark")
             }
         }

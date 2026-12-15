@@ -278,7 +278,9 @@ struct FileContentsProperties {
             Gen.bytes(count: 1...8)
         )
         .map { size, pattern in Data((0..<size).map { pattern[$0 % pattern.count] }) }
-        .printed { data, printer in printer.text("<\(data.count) bytes, starting \(Array(data.prefix(8)))>") }
+        .printed { data, printer in
+            printer.text("<\(data.count) bytes, starting \(Array(data.prefix(8)))>")
+        }
     }
 
     enum Change: Sendable, CustomStringConvertible {
@@ -315,7 +317,10 @@ struct FileContentsProperties {
     static let change: Gen<Change> = .oneOf(
         .just(.none),
         Gen.oneOf(
-            Gen.element(of: [0, comparisonChunk - 1, comparisonChunk, comparisonChunk + 1, 2 * comparisonChunk - 1]),
+            Gen.element(of: [
+                0, comparisonChunk - 1, comparisonChunk, comparisonChunk + 1,
+                2 * comparisonChunk - 1,
+            ]),
             Gen.int(in: 0...Int(UInt32.max))
         ).map(Change.flip),
         Gen.int(in: 1...3).map(Change.cut),
@@ -344,15 +349,18 @@ struct FileContentsProperties {
     func contentsAreEqualExactlyWhenTheBytesAre() throws {
         try property(reaching: ["equal", "different", "past one chunk", "through a link"]) { tc in
             let chunk = Self.comparisonChunk
-            let left = try tc.draw(Self.contents(sizes: [0, 1, chunk - 1, chunk, chunk + 1, 2 * chunk]), named: "left")
+            let left = try tc.draw(
+                Self.contents(sizes: [0, 1, chunk - 1, chunk, chunk + 1, 2 * chunk]), named: "left")
             let change = try tc.draw(Self.change, named: "change")
             let right = change.apply(to: left)
             let links = try tc.draw(.array(of: .bool(), count: 2...2), named: "links")
 
             let directory = try TestHelpers.createTestDirectory(files: [:])
             defer { try? TestHelpers.cleanupTestDirectory(directory) }
-            let leftPath = try Self.path(to: Self.write(left, named: "left", in: directory), throughLink: links[0])
-            let rightPath = try Self.path(to: Self.write(right, named: "right", in: directory), throughLink: links[1])
+            let leftPath = try Self.path(
+                to: Self.write(left, named: "left", in: directory), throughLink: links[0])
+            let rightPath = try Self.path(
+                to: Self.write(right, named: "right", in: directory), throughLink: links[1])
 
             #expect(fileContentsEqual(leftPath, rightPath) == .success(left == right))
             #expect(fileContentsEqual(rightPath, leftPath) == .success(left == right))
@@ -368,7 +376,9 @@ struct FileContentsProperties {
     func copiesHoldTheSameBytes() throws {
         try property(reaching: ["several chunks"]) { tc in
             let chunk = copyChunkSize
-            let source = try tc.draw(Self.contents(sizes: [0, 1, chunk - 1, chunk, chunk + 1, 2 * chunk + 1]), named: "source")
+            let source = try tc.draw(
+                Self.contents(sizes: [0, 1, chunk - 1, chunk, chunk + 1, 2 * chunk + 1]),
+                named: "source")
 
             let directory = try TestHelpers.createTestDirectory(files: [:])
             defer { try? TestHelpers.cleanupTestDirectory(directory) }
@@ -416,12 +426,17 @@ struct FileContentsProperties {
                 case .danglingLink:
                     try manager.createSymbolicLink(atPath: destination, withDestinationPath: target)
                 case .folder:
-                    try manager.createDirectory(atPath: destination, withIntermediateDirectories: false)
+                    try manager.createDirectory(
+                        atPath: destination, withIntermediateDirectories: false)
             }
 
             let copied = copyFileContents(from: sourcePath, to: destination)
 
-            #expect(copied == .failure(FileSystemError(operation: .write, path: destination, reason: .alreadyExists)))
+            #expect(
+                copied
+                    == .failure(
+                        FileSystemError(
+                            operation: .write, path: destination, reason: .alreadyExists)))
             switch taken {
                 case .file:
                     #expect(try Data(contentsOf: URL(filePath: destination)) == existing)

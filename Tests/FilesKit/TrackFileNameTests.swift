@@ -57,7 +57,8 @@ struct TrackFileNameProperties {
     /// limit
     static let title: Gen<String> = .oneOf(
         .string(of: .characters("a. /\\:*?\"<>|"), count: 0...12),
-        .string(of: .characters("a. \t\n\u{301}\u{200D}\u{FEFF}\u{0D4E}\u{3000}/:é😀"), count: 0...12),
+        .string(
+            of: .characters("a. \t\n\u{301}\u{200D}\u{FEFF}\u{0D4E}\u{3000}/:é😀"), count: 0...12),
         .string(count: 0...40),
         Hegel.zip(Gen.string(of: .characters("aé😀 ."), count: 1...4), Gen.int(in: 1...120))
             .map { String(repeating: $0, count: $1) }
@@ -76,7 +77,9 @@ struct TrackFileNameProperties {
     @Test(.hegel(testCases: 2_000))
     func sanitizedNamesHoldNoUnsafeCharacters() throws {
         // A reserved character and an accent are one `Character`, which once kept the ":"
-        try property(examples: [["title": ":\u{301}", "maxBytes": 240], ["title": "AC/\u{301}DC", "maxBytes": 240]]) { tc in
+        try property(examples: [
+            ["title": ":\u{301}", "maxBytes": 240], ["title": "AC/\u{301}DC", "maxBytes": 240],
+        ]) { tc in
             let title = try tc.draw(Self.title, named: "title")
             let maxBytes = try tc.draw(Self.maxBytes, named: "maxBytes")
             let name = TrackFileName.sanitized(title, maxBytes: maxBytes)
@@ -84,7 +87,9 @@ struct TrackFileNameProperties {
                 Self.reserved.contains(scalar)
                     || [.control, .format].contains(scalar.properties.generalCategory)
             }
-            #expect(unsafe.isEmpty, "\(name.debugDescription) holds \(unsafe.map { String($0).debugDescription })")
+            #expect(
+                unsafe.isEmpty,
+                "\(name.debugDescription) holds \(unsafe.map { String($0).debugDescription })")
         }
     }
 
@@ -109,8 +114,12 @@ struct TrackFileNameProperties {
             let name = TrackFileName.sanitized(title, maxBytes: maxBytes)
 
             #expect(!name.isEmpty)
-            #expect(name.unicodeScalars.first.map(Self.isBlank) == false, "starts with \(name.debugDescription)")
-            #expect(name.unicodeScalars.last.map(Self.isBlank) == false, "ends with \(name.debugDescription)")
+            #expect(
+                name.unicodeScalars.first.map(Self.isBlank) == false,
+                "starts with \(name.debugDescription)")
+            #expect(
+                name.unicodeScalars.last.map(Self.isBlank) == false,
+                "ends with \(name.debugDescription)")
             #expect(name.unicodeScalars.last != ".", "ends with \(name.debugDescription)")
             #expect(name.utf8.count <= maxBytes)
             if title.utf8.count > maxBytes {
@@ -139,8 +148,10 @@ struct TrackFileNameProperties {
                 Gen.oneOf(
                     Gen.string(of: .characters("aZ09 .-_()'é"), count: 1...20),
                     Gen.string(count: 1...20),
-                    Hegel.zip(Gen.string(of: .characters("aé😀 ."), count: 1...4), Gen.int(in: 1...120))
-                        .map { "x" + String(repeating: $0, count: $1) + "x" }
+                    Hegel.zip(
+                        Gen.string(of: .characters("aé😀 ."), count: 1...4), Gen.int(in: 1...120)
+                    )
+                    .map { "x" + String(repeating: $0, count: $1) + "x" }
                 )
                 .filter { title in
                     !title.unicodeScalars.contains { scalar in
@@ -148,10 +159,12 @@ struct TrackFileNameProperties {
                             || [.control, .format].contains(scalar.properties.generalCategory)
                     }
                         && title.unicodeScalars.first.map(Self.isBlank) == false
-                        && title.unicodeScalars.last.map(Self.isBlank) == false && title.unicodeScalars.last != "."
+                        && title.unicodeScalars.last.map(Self.isBlank) == false
+                        && title.unicodeScalars.last != "."
                 },
                 named: "title")
-            let room = try tc.draw(.oneOf(.just(0), .element(of: [1, 2, 3]), .int(in: 0...300)), named: "room")
+            let room = try tc.draw(
+                .oneOf(.just(0), .element(of: [1, 2, 3]), .int(in: 0...300)), named: "room")
             let maxBytes = title.utf8.count + room
             #expect(TrackFileName.sanitized(title, maxBytes: maxBytes) == title)
             if room == 0 { try tc.event("at the limit") }
@@ -185,7 +198,9 @@ struct TrackFileNameProperties {
                 let pathExtension = (name as NSString).pathExtension
                 let suffix = result.dropFirst(stem.count).dropLast(pathExtension.count + 1)
                 #expect(result.hasPrefix(stem) && result.hasSuffix(".\(pathExtension)"))
-                #expect(suffix.wholeMatch(of: /\ \(([2-9]|[1-9][0-9]+)\)/) != nil, "\(result) from \(name)")
+                #expect(
+                    suffix.wholeMatch(of: /\ \(([2-9]|[1-9][0-9]+)\)/) != nil,
+                    "\(result) from \(name)")
                 try tc.event("renamed a repeat")
             }
         }
@@ -209,7 +224,12 @@ struct TrackFileNameProperties {
     func namesStartWithThePaddedNumber() throws {
         // A title ending with U+0D4E makes the extension's dot part of its last `Character`
         try property(
-            examples: [["numbers": [0], "number": 0, "performer": String?.none, "title": String?.some("\u{0D4E}")]],
+            examples: [
+                [
+                    "numbers": [0], "number": 0, "performer": String?.none,
+                    "title": String?.some("\u{0D4E}"),
+                ]
+            ],
             reaching: ["three digits"]
         ) { tc in
             let numbers = try tc.draw(
@@ -225,7 +245,8 @@ struct TrackFileNameProperties {
                 number: number, width: width, performer: performer, title: title,
                 extension: "flac")
 
-            let digits = String(repeating: "0", count: width - String(number).count) + String(number)
+            let digits =
+                String(repeating: "0", count: width - String(number).count) + String(number)
             // Compared a scalar at a time: a title can end with U+0D4E, which makes the dot
             // after it part of one `Character`
             #expect(name.unicodeScalars.starts(with: digits.unicodeScalars))

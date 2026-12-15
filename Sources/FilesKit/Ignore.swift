@@ -67,12 +67,15 @@ public struct Ignore: Sendable {
             if ignoringCase {
                 options.insert(.caseInsensitive)
             }
-            guard let regex = try? NSRegularExpression(pattern: regexPattern, options: options) else {
+            guard let regex = try? NSRegularExpression(pattern: regexPattern, options: options)
+            else {
                 return nil
             }
 
             self.regex = regex
-            self.requiredText = Array(requiredText.utf8).map { ignoringCase ? Ignore.asciiLowercased($0) : $0 }
+            self.requiredText = Array(requiredText.utf8).map {
+                ignoringCase ? Ignore.asciiLowercased($0) : $0
+            }
         }
 
         private static func isBlank(_ scalar: Unicode.Scalar) -> Bool {
@@ -86,14 +89,17 @@ public struct Ignore: Sendable {
 
         /// Converts a glob pattern to a regular expression pattern, and finds the longest run
         /// of plain text between its wildcards, which every path the pattern matches contains
-        private static func translate(_ glob: [Unicode.Scalar]) -> (regex: String, requiredText: String) {
+        private static func translate(_ glob: [Unicode.Scalar]) -> (
+            regex: String, requiredText: String
+        ) {
             var pattern = ""
             var runs = [""]
             var i = 0
 
             // A literal scalar, as the regular expression matches it
             func appendLiteral(_ scalar: Unicode.Scalar) {
-                if scalar.isASCII && (scalar.properties.isAlphabetic || ("0"..."9").contains(scalar))
+                if scalar.isASCII
+                    && (scalar.properties.isAlphabetic || ("0"..."9").contains(scalar))
                     || scalar == "/" || scalar == "-" || scalar == "_"
                 {
                     pattern.unicodeScalars.append(scalar)
@@ -178,7 +184,8 @@ public struct Ignore: Sendable {
             if !requiredText.isEmpty,
                 path.utf8.withContiguousStorageIfAvailable({ buffer in
                     ignoresCase
-                        ? buffer.contains { $0 >= 0x80 } || buffer.containsIgnoringASCIICase(bytes: requiredText)
+                        ? buffer.contains { $0 >= 0x80 }
+                            || buffer.containsIgnoringASCIICase(bytes: requiredText)
                         : buffer.contains(bytes: requiredText)
                 }) == false
             {
@@ -311,7 +318,8 @@ extension UnsafeBufferPointer<UInt8> {
             return false
         }
         return (0...(count - bytes.count)).contains { start in
-            self[start..<(start + bytes.count)].lazy.map(Ignore.asciiLowercased).elementsEqual(bytes)
+            self[start..<(start + bytes.count)].lazy.map(Ignore.asciiLowercased).elementsEqual(
+                bytes)
         }
     }
 }
