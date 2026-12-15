@@ -14,7 +14,8 @@ enum TrackFileName {
         max(2, String(numbers.max() ?? 0).count)
     }
 
-    /// "NN - Title.ext", or "NN - Performer - Title.ext" when the track has its own performer
+    /// "NN - Title.ext", or "NN - Performer - Title.ext" when the track has its own performer;
+    /// "NN - Track NN.ext" for a title that is missing, or holds only whitespace and dots
     static func make(
         number: Int, width: Int, performer: String?, title: String?, extension pathExtension: String
     ) -> String {
@@ -25,10 +26,20 @@ enum TrackFileName {
     static func stem(number: Int, width: Int, performer: String?, title: String?) -> String {
         let paddedNumber =
             String(repeating: "0", count: max(0, width - String(number).count)) + String(number)
-        return [paddedNumber, performer, title ?? "Track \(paddedNumber)"]
+        return [paddedNumber, performer.flatMap(nonBlank), title.flatMap(usableTitle) ?? "Track \(paddedNumber)"]
             .compact()
-            .filter { !$0.isEmpty }
             .joined(separator: " - ")
+    }
+
+    /// The text, or nil when it holds nothing but whitespace
+    private static func nonBlank(_ text: String) -> String? {
+        text.unicodeScalars.allSatisfy(\.isBlank) ? nil : text
+    }
+
+    /// The title, or nil when it holds nothing but whitespace and dots: `sanitized` strips
+    /// those at the end of a name, so such a title would leave "NN -"
+    private static func usableTitle(_ text: String) -> String? {
+        text.unicodeScalars.allSatisfy { $0.isBlank || $0 == "." } ? nil : text
     }
 
     /// Adds " (2)", " (3)", … to names that repeat, ignoring case, so no track replaces another
@@ -55,12 +66,16 @@ enum TrackFileName {
 
     /// Replaces characters that file systems reject or that split paths, then trims what
     /// Finder and Windows strip anyway: whitespace at either end, and dots at the end, in
-    /// any mix with the whitespace
+    /// any mix with the whitespace. The ends are trimmed a scalar at a time, since a space or
+    /// a dot after U+0D4E is part of one `Character` with it but is still stripped.
     static func sanitized(_ name: String, maxBytes: Int = maxStemBytes) -> String {
-        let safe = prefix(String(name.lazy.map(safeCharacter)), maxBytes: maxBytes)
-        let end = safe.lastIndex { $0 != "." && !$0.isWhitespace }.map(safe.index(after:))
-        let trimmed = safe[..<(end ?? safe.startIndex)].trimmingWhitespace()
-        return trimmed.isEmpty ? "_" : String(trimmed)
+        let safe = prefix(String(name.lazy.map(safeCharacter)), maxBytes: maxBytes).unicodeScalars
+        guard let first = safe.firstIndex(where: { !$0.isBlank }),
+            let last = safe.lastIndex(where: { $0 != "." && !$0.isBlank })
+        else {
+            return "_"
+        }
+        return String(safe[first...last])
     }
 
     /// Checked a scalar at a time: a reserved character followed by a combining accent is one

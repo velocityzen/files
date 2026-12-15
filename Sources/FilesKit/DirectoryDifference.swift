@@ -12,12 +12,19 @@ public struct DirectoryDifference: Sendable, Codable {
 
     /// Pairs of files with different names: left relative path (as listed in `common` or
     /// `modified`) to the right relative path it was matched with. A pair is a fuzzy match,
-    /// or two names the volume takes as one, such as `a` and `A` on a case-insensitive volume.
+    /// two names the volume takes as one, such as `a` and `A` on a case-insensitive volume, or
+    /// two names that differ only in Unicode form, such as "\u{E9}" and "e\u{301}". Each side's
+    /// path is that side's own spelling. A comparison that skips right-only files finds each
+    /// left file on the right by the left's name, as the volume looks it up, and pairs it with
+    /// the right's own spelling of that name.
     public let matches: [String: String]
 
     /// Items on either side that are neither files nor folders, such as symbolic links and
-    /// named pipes. They are left out of the comparison on both sides, with everything
-    /// inside them, so a sync neither copies over them nor deletes what faces them.
+    /// named pipes. They are left out of the comparison on both sides, with everything at or
+    /// inside their paths on the other side, also under another spelling that the volume
+    /// takes as the same name, so a sync neither copies over them nor deletes what faces them.
+    /// A comparison that doesn't scan the whole right lists a right item it meets by the
+    /// left's name for it.
     public let skipped: Set<String>
 
     /// Returns true if there are any differences between the directories
@@ -125,7 +132,10 @@ public enum DirectoryDifferenceError: Error, Sendable, LocalizedError {
 public enum IncludeOnlyInRight: Sendable {
     /// Include all files from the right directory (full comparison)
     case all
-    /// Don't include any files only in right (most optimized)
+    /// Don't include any files only in right (most optimized). Each left file is found on
+    /// the right by its name, as the volume looks it up: a volume that keeps names in another
+    /// case apart finds no file in the other case. A right file in the other Unicode form is
+    /// found on any volume, when its whole path is in that one form.
     case none
     /// Include only files in right's leaf directories that match left's leaf directories
     case leafFoldersOnly
@@ -134,7 +144,9 @@ public enum IncludeOnlyInRight: Sendable {
 /// Compares two directories and returns their differences. A left file and a right file
 /// whose names differ but that the volume takes as one name, such as `a` and `A` on a
 /// case-insensitive volume, are one file in every mode: a copy of either would replace the
-/// other.
+/// other. So are two names that differ only in Unicode form, which compare equal as Swift
+/// strings: each side's file is read by its own spelling, so a volume that keeps the forms
+/// apart finds both.
 /// - Parameters:
 ///   - leftPath: Path to the left directory
 ///   - rightPath: Path to the right directory
@@ -252,8 +264,8 @@ private func fullComparison(
 ) async throws -> DirectoryDifference {
     let right = try await scanDirectory(
         at: rightPath, recursive: recursive, ignore: ignore)
-    let filesLeft = left.files.excluding(right.skipped)
-    let filesRight = right.files.excluding(left.skipped)
+    let filesLeft = left.files.clear(of: right.skipped, on: rightPath)
+    let filesRight = right.files.clear(of: left.skipped, on: leftPath)
 
     let diff =
         if matchPrecision >= 1.0 {
@@ -289,8 +301,10 @@ private func exactComparison(
 ) async throws -> DirectoryDifference {
     let onlyInLeft = filesLeft.subtracting(filesRight)
     let onlyInRight = filesRight.subtracting(filesLeft)
-    let common = filesLeft.intersection(filesRight)
+    let forms = otherForms(of: filesLeft, in: filesRight)
+    let common = filesLeft.filter(filesRight.contains).subtracting(forms.keys)
     let pairs = namesakes(left: onlyInLeft, right: onlyInRight, leftPath: leftPath, rightPath: rightPath)
+        .merging(forms) { pair, _ in pair }
 
     let modified = try await findModifiedFiles(
         common: common,
@@ -321,10 +335,12 @@ private func fuzzyComparison(
     sizeTolerance: Double,
     concurrentReads: Int
 ) async throws -> DirectoryDifference {
-    let exactCommon = filesLeft.intersection(filesRight)
+    let forms = otherForms(of: filesLeft, in: filesRight)
+    let exactCommon = filesLeft.filter(filesRight.contains).subtracting(forms.keys)
     let pairs = namesakes(
         left: filesLeft.subtracting(filesRight), right: filesRight.subtracting(filesLeft),
-        leftPath: leftPath, rightPath: rightPath)
+        leftPath: leftPath, rightPath: rightPath
+    ).merging(forms) { pair, _ in pair }
     let unmatchedLeft = filesLeft.subtracting(filesRight).subtracting(pairs.keys)
     let unmatchedRight = filesRight.subtracting(filesLeft).subtracting(pairs.values)
 
@@ -416,6 +432,26 @@ private func namesakes(left: Set<String>, right: Set<String>, leftPath: String, 
     return pairs
 }
 
+/// Pairs the names both sides have that are one name as Swift strings compare, but spelled
+/// in another Unicode form, such as "\u{E9}" and "e\u{301}": a volume that keeps the forms
+/// apart finds each file only by its own spelling.
+/// - Returns: Left relative path to right relative path
+private func otherForms(of left: Set<String>, in right: Set<String>) -> [String: String] {
+    // Only a name with a scalar beyond ASCII has another form
+    let isPlain = { (name: String) in name.utf8.allSatisfy { $0 < 0x80 } }
+    let spellings = Dictionary(right.filter { !isPlain($0) }.map { ($0, $0) }) { first, _ in first }
+    guard !spellings.isEmpty else {
+        return [:]
+    }
+    var pairs: [String: String] = [:]
+    for name in left where !isPlain(name) {
+        if let other = spellings[name], !name.unicodeScalars.elementsEqual(other.unicodeScalars) {
+            pairs[name] = other
+        }
+    }
+    return pairs
+}
+
 /// Compares the content of fuzzy-matched pairs
 /// - Returns: Left paths of pairs treated as the same file, and of pairs that differ
 @concurrent
@@ -466,10 +502,11 @@ private func optimizedComparison(
 ) async throws -> DirectoryDifference {
     // If matchPrecision is 1.0, use exact matching
     if matchPrecision >= 1.0 {
-        let (common, modified, skipped) = try await checkLeftFilesInRight(
+        let (common, modified, skipped, pairs) = try await checkLeftFilesInRight(
             leftFiles: left.files,
             leftPath: leftPath,
             rightPath: rightPath,
+            ignore: ignore,
             concurrentReads: concurrentReads
         )
 
@@ -478,6 +515,7 @@ private func optimizedComparison(
             onlyInRight: [],
             common: common,
             modified: modified,
+            matches: pairs,
             skipped: left.skipped.union(skipped)
         )
     }
@@ -489,8 +527,8 @@ private func optimizedComparison(
     let full = try await fuzzyComparison(
         leftPath: leftPath,
         rightPath: rightPath,
-        filesLeft: left.files.excluding(right.skipped),
-        filesRight: right.files.excluding(left.skipped),
+        filesLeft: left.files.clear(of: right.skipped, on: rightPath),
+        filesRight: right.files.clear(of: left.skipped, on: leftPath),
         matchPrecision: matchPrecision,
         sizeTolerance: sizeTolerance,
         concurrentReads: concurrentReads
@@ -524,63 +562,44 @@ private func leafFoldersComparison(
         leafDirs: leftLeafDirs,
         ignore: ignore
     )
+    // The lookup of each left file on the right finds the items the left's files face
     let filesLeft = left.files.excluding(rightLeaves.skipped)
-    let filesInRightLeaves = rightLeaves.files.excluding(left.skipped)
+    let filesInRightLeaves = rightLeaves.files.clear(of: left.skipped, on: leftPath)
 
-    // If matchPrecision is 1.0, use exact matching
-    if matchPrecision >= 1.0 {
-        // First, do the optimized check for all left files
-        let (common, modified, skipped) = try await checkLeftFilesInRight(
-            leftFiles: filesLeft,
-            leftPath: leftPath,
-            rightPath: rightPath,
-            concurrentReads: concurrentReads
-        )
+    // Every left file is looked for on the right first, since the leaf folders scanned hold
+    // only some of them
+    let (found, foundModified, skipped, lookedUp) = try await checkLeftFilesInRight(
+        leftFiles: filesLeft,
+        leftPath: leftPath,
+        rightPath: rightPath,
+        ignore: ignore,
+        concurrentReads: concurrentReads
+    )
+    // A volume that keeps the Unicode forms apart finds no file by the other form: one in a
+    // leaf folder is read by each side's spelling
+    let forms = otherForms(of: filesLeft.subtracting(found).subtracting(foundModified), in: filesInRightLeaves)
+    let paired = try await classifyFuzzyMatches(
+        forms, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0)
+    let exactSame = found.union(paired.common)
+    let exactModified = foundModified.union(paired.modified)
+    let pairs = lookedUp.merging(forms) { pair, _ in pair }
+    let unmatchedLeft = filesLeft.subtracting(exactSame).subtracting(exactModified).excluding(skipped)
+    let unmatchedRight = filesInRightLeaves.subtracting(filesLeft).subtracting(pairs.values)
 
-        // A left file the volume found under another name in a leaf folder is that file
-        let pairs = namesakes(
-            left: common.union(modified).subtracting(filesInRightLeaves),
-            right: filesInRightLeaves.subtracting(filesLeft),
-            leftPath: leftPath, rightPath: rightPath)
-
-        // Calculate what's only in right (within left's leaf directories)
-        let onlyInRightLeaves = filesInRightLeaves.subtracting(filesLeft).subtracting(pairs.values)
-
-        // For files in both, check if they're modified (but only within left's leaf dirs)
-        let commonInLeaves = filesInRightLeaves.intersection(filesLeft)
-        let modifiedInLeaves = try await findModifiedFiles(
-            common: commonInLeaves,
-            leftPath: leftPath,
-            rightPath: rightPath,
-            concurrentReads: concurrentReads
-        )
-
+    // With exact names, the files the left doesn't have in its leaf folders are right-only
+    guard matchPrecision < 1.0 else {
         return DirectoryDifference(
-            onlyInLeft: filesLeft.subtracting(common).subtracting(modified).excluding(skipped),
-            onlyInRight: onlyInRightLeaves,
-            common: common.union(commonInLeaves.subtracting(modifiedInLeaves)),
-            modified: modified.union(modifiedInLeaves),
+            onlyInLeft: unmatchedLeft,
+            onlyInRight: unmatchedRight,
+            common: exactSame,
+            modified: exactModified,
             matches: pairs,
             skipped: left.skipped.union(rightLeaves.skipped).union(skipped)
         )
     }
 
-    // Use fuzzy matching. Every left file is looked for on the right first, since the
-    // leaf folders scanned hold only some of them; the files with no namesake are paired
-    // with the right files in the leaf folders.
-    let (exactSame, exactModified, skipped) = try await checkLeftFilesInRight(
-        leftFiles: filesLeft,
-        leftPath: leftPath,
-        rightPath: rightPath,
-        concurrentReads: concurrentReads
-    )
-    let pairs = namesakes(
-        left: exactSame.union(exactModified).subtracting(filesInRightLeaves),
-        right: filesInRightLeaves.subtracting(filesLeft),
-        leftPath: leftPath, rightPath: rightPath)
-    let unmatchedLeft = filesLeft.subtracting(exactSame).subtracting(exactModified).excluding(skipped)
-    let unmatchedRight = filesInRightLeaves.subtracting(filesLeft).subtracting(pairs.values)
-
+    // With fuzzy matching, the files with no namesake are paired with the right files in the
+    // leaf folders
     let fuzzyMatches = findFuzzyMatches(
         leftFiles: unmatchedLeft,
         rightFiles: unmatchedRight,
@@ -612,34 +631,50 @@ private func checkLeftFilesInRight(
     leftFiles: Set<String>,
     leftPath: String,
     rightPath: String,
+    ignore: Ignore,
     concurrentReads: Int
-) async throws -> (common: Set<String>, modified: Set<String>, skipped: Set<String>) {
+) async throws -> (common: Set<String>, modified: Set<String>, skipped: Set<String>, pairs: [String: String]) {
     let leftBase = absolutePath(leftPath)
     let rightBase = absolutePath(rightPath)
+    let canonicalRight = canonicalPath(rightBase)
+    let ignoresCase = volumeIgnoresCase(at: rightBase)
     // The full scan doesn't look inside a symbolic link to a folder, so neither does this
     let blocked = otherItems(among: Set(leftFiles.flatMap(folders(of:))), in: rightBase)
     let statuses = try await Array(leftFiles.excluding(blocked)).traverseAsync(concurrency: concurrentReads) {
-        relativePath -> Result<(String, FileStatus), FileSystemError> in
-        let fileRight = joinPath(rightBase, relativePath)
-        switch itemKind(at: fileRight) {
+        relativePath -> Result<(String, FileStatus, String?), FileSystemError> in
+        let (spelling, kind) = lookUp(relativePath, in: rightBase)
+        let fileRight = joinPath(rightBase, spelling)
+        switch kind {
             case .file:
                 break
             case .other:
-                return .success((relativePath, .skipped))
+                return .success((relativePath, .skipped, nil))
             case .folder, nil:
                 // A folder where the left has a file is not that file
-                return .success((relativePath, .onlyInLeft))
+                return .success((relativePath, .onlyInLeft, nil))
+        }
+        // The volume can find the file under the right's own spelling, in another case or
+        // Unicode form. That is a pair, unless a pattern ignores that spelling: the full scan
+        // finds no such file then.
+        let name = ownSpelling(of: spelling, at: fileRight, in: canonicalRight, ignoresCase: ignoresCase)
+        var rightName: String?
+        if !name.unicodeScalars.elementsEqual(relativePath.unicodeScalars) {
+            if isIgnored(name, by: ignore) {
+                return .success((relativePath, .onlyInLeft, nil))
+            }
+            rightName = name
         }
 
-        return filesAreDifferent(joinPath(leftBase, relativePath), fileRight)
-            .map { isDifferent in (relativePath, isDifferent ? .modified : .same) }
+        return filesAreDifferent(joinPath(leftBase, relativePath), joinPath(rightBase, rightName ?? relativePath))
+            .map { isDifferent in (relativePath, isDifferent ? .modified : .same, rightName) }
     }
     .get()
 
     var common = Set<String>()
     var modified = Set<String>()
     var skipped = blocked
-    for (file, status) in statuses {
+    var pairs: [String: String] = [:]
+    for (file, status, rightName) in statuses {
         switch status {
             case .same:
                 common.insert(file)
@@ -650,8 +685,72 @@ private func checkLeftFilesInRight(
             case .onlyInLeft:
                 break  // Will be in onlyInLeft by subtraction
         }
+        pairs[file] = rightName
     }
-    return (common, modified, skipped)
+    return (common, modified, skipped, pairs)
+}
+
+/// The right's item for a left path, and the spelling that found it: the left's, or, for a
+/// path beyond ASCII the volume doesn't find, the same path in the composed or decomposed
+/// Unicode form. A volume that keeps the forms apart, as on Linux, holds the right's file
+/// only under its own. The other forms are tried only through real folders, never a link.
+private func lookUp(_ relativePath: String, in base: String) -> (spelling: String, kind: ItemKind?) {
+    let kind = itemKind(at: joinPath(base, relativePath))
+    guard kind == nil, !isASCII(relativePath) else {
+        return (relativePath, kind)
+    }
+    let forms = [relativePath.precomposedStringWithCanonicalMapping, relativePath.decomposedStringWithCanonicalMapping]
+    for form in forms where !form.unicodeScalars.elementsEqual(relativePath.unicodeScalars) {
+        guard folders(of: form).allSatisfy({ itemKind(at: joinPath(base, $0)) == .folder }) else {
+            continue
+        }
+        if let found = itemKind(at: joinPath(base, form)) {
+            return (form, found)
+        }
+    }
+    return (relativePath, nil)
+}
+
+/// The name the right's item found by `spelling` has. Only macOS tells, and only a volume that
+/// ignores case, or a name beyond ASCII, which its volumes find in either Unicode form, can
+/// give the item another one.
+private func ownSpelling(of spelling: String, at path: String, in canonicalBase: String?, ignoresCase: Bool) -> String {
+    #if canImport(Darwin)
+    if ignoresCase || !isASCII(spelling), let own = ownName(of: path, in: canonicalBase) {
+        return own
+    }
+    #endif
+    return spelling
+}
+
+private func isASCII(_ path: String) -> Bool {
+    path.utf8.allSatisfy { $0 < 0x80 }
+}
+
+/// Whether the volume of a folder finds a name in another case, as macOS volumes usually do.
+/// Elsewhere this can't tell, and a name's own spelling is the one looked up.
+private func volumeIgnoresCase(at path: String) -> Bool {
+    #if canImport(Darwin)
+    return pathconf(path, _PC_CASE_SENSITIVE) != 1
+    #else
+    return false
+    #endif
+}
+
+/// The path of an item relative to a folder, by the names the volume has for it, or nil when
+/// the volume can't tell
+private func ownName(of path: String, in canonicalBase: String?) -> String? {
+    guard let canonicalBase, let canonical = canonicalPath(path), canonical.hasPrefix(canonicalBase + "/") else {
+        return nil
+    }
+    return String(canonical.dropFirst(canonicalBase.count + 1))
+}
+
+/// Whether a scan skips the file at this relative path: the file, or a folder it is in, is
+/// ignored
+private func isIgnored(_ relativePath: String, by ignore: Ignore) -> Bool {
+    folders(of: relativePath).contains { ignore.shouldIgnore($0, isDirectory: true) }
+        || ignore.shouldIgnore(relativePath, isDirectory: false)
 }
 
 private enum FileStatus {
@@ -685,6 +784,35 @@ private struct Scan {
 }
 
 extension Set<String> {
+    /// The paths that meet none of the other side's skipped items: not at one's path nor
+    /// inside it, by the same name or by another spelling that the volume on the other side
+    /// takes as that name
+    fileprivate func clear(of skipped: Set<String>, on otherSide: String) -> Set<String> {
+        let paths = excluding(skipped)
+        guard !skipped.isEmpty else {
+            return paths
+        }
+        // Only the volume can tell which other spellings name an item, but only a path at or
+        // inside one that folds to an item's path in case and Unicode form can, so only those
+        // are looked up: one item doesn't cost a look-up for every file
+        let folded = Set(skipped.map(Self.folded))
+        let candidates = paths.filter { path in
+            (folders(of: path) + [path]).contains { folded.contains(Self.folded($0)) }
+        }
+        guard !candidates.isEmpty else {
+            return paths
+        }
+        let blocked = otherItems(
+            among: Set(candidates.flatMap { folders(of: $0) + [$0] }), in: absolutePath(otherSide))
+        return paths.excluding(blocked)
+    }
+
+    /// A path with its letters case-folded. Strings that differ only in Unicode form are
+    /// already equal.
+    private static func folded(_ path: String) -> String {
+        path.folding(options: .caseInsensitive, locale: nil)
+    }
+
     /// The paths that are not one of `skipped`, nor inside one
     fileprivate func excluding(_ skipped: Set<String>) -> Set<String> {
         guard !skipped.isEmpty else {
@@ -773,8 +901,11 @@ private func scanLeafDirectories(
                     continue
                 }
 
+                // The path by the right's own names, so a pattern that ignores one of its
+                // folders hides it, as in the full scan, also when the left spells it
+                // another way
                 let relativePath = root.relativePath(of: fileURL)
-                if ignore.shouldIgnore(relativePath, isDirectory: false) {
+                if isIgnored(relativePath, by: ignore) {
                     continue
                 }
                 if resourceValues.isRegularFile == true {
@@ -1098,10 +1229,12 @@ internal func findFuzzyMatches(
 }
 
 /// Splits a relative path into its directory and the characters of its file name, which are
-/// compared with every other name
+/// compared with every other name. It splits at the last "/" scalar, as the file system does:
+/// a name that starts with a combining mark joins that slash into one `Character`.
 private func splitPath(_ path: String) -> (path: String, directory: Substring, name: [Character]) {
-    guard let slash = path.lastIndex(of: "/") else {
+    let scalars = path.unicodeScalars
+    guard let slash = scalars.lastIndex(of: "/") else {
         return (path, "", Array(path))
     }
-    return (path, path[..<slash], Array(path[path.index(after: slash)...]))
+    return (path, Substring(scalars[..<slash]), Array(String(scalars[scalars.index(after: slash)...])))
 }

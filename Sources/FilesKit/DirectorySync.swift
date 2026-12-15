@@ -32,6 +32,10 @@ public struct FileOperation: Sendable, Equatable, Hashable {
     public let right: String
     /// Why sync left the file alone, for `.skip`
     public internal(set) var reason: String? = nil
+    /// Whether an update writes over the file it compared. A one-way update of a fuzzy pair
+    /// writes the left's file by the left's name, next to the right's file, so like a copy it
+    /// never replaces what is there, such as a file a pattern ignores.
+    var replacesComparedFile = true
 
     /// Creates a special comparison operation for representing directory comparison errors
     public static func compareOperation(leftPath: String, rightPath: String, error: String)
@@ -109,10 +113,15 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
 ///   - rightPath: Path to the right directory
 ///   - mode: Sync mode (one-way or two-way with conflict resolution)
 ///   - recursive: Whether to sync subdirectories recursively (default: true)
-///   - deletions: Whether to delete files in destination that don't exist in source (default: false)
+///   - deletions: Whether to delete files in destination that don't exist in source, so the
+///     destination mirrors the source exactly: the right file of each pair whose names
+///     differ, fuzzy-matched too, is deleted and the left's file copied by its name. Deleting
+///     also removes the folders the deletions leave empty (default: false)
 ///   - showMoreRight: If true, scan leaf directories on the right side for additional diff information (one-way sync without deletions only, default: false)
 ///   - dryRun: If true, only plan operations without executing them (default: false)
 ///   - ignore: Optional ignore patterns to skip certain files (default: nil, will auto-load from .filesignore files)
+///   - matchPrecision: How similar two names must be to pair them, from 0.0 to 1.0 (default: 1.0, exact names only).
+///     One-way sync without deletions updates a changed pair by the left's name, next to the right's file
 ///   - sizeTolerance: Maximum allowed file size difference ratio for fuzzy-matched files (0.0 to 1.0, default: 0.0)
 ///   - concurrentReads: How many pairs of files are read and compared at once, at least 1 (default: `defaultConcurrentReads`)
 /// - Returns: An AsyncStream that yields OperationResult for each completed operation. A
@@ -312,13 +321,12 @@ private func planOneWaySync(
     rightPath: String,
     deletions: Bool
 ) -> [FileOperation] {
-    // A mirror gives the right the left's names: a file the left names another way that
-    // the volume takes as the same name, such as `A` for the right's `a` on a
-    // case-insensitive volume, is deleted and copied again by the left's name
-    let renamed =
-        deletions
-        ? diff.matches.filter { namesSameItem(joinPath(rightPath, $0.key), joinPath(rightPath, $0.value)) }
-        : [:]
+    // A mirror makes the right match the left exactly, so it gives the right the left's
+    // names: the right file of a pair whose names differ, by fuzzy matching or because the
+    // volume takes them as one name, such as `A` for the right's `a` on a case-insensitive
+    // volume, is deleted, and the left's file is copied by the left's name. Names that
+    // differ only in Unicode form are one name, so that file is updated where it is.
+    let renamed = deletions ? diff.matches.filter { $0.key != $0.value } : [:]
 
     // Copy files only in left
     let copyOps = diff.onlyInLeft.union(renamed.keys).map {
@@ -342,14 +350,21 @@ private func planOneWaySync(
             )
         } : []
 
-    // Update modified files
-    let updateOps = diff.modified.subtracting(renamed.keys).map {
-        createFileOperation(
+    // Update modified files. A file the volume names another way is updated where it is,
+    // by the right's name, so a volume that tells the names apart never makes a second
+    // file. A fuzzy pair is written by the left's name: the right's file stays as it is.
+    let updateOps = diff.modified.subtracting(renamed.keys).map { relativePath in
+        let rightName = diff.rightPath(for: relativePath)
+        let inPlace = rightName == relativePath || namesSameItem(
+            joinPath(rightPath, relativePath), joinPath(rightPath, rightName))
+        var update = FileOperation(
             type: .update,
-            relativePath: $0,
-            leftBasePath: leftPath,
-            rightBasePath: rightPath
+            relativePath: relativePath,
+            left: joinPath(leftPath, relativePath),
+            right: joinPath(rightPath, inPlace ? rightName : relativePath)
         )
+        update.replacesComparedFile = inPlace
+        return update
     }
 
     // Deletions go first. On a case-insensitive volume a file renamed only in case on the
@@ -586,7 +601,8 @@ private func copyOperation(
     fileAttributes(at: left)
         .flatMap { attributes in
             copyIntoPlace(
-                left, to: operation.right, replacingFile: operation.type == .update, attributes
+                left, to: operation.right, replacingFile: operation.type == .update && operation.replacesComparedFile,
+                attributes
             ) { bytesCopied in
                 continuation.success(operation: operation, bytesTransferred: bytesCopied)
             }
@@ -604,7 +620,9 @@ private func copyOperation(
 /// A copy was planned for a path with nothing at it, so it never replaces an item: on a
 /// case-insensitive volume the path can name a file whose name differs only in case, and
 /// replacing that file would lose it. An update replaces the file it compared, never a
-/// folder. Both can replace an empty folder, which holds nothing to lose.
+/// folder. Neither follows or replaces a symbolic link, a dangling one included, or any
+/// other item that is not a file. Both can replace a folder that holds no file, only
+/// folders or nothing, which holds nothing to lose.
 private func copyIntoPlace(
     _ source: String,
     to destination: String,
@@ -612,13 +630,20 @@ private func copyIntoPlace(
     _ attributes: FileAttributes,
     onProgress: (Int64) -> Void
 ) -> Result<Void, FileSystemError> {
-    // rmdir removes a folder only when it is empty
-    _ = rmdir(destination)
-    if replacingFile ? directoryExists(at: destination) : fileExists(at: destination) {
-        return .failure(
-            FileSystemError(
-                operation: .copy, path: source, destination: destination,
-                reason: replacingFile ? .isADirectory : .alreadyExists))
+    if itemKind(at: destination) == .folder, holdsOnlyFolders(destination) {
+        removeFolders(at: destination)
+    }
+    switch itemKind(at: destination) {
+        case nil:
+            break
+        case .file where replacingFile:
+            break
+        case .folder:
+            return .failure(
+                FileSystemError(operation: .copy, path: source, destination: destination, reason: .isADirectory))
+        case .file, .other:
+            return .failure(
+                FileSystemError(operation: .copy, path: source, destination: destination, reason: .alreadyExists))
     }
     let directory = URL(fileURLWithPath: destination).deletingLastPathComponent()
         .path(percentEncoded: false)
@@ -633,6 +658,25 @@ private func copyIntoPlace(
                 }
         }
     }
+}
+
+/// Whether a folder holds nothing but folders that hold nothing but folders, or nothing
+private func holdsOnlyFolders(_ path: String) -> Bool {
+    guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else {
+        return false
+    }
+    return names.allSatisfy { name in
+        itemKind(at: joinPath(path, name)) == .folder && holdsOnlyFolders(joinPath(path, name))
+    }
+}
+
+/// Removes a folder that holds only folders, the deepest first
+private func removeFolders(at path: String) {
+    for name in (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? [] {
+        removeFolders(at: joinPath(path, name))
+    }
+    // rmdir removes a folder only when it is empty
+    _ = rmdir(path)
 }
 
 private func copyFile(

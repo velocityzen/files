@@ -356,21 +356,33 @@ struct StringDistanceProperties {
         }
     }
 
-    /// Applying `k` single-character edits never makes two strings more than `k` apart: the
-    /// distance is the fewest edits, so any sequence of edits is an upper bound.
+    /// Applying `k` single-character edits never makes two character sequences more than `k`
+    /// apart: the distance is the fewest edits, so any sequence of edits is an upper bound.
+    /// The edited characters are compared as they are, not joined into a `String` first,
+    /// which can merge them into fewer characters.
     @Test(.hegel(testCases: 1_000))
     func editsBoundTheDistance() throws {
-        try property(reaching: ["edits cancelled out"]) { tc in
+        try property(
+            examples: [
+                // Deleting the line break joins "a" and the accent into one character, so the
+                // joined text was 3 edits away after 1
+                ["original": "a\n\u{301}", "edits": [Edit.delete(at: 1)]]
+            ],
+            reaching: ["edits cancelled out", "joining would merge characters"]
+        ) { tc in
             let original = try tc.draw(Self.text, named: "original")
             let edits = try tc.draw(.array(of: Self.edit, count: 0...6), named: "edits")
             var characters = Array(original)
             for edit in edits {
                 edit.apply(to: &characters)
             }
-            let distance = levenshteinDistance(original, String(characters))
+            let distance = levenshteinDistance(Array(original), characters)
             #expect(distance <= edits.count)
             if !edits.isEmpty, distance < edits.count {
                 try tc.event("edits cancelled out")
+            }
+            if Array(String(characters)) != characters {
+                try tc.event("joining would merge characters")
             }
         }
     }
@@ -394,9 +406,7 @@ struct StringDistanceProperties {
     }
 
     /// Similarity is `(longer length - distance) / longer length`, exactly, so it is between
-    /// 0 and 1 and is 1 only
-    /// for equal strings; and it never exceeds `maximumSimilarity` of the two lengths, which
-    /// fuzzy matching relies on to skip pairs without computing their distance.
+    /// 0 and 1 and is 1 only for equal strings.
     @Test(.hegel(testCases: 1_000))
     func similarityFollowsTheDistance() throws {
         try property { tc in
@@ -413,19 +423,48 @@ struct StringDistanceProperties {
                 let distance = levenshteinDistance(left, right)
                 #expect(similarity == Double(longer - distance) / Double(longer))
             }
-            #expect(similarity <= maximumSimilarity(left.count, right.count))
+        }
+    }
+
+    /// `maximumSimilarity` of two lengths is the most two strings of those lengths can be
+    /// alike: no pair exceeds it, which fuzzy matching relies on to skip pairs without
+    /// computing their distance, and a string and one that extends it reach it exactly, so
+    /// the skip never passes over a pair it could have kept.
+    @Test(.hegel(testCases: 1_000))
+    func maximumSimilarityIsTheLeastUpperBound() throws {
+        try property(reaching: ["reached the bound"]) { tc in
+            let a = try tc.draw(Self.text, named: "a")
+            let b = try tc.draw(Self.text, named: "b")
+            let (left, right) = (Array(a), Array(b))
+
+            #expect(stringSimilarity(left, right) <= maximumSimilarity(left.count, right.count))
+            #expect(maximumSimilarity(left.count, right.count) == maximumSimilarity(right.count, left.count))
+            let extended = left + right
+            #expect(
+                stringSimilarity(left, extended) == maximumSimilarity(left.count, extended.count),
+                "\(left) and \(extended)")
+            if stringSimilarity(left, right) == maximumSimilarity(left.count, right.count) {
+                try tc.event("reached the bound")
+            }
         }
     }
 
     /// A pair exactly as alike as a threshold written as a decimal, such as 1 of 5 characters
-    /// at 0.2, meets that threshold, and a pair one edit less alike does not.
-    @Test(.hegel(testCases: 1_000))
+    /// at 0.2 or 3 of 15, meets that threshold, and a pair one edit less alike does not.
+    /// Names up to 1,000 characters make each case slow, so it runs fewer cases.
+    @Test(.hegel(testCases: 300))
     func aPairExactlyAtTheThresholdMeetsIt() throws {
         // 1 - 4 / 5 is 0.19999999999999996, which fell short of 0.2
-        try property(examples: [["length": 5, "distance": 4]]) { tc in
-            // Lengths whose ratios are short decimals
-            let length = try tc.draw(.element(of: [1, 2, 4, 5, 8, 10, 16, 20, 25, 40, 50, 100]), named: "length")
-            let distance = try tc.draw(.int(in: 0...length), named: "distance")
+        try property(
+            examples: [["base": 5, "scale": 1, "differing": 4]],
+            reaching: ["a scaled length"]
+        ) { tc in
+            // Lengths whose ratios are short decimals, and their multiples, which give the
+            // same ratios from other lengths
+            let base = try tc.draw(.element(of: [1, 2, 4, 5, 8, 10, 16, 20, 25, 40, 50, 100]), named: "base")
+            let scale = try tc.draw(.int(in: 1...10), named: "scale")
+            let differing = try tc.draw(.int(in: 0...base), named: "differing")
+            let (length, distance) = (base * scale, differing * scale)
             let same = String(repeating: "a", count: length)
             let other = String(repeating: "b", count: distance) + String(repeating: "a", count: length - distance)
             let written = "\(Decimal(length - distance) / Decimal(length))"
@@ -433,9 +472,11 @@ struct StringDistanceProperties {
 
             #expect(stringSimilarity(same, other) >= threshold, "\(written)")
             if distance < length {
-                let lessAlike = "b" + other.dropFirst()
-                #expect(stringSimilarity(same, String(lessAlike)) < threshold || lessAlike == other, "\(written)")
+                let lessAlike =
+                    String(repeating: "b", count: distance + 1) + String(repeating: "a", count: length - distance - 1)
+                #expect(stringSimilarity(same, lessAlike) < threshold, "\(written)")
             }
+            if scale > 1 { try tc.event("a scaled length") }
         }
     }
 
@@ -473,7 +514,8 @@ struct StringDistanceProperties {
 
     static let edit: Gen<Edit> = {
         let position = Gen.int(in: 0...30)
-        let character = Gen.character(of: .characters("abé"))
+        // A lone accent and a line break, so edits can also join or split characters
+        let character = Gen.character(of: .characters("abé\u{301}\n"))
         return .oneOf(
             Hegel.zip(position, character).map { Edit.insert(at: $0, $1) },
             position.map { Edit.delete(at: $0) },

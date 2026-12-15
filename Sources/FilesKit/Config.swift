@@ -46,11 +46,13 @@ public struct Config: Sendable, CustomStringConvertible {
 
     /// Loads config from .files in both left and right directories
     /// Right directory values override left directory values
+    /// Within one file, a key's last value that parses wins: a value that doesn't parse
+    /// sets nothing, so a misspelled `dryRun = ture` after `dryRun = true` keeps the preview.
     /// - Parameter trustLeft: When false, settings that can delete or overwrite files
     ///   (matchPrecision, deletions, twoWay, conflictResolution, noIgnore) are dropped from
-    ///   the left .files. A loose fuzzy match pairs files of different names, and a sync
-    ///   then writes one over the other, so matchPrecision is one of them.
-    ///   and reported in `ignoredSettings`. Pass false when left is a sync source.
+    ///   the left .files and reported in `ignoredSettings`. A loose fuzzy match pairs files
+    ///   of different names, and a sync then writes one over the other, so matchPrecision is
+    ///   one of them. Pass false when left is a sync source.
     public static func load(
         leftPath: String,
         rightPath: String,
@@ -171,31 +173,34 @@ public struct Config: Sendable, CustomStringConvertible {
                 let key = parts[0].trimmingCharacters(in: .whitespaces)
                 let value = parts[1].trimmingCharacters(in: .whitespaces)
 
+                // A value that doesn't parse sets nothing, so a key's earlier value stays
                 switch key {
                     case "matchPrecision":
-                        config.matchPrecision = Double(value).flatMap { (0...1).contains($0) ? $0 : nil }
+                        config.matchPrecision = parseFraction(value) ?? config.matchPrecision
                     case "sizeTolerance":
-                        config.sizeTolerance = Double(value).flatMap { (0...1).contains($0) ? $0 : nil }
+                        config.sizeTolerance = parseFraction(value) ?? config.sizeTolerance
                     case "concurrentReads":
-                        config.concurrentReads = Int(value).flatMap { $0 >= 1 ? $0 : nil }
+                        config.concurrentReads =
+                            Int(value).flatMap { $0 >= 1 ? $0 : nil } ?? config.concurrentReads
                     case "recursive":
-                        config.recursive = parseBool(value)
+                        config.recursive = parseBool(value) ?? config.recursive
                     case "deletions":
-                        config.deletions = parseBool(value)
+                        config.deletions = parseBool(value) ?? config.deletions
                     case "showMoreRight":
-                        config.showMoreRight = parseBool(value)
+                        config.showMoreRight = parseBool(value) ?? config.showMoreRight
                     case "dryRun":
-                        config.dryRun = parseBool(value)
+                        config.dryRun = parseBool(value) ?? config.dryRun
                     case "verbose":
-                        config.verbose = parseBool(value)
+                        config.verbose = parseBool(value) ?? config.verbose
                     case "format":
-                        config.format = value
+                        config.format = Self.formats.contains(value) ? value : config.format
                     case "twoWay":
-                        config.twoWay = parseBool(value)
+                        config.twoWay = parseBool(value) ?? config.twoWay
                     case "conflictResolution":
-                        config.conflictResolution = value
+                        config.conflictResolution =
+                            Self.conflictResolutions.contains(value) ? value : config.conflictResolution
                     case "noIgnore":
-                        config.noIgnore = parseBool(value)
+                        config.noIgnore = parseBool(value) ?? config.noIgnore
                     default:
                         break
                 }
@@ -203,6 +208,16 @@ public struct Config: Sendable, CustomStringConvertible {
 
             return config
         }.value
+    }
+
+    /// The names `format` takes, as the commands' `--format` does
+    static let formats: Set<String> = ["text", "json", "summary"]
+
+    /// The names `conflictResolution` takes, as `--conflict-resolution` does
+    static let conflictResolutions: Set<String> = ["newest", "source", "destination", "skip", "left", "right"]
+
+    private static func parseFraction(_ value: String) -> Double? {
+        Double(value).flatMap { (0...1).contains($0) ? $0 : nil }
     }
 
     private static func parseBool(_ value: String) -> Bool? {

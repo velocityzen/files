@@ -226,21 +226,59 @@ struct FLACMetadataProperties {
         return change < 0 ? Array(bytes.dropLast(-change)) : bytes + [UInt8](repeating: 0x41, count: change)
     }
 
-    /// Any bytes decode to comments or to nothing, without crashing, and a decoded count is
-    /// the number of comments: lengths that run past the end, huge counts and invalid UTF-8
+    /// Walks the lengths of a comment block body: the vendor, the count, then each comment.
+    /// The strings, or nil when a length runs past the end.
+    static func strings(in data: Data) -> (vendor: Data, comments: [Data])? {
+        var offset = data.startIndex
+        func length() -> Int? {
+            guard data.endIndex - offset >= 4 else {
+                return nil
+            }
+            defer { offset += 4 }
+            return Int(littleEndian(data, at: offset))
+        }
+        func string() -> Data? {
+            guard let count = length(), data.endIndex - offset >= count else {
+                return nil
+            }
+            defer { offset += count }
+            return data[offset..<offset + count]
+        }
+        guard let vendor = string(), let count = length() else {
+            return nil
+        }
+        var comments: [Data] = []
+        while comments.count < count {
+            guard let comment = string() else {
+                return nil
+            }
+            comments.append(comment)
+        }
+        return (vendor, comments)
+    }
+
+    /// Any bytes decode exactly when their lengths fit, to the strings they hold, decoded as
+    /// UTF-8 with invalid bytes replaced; trailing bytes, huge counts and invalid UTF-8
     /// included. Bytes come from a slice that doesn't start at zero, as a block body might.
     @Test(.hegel(testCases: 2_000))
     func arbitraryBytesDecodeSafely() throws {
-        try property(reaching: ["decoded", "rejected"]) { tc in
+        try property(reaching: ["decoded", "rejected", "trailing bytes", "invalid UTF-8"]) { tc in
             let bytes = try tc.draw(.oneOf(.bytes(count: 0...64), Self.damagedComments), named: "bytes")
             let offset = try tc.draw(.int(in: 0...3), named: "offset")
             let data = (Data(count: offset) + Data(bytes)).dropFirst(offset)
-            if let decoded = VorbisComments.decode(data) {
-                let count = data.dropFirst(4 + Int(Self.littleEndian(data, at: data.startIndex))).prefix(4)
-                #expect(decoded.comments.count == Int(Self.littleEndian(count, at: count.startIndex)))
-                try tc.event("decoded")
-            } else {
+            let decoded = VorbisComments.decode(data)
+            guard let strings = Self.strings(in: data) else {
+                #expect(decoded == nil)
                 try tc.event("rejected")
+                return
+            }
+            let text = { (bytes: Data) in String(decoding: bytes, as: UTF8.self) }
+            #expect(decoded == VorbisComments(vendor: text(strings.vendor), comments: strings.comments.map(text)))
+            try tc.event("decoded")
+            let used = strings.comments.last?.endIndex ?? (strings.vendor.endIndex + 4)
+            if used < data.endIndex { try tc.event("trailing bytes") }
+            if ([strings.vendor] + strings.comments).contains(where: { String(data: $0, encoding: .utf8) == nil }) {
+                try tc.event("invalid UTF-8")
             }
         }
     }
@@ -262,8 +300,9 @@ struct FLACMetadataProperties {
         }
     }
 
-    /// Metadata cut short anywhere is rejected: not FLAC inside the marker, malformed after it.
-    @Test(.hegel(testCases: 1_000))
+    /// Metadata cut short anywhere is rejected, whether parsed from bytes or read from a file
+    /// a block at a time: not FLAC inside the marker, malformed after it.
+    @Test(.hegel(testCases: 500))
     func truncatedMetadataIsRejected() throws {
         try property { tc in
             let blocks = try tc.draw(Self.blocks, named: "blocks")
@@ -271,21 +310,52 @@ struct FLACMetadataProperties {
             let length = try tc.draw(.int(in: 0...(header.count - 1)), named: "length")
             let expected: FLACTagsError = length < 4 ? .notFLAC("a.flac") : .malformed("a.flac")
             #expect(FLACMetadata.parse(header.prefix(length), path: "a.flac") == .failure(expected))
+
+            let directory = try TestHelpers.createTestDirectory(files: [:])
+            defer { try? TestHelpers.cleanupTestDirectory(directory) }
+            let path = directory.appendingPathComponent("a.flac").path(percentEncoded: false)
+            try header.prefix(length).write(to: URL(filePath: path))
+            let fileExpected: FLACTagsError = length < 4 ? .notFLAC(path) : .malformed(path)
+            #expect(FLACTags.read(at: path).map { _ in 0 } == .failure(fileExpected))
         }
     }
 
-    /// Any bytes after the marker parse or fail without crashing; parsed metadata starts with
-    /// STREAMINFO and its audio offset is inside the bytes.
+    /// Encoded blocks with a few bytes overwritten, cut short or followed by more: wrong types,
+    /// lengths and last-block flags
+    static let damagedBlocks: Gen<[UInt8]> = Hegel.zip(
+        blocks,
+        Gen.array(of: Hegel.zip(Gen.int(in: 0...200), Gen.element(of: [UInt8(0), 1, 0x7F, 0x80, 0x84, 0xFF])), count: 0...3),
+        Gen.int(in: -8...4)
+    )
+    .map { blocks, overwrites, change in
+        let header = (try? FLACMetadata(blocks: blocks, audioOffset: 0).encodedHeader(path: "a.flac").get()) ?? Data()
+        var bytes = [UInt8](header.dropFirst(FLACMetadata.marker.count))
+        for (position, value) in overwrites where !bytes.isEmpty {
+            bytes[position % bytes.count] = value
+        }
+        return change < 0 ? Array(bytes.dropLast(-change)) : bytes + [UInt8](repeating: 0x41, count: change)
+    }
+
+    /// Any bytes after the marker parse or are rejected as malformed, without crashing.
+    /// Parsed metadata starts with STREAMINFO, and its blocks encode back to exactly the bytes
+    /// before its audio offset.
     @Test(.hegel(testCases: 2_000))
     func arbitraryMetadataParsesSafely() throws {
-        try property { tc in
+        try property(reaching: ["parsed", "rejected"]) { tc in
             let bytes = try tc.draw(
-                .oneOf(.bytes(count: 0...64), Gen.array(of: .element(of: [UInt8(0), 0x80, 0x84, 1, 0xFF]), count: 0...24)),
+                .oneOf(
+                    .bytes(count: 0...64), Gen.array(of: .element(of: [UInt8(0), 0x80, 0x84, 1, 0xFF]), count: 0...24),
+                    Self.damagedBlocks),
                 named: "bytes")
             let data = FLACMetadata.marker + Data(bytes)
-            if case .success(let metadata) = FLACMetadata.parse(data, path: "a.flac") {
-                #expect(metadata.blocks.first?.type == 0)
-                #expect(metadata.audioOffset <= data.count)
+            switch FLACMetadata.parse(data, path: "a.flac") {
+                case .success(let metadata):
+                    #expect(metadata.blocks.first?.type == 0)
+                    #expect(try Self.header(metadata.blocks) == data.prefix(metadata.audioOffset))
+                    try tc.event("parsed")
+                case .failure(let error):
+                    #expect(error == .malformed("a.flac"))
+                    try tc.event("rejected")
             }
         }
     }
@@ -351,44 +421,109 @@ struct FLACMetadataProperties {
         }
     }
 
-    /// Tags written to a file read back as written, with the encoder's vendor kept, and the
-    /// audio after the metadata unchanged, both when the new metadata fits in place and when
-    /// the file has to be rewritten.
+    /// A FLAC file to write tags to: drawn blocks, maybe a comment block right after
+    /// STREAMINFO, maybe padding at the end, and audio after them
+    struct TagFile {
+        var blocks: [FLACMetadata.Block]
+        var audio: Data
+        var fields: [(key: String, value: String)]
+        var directory: URL
+        var path: String
+        var original: Data
+
+        /// The vendor the new comments keep: the first comment block's, when it decodes
+        var vendor: String {
+            blocks.first { $0.type == 4 }.flatMap { VorbisComments.decode($0.body) }?.vendor ?? ""
+        }
+
+        var comments: VorbisComments {
+            VorbisComments(vendor: vendor, fields: fields)
+        }
+    }
+
+    static func isTagOrPadding(_ block: FLACMetadata.Block) -> Bool {
+        [1, 4].contains(block.type)
+    }
+
+    /// Bytes the comment and padding blocks take, headers included
+    static func tagBytes(_ blocks: [FLACMetadata.Block]) -> Int {
+        blocks.filter(isTagOrPadding).reduce(0) { $0 + 4 + $1.body.count }
+    }
+
+    /// Writes a file to tag. With a drawn `spare`, the padding is sized so that the new tags
+    /// leave exactly that many bytes of the old metadata, when a padding block can do that.
+    static func tagFile(_ tc: TestCase) throws -> TagFile {
+        var blocks = try tc.draw(Self.blocks, named: "blocks")
+        let old = try tc.draw(.optional(Self.comments), named: "old")
+        if let old {
+            blocks.insert(FLACMetadata.Block(type: 4, body: old.encoded), at: 1)
+        }
+        let fields = try tc.draw(.array(of: Hegel.zip(Self.text, Self.text), count: 0...6), named: "fields")
+            .map { (key: $0, value: $1) }
+        // None spare half the time, as an exact fit is the rarest
+        let spare = try tc.draw(.optional(.oneOf(.just(0), .element(of: [0, 1, 2, 3, 4, 5]))), named: "spare")
+        let padding = try tc.draw(.oneOf(.just(0), .int(in: 0...600)), named: "padding")
+        let vendor = TagFile(blocks: blocks, audio: Data(), fields: fields, directory: URL(filePath: "/"), path: "", original: Data()).vendor
+        let needed = spare.map { $0 + 4 + VorbisComments(vendor: vendor, fields: fields).encoded.count - Self.tagBytes(blocks) }
+        let added = needed.flatMap { $0 == 0 || $0 >= 4 ? $0 : nil } ?? padding
+        if added > 0 {
+            blocks.append(FLACMetadata.Block(type: 1, body: Data(count: max(0, added - 4))))
+        }
+        let audio = Data(try tc.draw(.oneOf(.bytes(count: 0...64), Gen.just([UInt8](repeating: 0xAB, count: 300_000))), named: "audio"))
+
+        let directory = try TestHelpers.createTestDirectory(files: [:])
+        let path = directory.appendingPathComponent("a.flac").path(percentEncoded: false)
+        let original = try Self.header(blocks) + audio
+        try original.write(to: URL(filePath: path))
+        return TagFile(blocks: blocks, audio: audio, fields: fields, directory: directory, path: path, original: original)
+    }
+
+    /// Tags written to a file read back as written, with the vendor of its first comment block
+    /// kept, every block but comments and padding kept in order, and the audio after the
+    /// metadata unchanged.
     @Test(.hegel(testCases: 200))
     func writtenTagsReadBackAndKeepTheAudio() throws {
-        try property(reaching: ["written in place", "rewritten"]) { tc in
-            var blocks = try tc.draw(Self.blocks, named: "blocks")
-            let old = try tc.draw(.optional(Self.comments), named: "old")
-            if let old {
-                blocks.insert(FLACMetadata.Block(type: 4, body: old.encoded), at: 1)
+        try property(reaching: ["kept a vendor", "written in place", "rewritten"]) { tc in
+            let file = try Self.tagFile(tc)
+            defer { try? TestHelpers.cleanupTestDirectory(file.directory) }
+
+            try FLACTags.write(file.fields, to: file.path).get()
+
+            let written = try Data(contentsOf: URL(filePath: file.path))
+            let metadata = try #require(try? FLACMetadata.parse(written, path: file.path).get())
+            #expect(written[metadata.audioOffset...] == file.audio)
+            #expect(FLACTags.read(at: file.path) == .success(file.comments))
+            #expect(metadata.blocks.filter { !Self.isTagOrPadding($0) } == file.blocks.filter { !Self.isTagOrPadding($0) })
+            #expect(try TestHelpers.leftoverTempFiles(in: file.directory).isEmpty)
+            if !file.vendor.isEmpty { try tc.event("kept a vendor") }
+            try tc.event(written.count == file.original.count ? "written in place" : "rewritten")
+        }
+    }
+
+    /// New tags are written over the old metadata in place exactly when they fit there: when
+    /// they leave no bytes of it spare, or enough for a padding block's header and no more
+    /// than one block holds. Otherwise the file is rewritten with 8 KB of padding after them.
+    @Test(.hegel(testCases: 200))
+    func tagsAreWrittenInPlaceExactlyWhenTheyFit() throws {
+        try property(reaching: ["fit exactly", "fit with padding", "1 to 3 bytes spare", "too large"]) { tc in
+            let file = try Self.tagFile(tc)
+            defer { try? TestHelpers.cleanupTestDirectory(file.directory) }
+            let headerSize = file.original.count - file.audio.count
+            let spare = Self.tagBytes(file.blocks) - (4 + file.comments.encoded.count)
+
+            try FLACTags.write(file.fields, to: file.path).get()
+
+            let written = try Data(contentsOf: URL(filePath: file.path))
+            let metadata = try #require(try? FLACMetadata.parse(written, path: file.path).get())
+            if spare == 0 || (4..<(4 + 1 << 24)).contains(spare) {
+                #expect(metadata.audioOffset == headerSize)
+                #expect(written.count == file.original.count)
+                try tc.event(spare == 0 ? "fit exactly" : "fit with padding")
+            } else {
+                #expect(metadata.audioOffset == headerSize - spare + 4 + FLACTags.rewritePadding)
+                #expect(metadata.blocks.last == FLACMetadata.Block(type: 1, body: Data(count: FLACTags.rewritePadding)))
+                try tc.event(spare > 0 ? "1 to 3 bytes spare" : "too large")
             }
-            let padding = try tc.draw(.oneOf(.just(0), .int(in: 0...600)), named: "padding")
-            if padding > 0 {
-                blocks.append(FLACMetadata.Block(type: 1, body: Data(count: padding - 1)))
-            }
-            let audio = Data(try tc.draw(.oneOf(.bytes(count: 0...64), Gen.just([UInt8](repeating: 0xAB, count: 300_000))), named: "audio"))
-            let fields = try tc.draw(.array(of: Hegel.zip(Self.text, Self.text), count: 0...6), named: "fields")
-
-            let directory = try TestHelpers.createTestDirectory(files: [:])
-            defer { try? TestHelpers.cleanupTestDirectory(directory) }
-            let path = directory.appendingPathComponent("a.flac").path(percentEncoded: false)
-            let original = try Self.header(blocks) + audio
-            try original.write(to: URL(filePath: path))
-
-            try FLACTags.write(fields.map { (key: $0, value: $1) }, to: path).get()
-
-            let written = try Data(contentsOf: URL(filePath: path))
-            let metadata = try #require(try? FLACMetadata.parse(written, path: path).get())
-            let isTagOrPadding: (FLACMetadata.Block) -> Bool = { [1, 4].contains($0.type) }
-            let expected = VorbisComments(
-                vendor: old?.vendor ?? "", comments: fields.map { "\($0)=\($1)" })
-            let othersBefore = blocks.filter { !isTagOrPadding($0) }
-            let othersAfter = metadata.blocks.filter { !isTagOrPadding($0) }
-            #expect(written[metadata.audioOffset...] == audio)
-            #expect(FLACTags.read(at: path) == .success(expected))
-            #expect(othersAfter == othersBefore)
-            try tc.event(written.count == original.count ? "written in place" : "rewritten")
-            #expect(try TestHelpers.leftoverTempFiles(in: directory).isEmpty)
         }
     }
 }

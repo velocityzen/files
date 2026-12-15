@@ -2,7 +2,7 @@ import ArgumentParser
 import FilesKit
 import Foundation
 
-enum OutputFormat: String, ExpressibleByArgument {
+enum OutputFormat: String, ExpressibleByArgument, CaseIterable {
     case text
     case json
     case summary

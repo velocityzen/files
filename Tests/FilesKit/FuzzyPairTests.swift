@@ -206,19 +206,23 @@ struct FuzzyPairTests {
 /// `findFuzzyMatches` against its contract: a one-to-one pairing of left and right files whose
 /// names are at least `threshold` alike, chosen best pair first. Names come from a small
 /// alphabet and a few folders, so close names, equal names in different folders and ties are
-/// common.
+/// common. A name can start with a mark that joins the folder's slash into one `Character`,
+/// and the slash still ends the folder: paths split on the "/" scalar, as the file system does.
 @Suite("Fuzzy pairing properties", .hegel)
 struct FuzzyPairProperties {
     static let path: Gen<String> = Hegel.zip(
         Gen.element(of: ["", "a/", "b/", "a/b/"]),
         Gen.oneOf(
             Gen.string(of: .characters("ab-"), count: 0...6),
+            Gen.string(of: .characters("ab\u{301}\u{200D}"), count: 0...6),
             Gen.string(count: 0...10)
         ),
         Gen.element(of: ["", ".txt", ".mp3"])
     )
-    .map { directory, stem, pathExtension in directory + stem.replacing("/", with: "_") + pathExtension }
-    .filter { !$0.isEmpty && !$0.hasSuffix("/") }
+    .map { directory, stem, pathExtension in
+        directory + String(String.UnicodeScalarView(stem.unicodeScalars.map { $0 == "/" ? "_" : $0 })) + pathExtension
+    }
+    .filter { !$0.isEmpty && $0.unicodeScalars.last != "/" }
 
     static let paths: Gen<Set<String>> = .set(of: path, count: 0...8)
 
@@ -231,7 +235,12 @@ struct FuzzyPairProperties {
     /// with files it was given, and only when their names are at least `threshold` alike.
     @Test(.hegel(testCases: 1_000))
     func pairsAreOneToOneAndAboveTheThreshold() throws {
-        try property(reaching: ["paired files"]) { tc in
+        // The accent joined the slash into one character, so the right file's name was its
+        // whole path, "b" and an accented slash, which is half like "b"
+        try property(
+            examples: [["left": Set(["b"]), "right": Set(["b/\u{301}"]), "threshold": 0.5]],
+            reaching: ["paired files"]
+        ) { tc in
             let left = try tc.draw(Self.paths, named: "left")
             let right = try tc.draw(Self.paths, named: "right")
             let threshold = try tc.draw(Self.threshold, named: "threshold")
@@ -256,7 +265,14 @@ struct FuzzyPairProperties {
     /// this says every pair above the threshold was taken.
     @Test(.hegel(testCases: 1_000))
     func noPassedOverPairIsBetterForBothFiles() throws {
-        try property(reaching: ["a left file lost its best pair", "a file stayed unpaired"]) { tc in
+        try property(
+            examples: [
+                // The accent joined each folder's slash into one character, so both whole paths
+                // were compared as names and the equal names went unpaired
+                ["left": Set(["a/\u{301}x"]), "right": Set(["b/\u{301}x"]), "threshold": 1.0]
+            ],
+            reaching: ["a left file lost its best pair", "a file stayed unpaired", "a slash joined to a mark"]
+        ) { tc in
             let left = try tc.draw(Self.paths, named: "left")
             let right = try tc.draw(Self.paths, named: "right")
             let threshold = try tc.draw(Self.threshold, named: "threshold")
@@ -282,6 +298,10 @@ struct FuzzyPairProperties {
             }
             if matches.count < min(left.count, right.count) {
                 try tc.event("a file stayed unpaired")
+            }
+            // A slash that a mark after it joins into one `Character`
+            if left.union(right).contains(where: { $0.lastIndex(of: "/") != $0.unicodeScalars.lastIndex(of: "/") }) {
+                try tc.event("a slash joined to a mark")
             }
         }
     }
@@ -314,11 +334,16 @@ struct FuzzyPairProperties {
     }
 
     static func name(_ path: String) -> String {
-        path.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? path
+        guard let slash = path.unicodeScalars.lastIndex(of: "/") else {
+            return path
+        }
+        return String(path.unicodeScalars[path.unicodeScalars.index(after: slash)...])
     }
 
     static func directory(_ path: String) -> String {
-        path.split(separator: "/", omittingEmptySubsequences: false).dropLast()
-            .joined(separator: "/")
+        guard let slash = path.unicodeScalars.lastIndex(of: "/") else {
+            return ""
+        }
+        return String(path.unicodeScalars[..<slash])
     }
 }

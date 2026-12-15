@@ -7,6 +7,16 @@ import Testing
 
 @Suite("Config precedence and trust")
 struct ConfigPrecedenceTests {
+    // MARK: - Names a .files takes
+
+    @Test(".files takes exactly the format and strategy names the options take")
+    func settingsNamesMatchTheOptions() {
+        #expect(Config.formats == Set(OutputFormat.allCases.map(\.rawValue)))
+        let strategies = Files.ConflictResolutionOption.allCases.map(\.rawValue) + ["left", "right"]
+        #expect(Config.conflictResolutions == Set(strategies))
+        #expect(strategies.allSatisfy { Files.ConflictResolutionOption(argument: $0) != nil })
+    }
+
     // MARK: - Untrusted left .files
 
     @Test("Untrusted left .files drops settings that delete or overwrite files")
@@ -274,13 +284,33 @@ struct CommandLineProperties {
     ]
 
     /// Every strategy name the README gives means that strategy, on the command line and in
-    /// a `.files`, and nothing else is a strategy.
+    /// a `.files`, and nothing else is a strategy: not another case, a prefix, a longer word
+    /// or a padded name.
     @Test(.hegel(testCases: 500))
     func conflictStrategiesParseByTheirNames() throws {
         // The README's `--conflict-resolution source` was once rejected
-        try property(examples: [["name": "source"]], reaching: ["a strategy"]) { tc in
+        try property(examples: [["name": "source"]], reaching: ["a strategy", "a near miss"]) { tc in
+            let known = Gen.element(of: Array(Self.strategies.keys).sorted())
             let name = try tc.draw(
-                .oneOf(.element(of: Array(Self.strategies.keys).sorted()), .string(of: .characters("a-z"), count: 0...12)),
+                .oneOf(
+                    known,
+                    // One change to a strategy's name
+                    Hegel.zip(known, Gen.int(in: 0...5), Gen.int(in: 0...20)).map { name, change, position in
+                        var characters = Array(name)
+                        let index = position % characters.count
+                        switch change {
+                            case 0: return name.uppercased()
+                            case 1: return name.prefix(1).uppercased() + name.dropFirst()
+                            case 2: return String(name.dropLast())
+                            case 3: return name + "s"
+                            case 4: return " " + name
+                            default:
+                                characters[index] = Character(characters[index].uppercased())
+                                return String(characters)
+                        }
+                    },
+                    .string(of: .characters("abcdefghijklmnopqrstuvwxyz-"), count: 0...12),
+                    .string(count: 0...12)),
                 named: "name")
             let expected = Self.strategies[name]
             let parsed = try? Files.SyncCommand.parse(["/a", "/b", "--two-way", "--conflict-resolution=\(name)"])
@@ -288,56 +318,130 @@ struct CommandLineProperties {
             #expect(parsed?.conflictResolution?.toConflictResolution() == expected)
             #expect((parsed != nil) == (expected != nil))
             #expect(Files.ConflictResolutionOption(argument: name)?.toConflictResolution() == expected)
-            if expected != nil { try tc.event("a strategy") }
+            if expected != nil {
+                try tc.event("a strategy")
+            } else if Self.strategies.keys.contains(where: { $0.lowercased() == name.lowercased().trimmingCharacters(in: .whitespaces) || name.hasPrefix(String($0.dropLast())) }) {
+                try tc.event("a near miss")
+            }
         }
     }
 
     /// `--match-precision` and `--size-tolerance` take a value from 0.0 to 1.0, as the README
-    /// gives, in every command that has them, and nothing else.
+    /// gives, in every command that has them, and nothing else; an accepted value is the one
+    /// written.
     @Test(.hegel(testCases: 500))
     func fractionsAreFromZeroToOne() throws {
         try property(reaching: ["accepted", "refused"]) { tc in
             let command = try tc.draw(.element(of: ["compare", "cp", "sync"]), named: "command")
             let option = try tc.draw(.element(of: ["--match-precision", "--size-tolerance"]), named: "option")
             let value = try tc.draw(
-                .oneOf(Gen.double(in: -2...2), .element(of: [0, 1, -0.0, 1.0000001, .nan, .infinity, -.infinity])),
+                .oneOf(
+                    Gen.double(), Gen.double(in: -2...2),
+                    .element(of: [0, 1, -0.0, 1.0000001, 1.nextDown, 0.0.nextUp, .nan, .infinity, -.infinity])),
                 named: "value")
             let arguments = ["/a", "/b", "\(option)=\(value)"]
-            let parsed: Bool =
+            let precision = option == "--match-precision"
+            // The value the command holds, or nil when it refused the arguments
+            let parsed: Double?? =
                 switch command {
-                    case "compare": (try? Files.CompareCommand.parse(arguments)) != nil
-                    case "cp": (try? Files.CopyCommand.parse(arguments)) != nil
-                    default: (try? Files.SyncCommand.parse(arguments)) != nil
+                    case "compare":
+                        (try? Files.CompareCommand.parse(arguments)).map { precision ? $0.matchPrecision : $0.sizeTolerance }
+                    case "cp":
+                        (try? Files.CopyCommand.parse(arguments)).map { precision ? $0.matchPrecision : $0.sizeTolerance }
+                    default:
+                        (try? Files.SyncCommand.parse(arguments)).map { precision ? $0.matchPrecision : $0.sizeTolerance }
                 }
 
-            #expect(parsed == (0...1).contains(value), "\(command) \(option)=\(value)")
-            try tc.event(parsed ? "accepted" : "refused")
+            #expect((parsed != nil) == (0...1).contains(value), "\(command) \(option)=\(value)")
+            if let parsed {
+                #expect(parsed == value, "\(command) \(option)=\(value)")
+            }
+            try tc.event(parsed != nil ? "accepted" : "refused")
         }
     }
 
-    /// `--no-ignore` turns off `.filesignore` files, not the rule that `.files` and
-    /// `.filesignore` are never synced: a mirror once wrote the source's `.files` over the
-    /// destination's.
-    @Test
-    func noIgnoreStillKeepsTheDestinationSettings() async throws {
-        let leftDir = try TestHelpers.createTestDirectory(files: [
-            ".files": "verbose = false\n", ".filesignore": "x\n", "a.txt": "a",
-        ])
-        let rightDir = try TestHelpers.createTestDirectory(files: [
-            ".files": "deletions = true\n", ".filesignore": "y\n",
-        ])
-        defer {
-            try? TestHelpers.cleanupTestDirectory(leftDir)
-            try? TestHelpers.cleanupTestDirectory(rightDir)
+    /// `--concurrent-reads` takes 1 or more, as the README gives, in every command that has
+    /// it, and nothing else; an accepted value is the one written.
+    @Test(.hegel(testCases: 500))
+    func concurrentReadsAreOneOrMore() throws {
+        try property(reaching: ["accepted", "refused"]) { tc in
+            let command = try tc.draw(.element(of: ["compare", "cp", "sync"]), named: "command")
+            let value = try tc.draw(
+                .oneOf(Gen.int(), Gen.int(in: -2...8), .element(of: [Int.min, Int.max, 0, 1])), named: "value")
+            let arguments = ["/a", "/b", "--concurrent-reads=\(value)"]
+            let parsed: Int?? =
+                switch command {
+                    case "compare": (try? Files.CompareCommand.parse(arguments)).map(\.concurrentReads)
+                    case "cp": (try? Files.CopyCommand.parse(arguments)).map(\.concurrentReads)
+                    default: (try? Files.SyncCommand.parse(arguments)).map(\.concurrentReads)
+                }
+
+            #expect((parsed != nil) == (value >= 1), "\(command) --concurrent-reads=\(value)")
+            if let parsed {
+                #expect(parsed == value, "\(command) --concurrent-reads=\(value)")
+            }
+            try tc.event(parsed != nil ? "accepted" : "refused")
         }
+    }
 
-        var command = try Files.SyncCommand.parse([
-            leftDir.path(percentEncoded: false), rightDir.path(percentEncoded: false), "--no-ignore",
-        ])
-        try await command.run()
+    /// `cp` and `sync` never copy the source's `.files` or `.filesignore` into the
+    /// destination, in any case, and leave the destination's own as they were, also when
+    /// `--no-ignore` or the destination's `noIgnore = true` turns `.filesignore` files off.
+    /// The destination ends with its own files and the source's other file.
+    @Test(.hegel(testCases: 100))
+    func theToolsOwnFilesNeverReachTheDestination() async throws {
+        try await property(
+            examples: [
+                // `--no-ignore` once let a mirror write the source's `.files` over the destination's
+                [
+                    "command": "sync", "ignoreOff": "--no-ignore", "settingsName": ".files",
+                    "ignoreName": ".filesignore", "destinationHasOwn": true,
+                ],
+                // On a case-insensitive volume the next run reads `.Files` as the destination's
+                // settings, so the source's `deletions = true` took effect there
+                [
+                    "command": "cp", "ignoreOff": "", "settingsName": ".Files",
+                    "ignoreName": ".filesignore", "destinationHasOwn": false,
+                ],
+            ],
+            reaching: ["ignore files off", "spelled with a capital"]
+        ) { tc in
+            let command = try tc.draw(.element(of: ["cp", "sync"]), named: "command")
+            let ignoreOff = try tc.draw(.element(of: ["", "--no-ignore", "noIgnore = true"]), named: "ignoreOff")
+            let settingsName = try tc.draw(IgnoreProperties.inAnyCase(.just(".files")), named: "settingsName")
+            let ignoreName = try tc.draw(IgnoreProperties.inAnyCase(.just(".filesignore")), named: "ignoreName")
+            let destinationHasOwn = try tc.draw(.bool(), named: "destinationHasOwn")
 
-        #expect(TestHelpers.fileExists(at: rightDir.appendingPathComponent("a.txt")))
-        #expect(Trees.contents(at: ".files", in: rightDir) == "deletions = true\n")
-        #expect(Trees.contents(at: ".filesignore", in: rightDir) == "y\n")
+            let leftDir = try TestHelpers.createTestDirectory(files: [
+                settingsName: "deletions = true\nnoIgnore = true\n", ignoreName: "x\n", "a.txt": "a",
+            ])
+            var rightFiles: [String: String] = [:]
+            let rightSettings = (ignoreOff == "noIgnore = true" ? "noIgnore = true\n" : "") + (destinationHasOwn ? "verbose = false\n" : "")
+            if !rightSettings.isEmpty { rightFiles[".files"] = rightSettings }
+            if destinationHasOwn { rightFiles[".filesignore"] = "y\n" }
+            let rightDir = try TestHelpers.createTestDirectory(files: rightFiles)
+            defer {
+                try? TestHelpers.cleanupTestDirectory(leftDir)
+                try? TestHelpers.cleanupTestDirectory(rightDir)
+            }
+            let rightBefore = try Trees.read(rightDir)
+
+            let arguments =
+                [leftDir.path(percentEncoded: false), rightDir.path(percentEncoded: false)]
+                + (ignoreOff == "--no-ignore" ? ["--no-ignore"] : [])
+            await #expect(throws: Never.self) {
+                if command == "cp" {
+                    var copy = try Files.CopyCommand.parse(arguments)
+                    try await copy.run()
+                } else {
+                    var sync = try Files.SyncCommand.parse(arguments)
+                    try await sync.run()
+                }
+            }
+
+            #expect(try Trees.read(rightDir) == rightBefore.merging(["a.txt": "a"]) { $1 })
+            if !ignoreOff.isEmpty { try tc.event("ignore files off") }
+            if settingsName != ".files" || ignoreName != ".filesignore" { try tc.event("spelled with a capital") }
+        }
     }
 }

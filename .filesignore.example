@@ -65,5 +65,6 @@ build/**/*.txt
 # Example: Ignore all hidden files
 .*
 
-# Example: But don't ignore .filesignore itself
-!.filesignore
+# Example: But keep .gitignore files
+# (.files and .filesignore are always ignored: no negation includes them)
+!.gitignore

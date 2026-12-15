@@ -53,10 +53,11 @@ struct TrackFileNameTests {
 struct TrackFileNameProperties {
     /// Titles full of what sanitizing deals with: reserved characters, edge spaces and dots,
     /// controls, format characters, accents that combine with the character before them,
-    /// and multi-byte characters for the length limit
+    /// U+0D4E, which joins the character after it, and multi-byte characters for the length
+    /// limit
     static let title: Gen<String> = .oneOf(
         .string(of: .characters("a. /\\:*?\"<>|"), count: 0...12),
-        .string(of: .characters("a. \t\n\u{301}\u{200D}\u{FEFF}/:é😀"), count: 0...12),
+        .string(of: .characters("a. \t\n\u{301}\u{200D}\u{FEFF}\u{0D4E}\u{3000}/:é😀"), count: 0...12),
         .string(count: 0...40),
         Hegel.zip(Gen.string(of: .characters("aé😀 ."), count: 1...4), Gen.int(in: 1...120))
             .map { String(repeating: $0, count: $1) }
@@ -88,13 +89,19 @@ struct TrackFileNameProperties {
     }
 
     /// A sanitized name is never empty, starts and ends with neither whitespace nor a byte order
-    /// mark, does not end with a dot, and fits in `maxBytes` of UTF-8.
+    /// mark, does not end with a dot, and fits in `maxBytes` of UTF-8. Its edges are its first
+    /// and last scalars, which Finder and Windows strip, even when a scalar next to them makes
+    /// them part of a larger `Character`.
     @Test(.hegel(testCases: 2_000))
     func sanitizedNamesAreTrimmedAndFit() throws {
-        // Dots were stripped after whitespace was trimmed, which left "01 - " for a track
-        // titled "..."
         try property(
-            examples: [["title": ": .", "maxBytes": 240], ["title": "01 - ...", "maxBytes": 240]],
+            examples: [
+                // Dots were stripped after whitespace was trimmed, which left "01 - " for a track
+                // titled "..."
+                ["title": ": .", "maxBytes": 240], ["title": "01 - ...", "maxBytes": 240],
+                // U+0D4E and the dot after it are one `Character`, which once kept the dot
+                ["title": "\u{0D4E}.", "maxBytes": 240], ["title": "a\u{0D4E} ", "maxBytes": 240],
+            ],
             reaching: ["cut to fit"]
         ) { tc in
             let title = try tc.draw(Self.title, named: "title")
@@ -102,9 +109,9 @@ struct TrackFileNameProperties {
             let name = TrackFileName.sanitized(title, maxBytes: maxBytes)
 
             #expect(!name.isEmpty)
-            #expect(name.first.map(Self.isBlank) == false, "starts with \(name.debugDescription)")
-            #expect(name.last.map(Self.isBlank) == false, "ends with \(name.debugDescription)")
-            #expect(name.last != ".")
+            #expect(name.unicodeScalars.first.map(Self.isBlank) == false, "starts with \(name.debugDescription)")
+            #expect(name.unicodeScalars.last.map(Self.isBlank) == false, "ends with \(name.debugDescription)")
+            #expect(name.unicodeScalars.last != ".", "ends with \(name.debugDescription)")
             #expect(name.utf8.count <= maxBytes)
             if title.utf8.count > maxBytes {
                 try tc.event("cut to fit")
@@ -123,25 +130,31 @@ struct TrackFileNameProperties {
         }
     }
 
-    /// A name that is already safe and short enough comes back unchanged.
+    /// A name that is already safe and short enough comes back unchanged, up to a name that
+    /// takes exactly `maxBytes`.
     @Test(.hegel(testCases: 1_000))
     func safeNamesPassUnchanged() throws {
-        try property { tc in
+        try property(reaching: ["at the limit"]) { tc in
             let title = try tc.draw(
                 Gen.oneOf(
                     Gen.string(of: .characters("aZ09 .-_()'é"), count: 1...20),
-                    Gen.string(count: 1...20)
+                    Gen.string(count: 1...20),
+                    Hegel.zip(Gen.string(of: .characters("aé😀 ."), count: 1...4), Gen.int(in: 1...120))
+                        .map { "x" + String(repeating: $0, count: $1) + "x" }
                 )
                 .filter { title in
                     !title.unicodeScalars.contains { scalar in
                         Self.reserved.contains(scalar)
                             || [.control, .format].contains(scalar.properties.generalCategory)
                     }
-                        && title.first.map(Self.isBlank) == false
-                        && title.last.map(Self.isBlank) == false && title.last != "."
+                        && title.unicodeScalars.first.map(Self.isBlank) == false
+                        && title.unicodeScalars.last.map(Self.isBlank) == false && title.unicodeScalars.last != "."
                 },
                 named: "title")
-            #expect(TrackFileName.sanitized(title) == title)
+            let room = try tc.draw(.oneOf(.just(0), .element(of: [1, 2, 3]), .int(in: 0...300)), named: "room")
+            let maxBytes = title.utf8.count + room
+            #expect(TrackFileName.sanitized(title, maxBytes: maxBytes) == title)
+            if room == 0 { try tc.event("at the limit") }
         }
     }
 
@@ -194,7 +207,11 @@ struct TrackFileNameProperties {
     /// with the extension; the width fits the largest number and is at least two.
     @Test(.hegel(testCases: 1_000))
     func namesStartWithThePaddedNumber() throws {
-        try property(reaching: ["three digits"]) { tc in
+        // A title ending with U+0D4E makes the extension's dot part of its last `Character`
+        try property(
+            examples: [["numbers": [0], "number": 0, "performer": String?.none, "title": String?.some("\u{0D4E}")]],
+            reaching: ["three digits"]
+        ) { tc in
             let numbers = try tc.draw(
                 .array(of: .oneOf(.int(in: 0...99), .int(in: 0...10_000)), count: 1...12),
                 named: "numbers")
@@ -209,15 +226,17 @@ struct TrackFileNameProperties {
                 extension: "flac")
 
             let digits = String(repeating: "0", count: width - String(number).count) + String(number)
-            #expect(name.hasPrefix(digits))
-            #expect(name.hasSuffix(".flac"))
+            // Compared a scalar at a time: a title can end with U+0D4E, which makes the dot
+            // after it part of one `Character`
+            #expect(name.unicodeScalars.starts(with: digits.unicodeScalars))
+            #expect(name.unicodeScalars.reversed().starts(with: ".flac".unicodeScalars.reversed()))
             if width > 2 {
                 try tc.event("three digits")
             }
         }
     }
 
-    static func isBlank(_ character: Character) -> Bool {
-        character.isWhitespace || character == "\u{FEFF}"
+    static func isBlank(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.isWhitespace || scalar == "\u{FEFF}"
     }
 }

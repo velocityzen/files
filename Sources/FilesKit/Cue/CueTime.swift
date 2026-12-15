@@ -12,12 +12,13 @@ public struct CueTime: Sendable, Hashable, Comparable, CustomStringConvertible {
     }
 
     /// Parses "mm:ss:ff" (minutes may exceed 99 for long files); nil for a time with an empty
-    /// field, a field that is not all digits, or too many minutes to count in frames
+    /// field, a field that is not all ASCII digits, or too many minutes to count in frames
     public init?(_ text: some StringProtocol) {
         let parts = text.split(separator: ":", omittingEmptySubsequences: false)
-        // `Int` also takes a sign, as in "+1" or "-0"
+        // `Int` also takes a sign, as in "+1" or "-0". Each scalar is checked, since a digit
+        // and a combining accent are one `Character`.
         guard parts.count == 3,
-            parts.allSatisfy({ $0.allSatisfy { ("0"..."9").contains($0) } }),
+            parts.allSatisfy({ $0.unicodeScalars.allSatisfy(\.isASCIIDigit) }),
             let minutes = Int(parts[0]), let seconds = Int(parts[1]), let frames = Int(parts[2]),
             minutes >= 0, (0..<60).contains(seconds), (0..<Self.framesPerSecond).contains(frames)
         else {
@@ -48,11 +49,19 @@ public struct CueTime: Sendable, Hashable, Comparable, CustomStringConvertible {
         guard let rate = Int64(exactly: sampleRate.rounded()), rate > 0 else {
             return .max
         }
-        let (product, overflow) = Int64(frames).multipliedReportingOverflow(by: rate)
-        guard !overflow else {
+        // Whole seconds, then the frames left over, so a time whose samples can be counted is
+        // never taken for one too long to count because frames times the rate can't be
+        let framesPerSecond = Int64(Self.framesPerSecond)
+        let (seconds, leftover) = Int64(frames).quotientAndRemainder(dividingBy: framesPerSecond)
+        let (secondSamples, overflow) = seconds.multipliedReportingOverflow(by: rate)
+        // Under a second's samples is under the rate, which fits
+        let leftoverSamples = framesPerSecond.dividingFullWidth(leftover.multipliedFullWidth(by: rate))
+            .quotient
+        let (total, totalOverflow) = secondSamples.addingReportingOverflow(leftoverSamples)
+        guard !overflow, !totalOverflow else {
             return frames < 0 ? .min : .max
         }
-        return product / Int64(Self.framesPerSecond)
+        return total
     }
 
     public static func < (lhs: CueTime, rhs: CueTime) -> Bool {

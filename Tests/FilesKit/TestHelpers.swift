@@ -5,12 +5,20 @@ import HegelTesting
 
 /// Shared test helpers for FilesKit tests
 enum TestHelpers {
+    /// Where tests make their directories: `FILES_TEST_TMPDIR` when it is set, so a run can
+    /// use another volume, such as one that tells case apart, and the system's otherwise
+    static var temporaryDirectory: URL {
+        if let path = ProcessInfo.processInfo.environment["FILES_TEST_TMPDIR"], !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return FileManager.default.temporaryDirectory
+    }
 
     /// Creates a temporary directory with the specified files
     /// - Parameter files: Dictionary of relative paths to file contents
     /// - Returns: URL of the created temporary directory
     static func createTestDirectory(files: [String: String]) throws -> URL {
-        let tempDir = FileManager.default.temporaryDirectory
+        let tempDir = TestHelpers.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
 
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -83,7 +91,7 @@ enum TestHelpers {
     /// - Parameter diff: The DirectoryDifference to serialize
     /// - Returns: Path to the created JSON file
     static func createJSONFile(diff: DirectoryDifference) throws -> String {
-        let tempDir = FileManager.default.temporaryDirectory
+        let tempDir = TestHelpers.temporaryDirectory
         let jsonFile = tempDir.appendingPathComponent(UUID().uuidString + ".json")
 
         let encoder = JSONEncoder()
@@ -141,7 +149,7 @@ enum TestHelpers {
     static func runFiles(
         _ arguments: [String], in directory: URL, environment: [String: String] = [:]
     ) throws -> (status: Int32, stdout: Data, stderr: String, reports: [SentStatus]) {
-        let statusLog = FileManager.default.temporaryDirectory
+        let statusLog = TestHelpers.temporaryDirectory
             .appendingPathComponent("files-status-\(UUID().uuidString).log")
         defer { try? FileManager.default.removeItem(at: statusLog) }
 
@@ -217,7 +225,7 @@ enum Trees {
 
     /// Whether the volume temporary directories are on ignores case, as macOS's usually does
     static let caseInsensitive: Bool = {
-        let directory = FileManager.default.temporaryDirectory
+        let directory = TestHelpers.temporaryDirectory
             .appendingPathComponent("case-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -227,9 +235,39 @@ enum Trees {
             atPath: directory.appendingPathComponent("A").path(percentEncoded: false))
     }()
 
-    /// The name the volume knows a path by
+    /// Whether the volume temporary directories are on takes the two Unicode forms of a name,
+    /// such as "\u{E9}" and "e\u{301}", as one name, as APFS does
+    static let normalizationInsensitive: Bool = {
+        let directory = TestHelpers.temporaryDirectory
+            .appendingPathComponent("forms-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        FileManager.default.createFile(
+            atPath: directory.appendingPathComponent("\u{E9}").path(percentEncoded: false), contents: nil)
+        return access(directory.path(percentEncoded: false) + "/e\u{301}", F_OK) == 0
+    }()
+
+    /// The name sync knows a path by: one name for both Unicode forms, as Swift strings
+    /// compare, and for both cases on a volume that ignores case
     static func key(_ path: String) -> String {
         caseInsensitive ? path.lowercased() : path
+    }
+
+    /// A path's exact spelling, scalar by scalar: two Unicode forms of a name are equal as
+    /// strings but are spelled apart
+    static func spelled(_ path: String) -> String {
+        path.unicodeScalars.map { $0.isASCII ? String($0) : "\\u{\(String($0.value, radix: 16))}" }.joined()
+    }
+
+    /// The exact spellings of these paths
+    static func spellings(_ paths: some Sequence<String>) -> Set<String> {
+        Set(paths.map(spelled))
+    }
+
+    /// Whether the volume takes two paths as one name
+    static func sameOnVolume(_ a: String, _ b: String) -> Bool {
+        let (a, b) = caseInsensitive ? (a.lowercased(), b.lowercased()) : (a, b)
+        return normalizationInsensitive ? a == b : spelled(a) == spelled(b)
     }
 
     /// Whether the volume can't hold both paths: one name, or a file where a folder must be
@@ -238,12 +276,48 @@ enum Trees {
         return a == b || a.hasPrefix(b + "/") || b.hasPrefix(a + "/")
     }
 
+    /// The name in decomposed Unicode form where the volume takes both forms as one name,
+    /// which Foundation on macOS writes every name in, and as it is spelled otherwise
+    static func formless(_ name: String) -> String {
+        normalizationInsensitive ? name.decomposedStringWithCanonicalMapping : name
+    }
+
+    /// The tree by the volume's names for its paths, for a tree whose folders can be spelled
+    /// in another case than the model's
+    static func byKey(_ tree: Tree) -> [String: String] {
+        Dictionary(tree.map { (key($0.key), $0.value) }) { first, _ in first }
+    }
+
+    /// Whether a path is inside a folder, as the volume names them
+    static func isInside(_ path: String, _ folder: String) -> Bool {
+        let components = path.split(separator: "/")
+        let depth = folder.split(separator: "/").count
+        return components.count > depth && sameOnVolume(components.prefix(depth).joined(separator: "/"), folder)
+    }
+
+    /// The folders a path is in, outermost first
+    static func ancestors(_ path: String) -> [String] {
+        let components = path.split(separator: "/")
+        return (1..<max(1, components.count)).map { components.prefix($0).joined(separator: "/") }
+    }
+
+    /// Whether an empty folder sits where one of these files is, or inside one
+    static func facesFile(_ folder: String, _ files: some Sequence<String>) -> Bool {
+        files.contains { key($0) == key(folder) || key(folder).hasPrefix(key($0) + "/") }
+    }
+
     struct Pair: Sendable, CustomStringConvertible {
         var left: Tree
         var right: Tree
+        /// Folders that hold no file, some holding other such folders
+        var leftFolders: Set<String> = []
+        var rightFolders: Set<String> = []
 
         var description: String {
-            "left: \(left.sorted { $0.key < $1.key }), right: \(right.sorted { $0.key < $1.key })"
+            let folders =
+                leftFolders.isEmpty && rightFolders.isEmpty
+                ? "" : ", left folders: \(leftFolders.sorted()), right folders: \(rightFolders.sorted())"
+            return "left: \(left.sorted { $0.key < $1.key }), right: \(right.sorted { $0.key < $1.key })\(folders)"
         }
     }
 
@@ -261,29 +335,51 @@ enum Trees {
         }
     }
 
+    /// The folders among these that can be empty next to the tree's files: none at or inside
+    /// a file, nor holding one. Unless `facing` is allowed, none sits where `other` has a
+    /// file, or inside one.
+    static func emptyFolders(_ paths: [String], in tree: Tree, other: Tree, facing: Bool) -> Set<String> {
+        Set(
+            paths.filter { folder in
+                !tree.keys.contains { clash($0, folder) } && (facing || !facesFile(folder, other.keys))
+            })
+    }
+
     static let content = Gen.element(of: ["", "1", "2", "12"])
 
+    /// Names that differ only in Unicode form. Sync takes them as one name, as Swift strings
+    /// compare. A volume that keeps the two forms apart, as Linux's usually do, holds both as
+    /// two names, which the models here don't describe, so they are drawn only where the
+    /// volume takes them as one. Twice, so that they come up as often as a case variant.
+    static let unicodeForms = normalizationInsensitive ? [["\u{E9}", "e\u{301}", "b"], ["\u{E9}", "e\u{301}", "a"]] : []
+
     /// Two trees. The right one starts from the left one, each file dropped, kept or changed,
-    /// and gets files of its own, some in the left's folders. With `clashes`, a file on one side can sit where the other
-    /// side has a folder, and with `caseVariants` too, names can differ only in case.
-    static func pair(clashes: Bool, caseVariants: Bool = true) -> Gen<Pair> {
+    /// and gets files of its own, some in the left's folders. Each side can have empty
+    /// folders. With `clashes`, a file on one side can sit where the other side has a folder,
+    /// and names can differ only in case, or in Unicode form where the volume takes both forms
+    /// as one name. Without, names can differ only in case where the volume holds both.
+    static func pair(clashes: Bool) -> Gen<Pair> {
         Gen { tc in
             let names = try tc.draw(
                 .element(
-                    of: !clashes
-                        ? [["a", "b"], ["a", "b", "c.txt"], ["x", "y.txt", "z"]]
-                        : caseVariants
-                            ? [["a", "A", "b"], ["a", "b"], ["x.txt", "X.TXT", "b", "B"]]
-                            : [["a", "b"], ["a", "b", "c.txt"]]))
+                    of: clashes
+                        ? [["a", "A", "b"], ["a", "b"], ["x.txt", "X.TXT", "b", "B"]] + unicodeForms
+                        : [["a", "b"], ["a", "b", "c.txt"], ["x", "y.txt", "z"]] + (caseInsensitive ? [] : [["a", "A", "b"]])))
             let path = Gen.array(of: .element(of: names), count: 1...3)
                 .map { $0.joined(separator: "/") }
             let left = build(try tc.draw(.array(of: Hegel.zip(path, content), count: 0...6)))
             var rightEntries: [(String, String)] = []
             for (path, content) in left.sorted(by: { $0.key < $1.key }) {
-                switch try tc.draw(.int(in: 0...2)) {
+                switch try tc.draw(.int(in: 0...(clashes ? 3 : 2))) {
                     case 0: break
                     case 1: rightEntries.append((path, content))
-                    default: rightEntries.append((path, try tc.draw(Self.content)))
+                    case 2: rightEntries.append((path, try tc.draw(Self.content)))
+                    default:
+                        // The same path, spelled another way in case or Unicode form
+                        let spelled = try path.split(separator: "/").map { component in
+                            try tc.draw(.element(of: names.filter { $0.lowercased() == component.lowercased() }))
+                        }
+                        rightEntries.append((spelled.joined(separator: "/"), try tc.draw(.element(of: [content, "2"]))))
                 }
             }
             rightEntries += try tc.draw(.array(of: Hegel.zip(path, content), count: 0...4))
@@ -294,26 +390,65 @@ enum Trees {
                 let sibling = Hegel.zip(Gen.element(of: folders), Gen.element(of: names)).map { "\($0)/\($1)" }
                 rightEntries += try tc.draw(.array(of: Hegel.zip(sibling, content), count: 0...2))
             }
-            return Pair(left: left, right: build(rightEntries, avoiding: clashes ? [:] : left))
+            let right = build(rightEntries, avoiding: clashes ? [:] : left)
+            let folderPaths = Gen.array(of: path, count: 0...2)
+            return Pair(
+                left: left, right: right,
+                leftFolders: emptyFolders(try tc.draw(folderPaths), in: left, other: right, facing: clashes),
+                rightFolders: emptyFolders(try tc.draw(folderPaths), in: right, other: left, facing: clashes))
         }
     }
 
-    /// Writes the tree into a new temporary directory, with these modification dates
-    static func write(_ tree: Tree, modified: [String: Date] = [:]) throws -> URL {
-        let directory = FileManager.default.temporaryDirectory
+    /// Writes the tree into a new temporary directory, with these empty folders and
+    /// modification dates
+    static func write(_ tree: Tree, folders: Set<String> = [], modified: [String: Date] = [:]) throws -> URL {
+        let directory = TestHelpers.temporaryDirectory
             .appendingPathComponent("tree-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let root = directory.path(percentEncoded: false)
         for (path, content) in tree.sorted(by: { $0.key < $1.key }) {
-            let url = directory.appendingPathComponent(path)
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(content.utf8).write(to: url)
+            let components = path.split(separator: "/").map(String.init)
+            try makeFolders(components.dropLast(), in: root)
+            let file = (root as NSString).appendingPathComponent(path)
+            try writeFile(file, content)
             if let date = modified[path] {
-                try FileManager.default.setAttributes(
-                    [.modificationDate: date], ofItemAtPath: url.path(percentEncoded: false))
+                var times = [
+                    timespec(tv_sec: Int(date.timeIntervalSince1970), tv_nsec: 0),
+                    timespec(tv_sec: Int(date.timeIntervalSince1970), tv_nsec: 0),
+                ]
+                guard utimensat(AT_FDCWD, file, &times, 0) == 0 else {
+                    throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: file])
+                }
             }
         }
+        for folder in folders.sorted() {
+            try makeFolders(folder.split(separator: "/").map(String.init), in: root)
+        }
         return directory
+    }
+
+    // Foundation on macOS writes every name in decomposed Unicode form, so the trees are
+    // made with the system calls, which keep each name exactly as it is spelled.
+
+    /// Makes the folders of a path that are not there yet, each spelled as given
+    static func makeFolders(_ components: some Collection<String>, in root: String) throws {
+        var path = root
+        for component in components {
+            path = (path as NSString).appendingPathComponent(component)
+            guard mkdir(path, 0o755) == 0 || errno == EEXIST else {
+                throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: path])
+            }
+        }
+    }
+
+    /// Writes a file under the name exactly as spelled
+    static func writeFile(_ path: String, _ content: String) throws {
+        let descriptor = open(path, O_CREAT | O_WRONLY | O_TRUNC, 0o644)
+        guard descriptor >= 0 else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: path])
+        }
+        defer { close(descriptor) }
+        try FileHandle(fileDescriptor: descriptor, closeOnDealloc: false).write(contentsOf: Data(content.utf8))
     }
 
     /// The kind of the item at a path in a directory, not following a symbolic link, or nil
@@ -334,13 +469,14 @@ enum Trees {
         return nil
     }
 
-    /// The files in a directory, by the names they have on disk. Symbolic links, named pipes
-    /// and what is inside a link to a folder are not files.
-    static func read(_ directory: URL) throws -> Tree {
+    /// The files in a directory, by the names they have on disk, without those whose path has
+    /// `marker` in it. Symbolic links, named pipes and what is inside a link to a folder are
+    /// not files.
+    static func read(_ directory: URL, without marker: String? = nil) throws -> Tree {
         let root = directory.path(percentEncoded: false)
         var tree = Tree()
         for path in try FileManager.default.subpathsOfDirectory(atPath: root)
-        where kind(path, in: root) == .typeRegular {
+        where marker.map({ !path.contains($0) }) ?? true && kind(path, in: root) == .typeRegular {
             tree[path] = try String(contentsOfFile: (root as NSString).appendingPathComponent(path), encoding: .utf8)
         }
         return tree
@@ -379,14 +515,25 @@ enum Trees {
     /// Items to place on either side, at paths that meet the trees' files and folders: the
     /// left's file paths and their folders among them
     static func specials(near pair: Pair) -> Gen<[SpecialItem]> {
-        let leftPaths = pair.left.keys.flatMap { path in
-            let components = (path as NSString).pathComponents
-            return components.indices.map { components[...$0].joined(separator: "/") }
+        func prefixes(_ tree: Tree) -> [String] {
+            tree.keys.flatMap { path in
+                let components = (path as NSString).pathComponents
+                return components.indices.map { components[...$0].joined(separator: "/") }
+            }
         }
-        let paths = Array(Set(["s", "a", "x", "a/s", "x/s", "a/b", "b/s", "a/a/s"] + leftPaths)).sorted()
+        let (leftPaths, rightPaths) = (prefixes(pair.left), prefixes(pair.right))
+        let paths = Array(Set(["s", "a", "x", "a/s", "x/s", "a/b", "b/s", "a/a/s"] + leftPaths + rightPaths)).sorted()
+        let item = Hegel.zip(Gen.bool(), Gen.element(of: paths))
+        // On a volume that ignores case, an item can meet a path of the other side's under
+        // another spelling
+        let respelled =
+            Set(leftPaths.map { $0.uppercased() }).subtracting(leftPaths).map { (true, $0) }
+            + Set(rightPaths.map { $0.uppercased() }).subtracting(rightPaths).map { (false, $0) }
+        let placed = caseInsensitive && !respelled.isEmpty
+            ? Gen.oneOf(item, Gen.element(of: respelled.sorted { "\($0)" < "\($1)" })) : item
         return .array(
-            of: Hegel.zip(Gen.bool(), Gen.element(of: paths), Gen.element(of: Special.allCases))
-                .map { SpecialItem(right: $0, path: $1, kind: $2) },
+            of: Hegel.zip(placed, Gen.element(of: Special.allCases))
+                .map { SpecialItem(right: $0.0, path: $0.1, kind: $1) },
             count: 0...3)
     }
 
@@ -402,14 +549,16 @@ enum Trees {
         try Data("1".utf8).write(to: targets.appendingPathComponent("folder/y.txt"))
         try Data("2".utf8).write(to: targets.appendingPathComponent("folder/s"))
         var placed: [SpecialItem] = []
-        for item in items {
-            let side = (item.right ? right : left).path(percentEncoded: false)
+        for drawn in items {
+            let side = (drawn.right ? right : left).path(percentEncoded: false)
+            // The item lands in the folders the side has, by the names they have there
+            let item = SpecialItem(right: drawn.right, path: spelledOnDisk(drawn.path, in: side), kind: drawn.kind)
             let folders = (item.path as NSString).pathComponents.dropLast().indices.map {
                 (item.path as NSString).pathComponents[...$0].joined(separator: "/")
             }
             let fits =
                 kind(item.path, in: side) == nil
-                && !placed.contains { $0.right == item.right && $0.path == item.path }
+                && !placed.contains { $0.right == item.right && sameOnVolume($0.path, item.path) }
                 && folders.allSatisfy { folder in
                     [left, right].allSatisfy {
                         let type = kind(folder, in: $0.path(percentEncoded: false))
@@ -438,6 +587,20 @@ enum Trees {
         return placed
     }
 
+    /// A path by the names its folders have on disk, where they are there
+    static func spelledOnDisk(_ path: String, in root: String) -> String {
+        var folder = root
+        var spelled: [String] = []
+        let components = path.split(separator: "/").map(String.init)
+        for (index, component) in components.enumerated() {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+            let name = index < components.count - 1 ? names.first { sameOnVolume($0, component) } ?? component : component
+            spelled.append(name)
+            folder = (folder as NSString).appendingPathComponent(name)
+        }
+        return spelled.joined(separator: "/")
+    }
+
     /// Each special item's kind and link target, to see that nothing changed it
     static func describe(_ items: [SpecialItem], left: URL, right: URL) -> [String] {
         items.map { item in
@@ -448,9 +611,9 @@ enum Trees {
         }
     }
 
-    /// Whether a path is one of these paths or inside one
+    /// Whether a path is one of these paths or inside one, as the volume names them
     static func isAtOrInside(_ path: String, _ paths: Set<String>) -> Bool {
-        paths.contains { path == $0 || path.hasPrefix($0 + "/") }
+        paths.contains { key(path) == key($0) || key(path).hasPrefix(key($0) + "/") }
     }
 
     /// The contents at a path, found the way the volume finds it

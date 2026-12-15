@@ -378,15 +378,17 @@ struct ConfigTests {
 /// `Config.load` against a model of each `.files`, and `merged` against its documented rule.
 @Suite("Config properties", .hegel)
 struct ConfigProperties {
-    enum Kind: Sendable { case fraction, count, flag, text }
+    /// A name kind takes one of its names, as written
+    enum Kind: Sendable { case fraction, count, flag, name(Set<String>) }
 
     /// Every setting, in the order `removeDestructiveSettings` reports them
     static let keys: [(name: String, kind: Kind, destructive: Bool)] = [
         ("matchPrecision", .fraction, true), ("sizeTolerance", .fraction, false),
         ("concurrentReads", .count, false), ("recursive", .flag, false),
         ("deletions", .flag, true), ("showMoreRight", .flag, false), ("dryRun", .flag, false),
-        ("verbose", .flag, false), ("format", .text, false), ("twoWay", .flag, true),
-        ("conflictResolution", .text, true), ("noIgnore", .flag, true),
+        ("verbose", .flag, false), ("format", .name(["text", "json", "summary"]), false), ("twoWay", .flag, true),
+        ("conflictResolution", .name(["newest", "source", "destination", "skip", "left", "right"]), true),
+        ("noIgnore", .flag, true),
     ]
 
     /// Each setting's value as text, unset ones left out
@@ -408,42 +410,64 @@ struct ConfigProperties {
         return values.compactMapValues { $0 }
     }
 
+    /// The words a flag takes, as the README lists them, in any case
+    static let flagWords = ["true": "true", "yes": "true", "1": "true", "false": "false", "no": "false", "0": "false"]
+
     /// The text written after `=`, and the value it should set, as `fields` prints it
     static func value(_ kind: Kind) -> Gen<(written: String, expected: String?)> {
         switch kind {
             case .fraction:
                 // From 0.0 to 1.0, as the README's table gives
                 return .oneOf(
-                    Gen.double(in: -2...2).map { ("\($0)", (0...1).contains($0) ? "\($0)" : nil) },
+                    Gen.double().map { ("\($0)", (0...1).contains($0) ? "\($0)" : nil) },
+                    Gen.double(in: 0...1).map { ("\($0)", "\($0)") },
                     .element(of: [
                         ("1", "1.0"), (".5", "0.5"), ("+1", "1.0"), ("0", "0.0"), ("1e-1", "0.1"),
                         ("1e2", nil), ("inf", nil), ("nan", nil), ("-0.5", nil), ("1.0000001", nil),
                         ("high", nil), ("0,5", nil), ("1.2.3", nil),
                     ]))
             case .count:
+                // 1 or more
                 return .oneOf(
-                    Gen.int(in: 1...64).map { ("\($0)", "\($0)") },
+                    Gen.int().map { ("\($0)", $0 >= 1 ? "\($0)" : nil) },
+                    Gen.int(in: -2...64).map { ("\($0)", $0 >= 1 ? "\($0)" : nil) },
                     .element(of: [
-                        ("+3", "3"), ("0", nil), ("-2", nil), ("2.5", nil), ("x", nil),
-                        ("99999999999999999999", nil),
+                        ("+3", "3"), ("2.5", nil), ("x", nil), ("99999999999999999999", nil),
+                        ("\(Int.max)", "\(Int.max)"),
                     ]))
             case .flag:
-                return .element(of: [
-                    ("true", "true"), ("TRUE", "true"), ("Yes", "true"), ("1", "true"),
-                    ("false", "false"), ("No", "false"), ("0", "false"), ("fAlSe", "false"),
-                    ("maybe", nil), ("on", nil), ("2", nil),
-                ])
-            case .text:
-                // A `#` starts a comment, so the value ends before it
-                return Gen.string(of: .characters("aZ é=#-_\t"), count: 1...8).map { written in
-                    let trimmed = written.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
-                    return (written, trimmed.isEmpty ? nil : trimmed)
-                }
+                // The README's six words in any case, and words close to them
+                return .oneOf(
+                    Hegel.zip(Gen.element(of: Array(Self.flagWords.keys).sorted()), .array(of: .bool(), count: 5...5))
+                        .map { word, upper in
+                            let written = String(zip(word, upper + [false]).map { $1 ? Character($0.uppercased()) : $0 })
+                            return (written, Self.flagWords[word])
+                        },
+                    Gen.string(of: .characters("aeflnorstuyAEFLNORSTUY012"), count: 0...6).map { written in
+                        (written, written.isEmpty ? nil : Self.flagWords[written.lowercased()])
+                    })
+            case .name(let names):
+                // One of the names, near misses of them, or any text. A `#` starts a comment,
+                // so the value ends before it.
+                let known = Gen.element(of: names.sorted())
+                return .oneOf(
+                    known.map { ($0, $0) },
+                    Hegel.zip(known, Gen.element(of: [" # note", "\t", "s", "X"])).map { name, suffix in
+                        let written = name + suffix
+                        let trimmed = written.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
+                        return (written, names.contains(trimmed) ? trimmed : nil)
+                    },
+                    known.map { ($0.uppercased(), nil) },
+                    Gen.string(of: .characters("aZ é=#-_\t"), count: 1...8).map { written in
+                        let trimmed = written.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
+                        return (written, names.contains(trimmed) ? trimmed : nil)
+                    })
         }
     }
 
-    /// A `.files`: absent, not UTF-8, or lines that set some settings once each, among
-    /// comments, blank lines and lines that set nothing
+    /// A `.files`: absent, not UTF-8, or lines that set settings, a key sometimes more than
+    /// once, among comments, blank lines and lines that set nothing. `settings` holds what
+    /// the file sets: each key's last value that parses, or nil when none does.
     enum File: Sendable, CustomStringConvertible {
         case absent
         case unreadable
@@ -464,15 +488,17 @@ struct ConfigProperties {
             case 1: return .unreadable
             default: break
         }
-        var lines: [(order: Int, line: String)] = []
-        var settings: [String: String?] = [:]
-        for key in Self.keys where try tc.draw(.bool(probability: 0.4)) {
+        // A key line knows its key and the value it should set; a noise line sets nothing
+        var lines: [(order: Int, line: String, key: String?, expected: String?)] = []
+        let keyLines = try tc.draw(.array(of: .element(of: Array(Self.keys.indices)), count: 0...12))
+        for index in keyLines {
+            let key = Self.keys[index]
             let (written, expected) = try tc.draw(Self.value(key.kind))
             let indentation = try tc.draw(.element(of: ["", "  ", "\t"]))
             let separator = try tc.draw(.element(of: ["=", " = ", "  =", "= ", "\t=\t"]))
             let comment = try tc.draw(.element(of: ["", "", " # note", "#", "\t# a = b", " ## x # y"]))
-            lines.append((try tc.draw(.int(in: 0...100)), indentation + key.name + separator + written + comment))
-            settings[key.name] = expected
+            lines.append(
+                (try tc.draw(.int(in: 0...100)), indentation + key.name + separator + written + comment, key.name, expected))
         }
         let noise = try tc.draw(
             .array(
@@ -482,13 +508,26 @@ struct ConfigProperties {
                 ]),
                 count: 0...4))
         for line in noise {
-            lines.append((try tc.draw(.int(in: 0...100)), line))
+            lines.append((try tc.draw(.int(in: 0...100)), line, nil, nil))
+        }
+        let ordered = lines.enumerated().sorted { ($0.element.order, $0.offset) < ($1.element.order, $1.offset) }.map(\.element)
+        // A value that doesn't parse sets nothing, so an earlier one stays
+        var settings: [String: String?] = [:]
+        for line in ordered {
+            guard let key = line.key else {
+                continue
+            }
+            if let expected = line.expected {
+                settings[key] = expected
+            } else if settings[key] == nil {
+                settings[key] = .some(nil)
+            }
         }
         let lineEnding = try tc.draw(.element(of: ["\n", "\r\n", "\r"]))
         let byteOrderMark = try tc.draw(.bool(probability: 0.2))
         let content =
             (byteOrderMark ? "\u{FEFF}" : "")
-            + lines.sorted { $0.order < $1.order }.map(\.line).joined(separator: lineEnding)
+            + ordered.map(\.line).joined(separator: lineEnding)
             + (try tc.draw(.bool()) ? lineEnding : "")
         return .text(content: content, settings: settings)
     }
@@ -504,9 +543,10 @@ struct ConfigProperties {
 
     /// Each setting comes from the right `.files` when it sets it, else from the left one.
     /// A comment runs from `#` to the end of its line, also after a value. A value that
-    /// doesn't parse as its type, an unknown key and a line without a value set nothing. Without `trustLeft`, the left's settings that can delete or
-    /// overwrite files are dropped and reported, in order, as `key = value`. Only the files
-    /// that exist and are text are listed as loaded.
+    /// doesn't parse as its type, an unknown key and a line without a value set nothing, so
+    /// within one file a key's last value that parses wins. Without `trustLeft`, the left's
+    /// settings that can delete or overwrite files are dropped and reported, in order, as
+    /// `key = value`. Only the files that exist and are text are listed as loaded.
     @Test(.hegel(testCases: 500))
     func loadingFollowsEachFileAndPrecedence() async throws {
         try await property(
@@ -523,8 +563,27 @@ struct ConfigProperties {
                     "right": File.absent,
                     "trustLeft": false,
                 ],
+                // A misspelled value later in the file once cleared the earlier one, so a
+                // preview ran for real
+                [
+                    "left": File.absent,
+                    "right": File.text(content: "dryRun = true\ndryRun = ture\n", settings: ["dryRun": "true"]),
+                    "trustLeft": true,
+                ],
+                // A misspelled strategy or format was kept as text, so the command fell back to
+                // its default instead of the earlier name
+                [
+                    "left": File.absent,
+                    "right": File.text(
+                        content: "conflictResolution = skip\nformat = json\nconflictResolution = Newest\nformat = jsno\n",
+                        settings: ["conflictResolution": "skip", "format": "json"]),
+                    "trustLeft": true,
+                ],
             ],
-            reaching: ["dropped a setting", "right overrode left", "byte order mark", "a comment after a value"]
+            reaching: [
+                "dropped a setting", "right overrode left", "byte order mark", "a comment after a value",
+                "a bad value kept an earlier one", "a later value replaced an earlier one",
+            ]
         ) { tc in
             let left = try tc.draw(Self.file, named: "left")
             let right = try tc.draw(Self.file, named: "right")
@@ -578,8 +637,37 @@ struct ConfigProperties {
                     try tc.event("a comment after a value")
                 }
             }
+            for file in [left, right] {
+                guard case .text(let content, _) = file else {
+                    continue
+                }
+                var seen: [String: String] = [:]
+                for line in content.split(whereSeparator: \.isNewline) {
+                    let text = line.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
+                    let parts = text.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                    guard parts.count == 2, let key = Self.keys.first(where: { $0.name == parts[0] }) else {
+                        continue
+                    }
+                    let parses = Self.parses(parts[1], as: key.kind)
+                    if let earlier = seen[key.name] {
+                        if !parses { try tc.event("a bad value kept an earlier one") }
+                        if parses && earlier != parts[1] { try tc.event("a later value replaced an earlier one") }
+                    }
+                    if parses { seen[key.name] = parts[1] }
+                }
+            }
             if case .text(let content, _) = left, content.hasPrefix("\u{FEFF}") { try tc.event("byte order mark") }
             if case .text(let content, _) = right, content.hasPrefix("\u{FEFF}") { try tc.event("byte order mark") }
+        }
+    }
+
+    /// Whether a written value sets its setting, only to label test cases
+    static func parses(_ value: String, as kind: Kind) -> Bool {
+        switch kind {
+            case .fraction: Double(value).map { (0...1).contains($0) } ?? false
+            case .count: Int(value).map { $0 >= 1 } ?? false
+            case .flag: Self.flagWords[value.lowercased()] != nil
+            case .name(let names): names.contains(value)
         }
     }
 

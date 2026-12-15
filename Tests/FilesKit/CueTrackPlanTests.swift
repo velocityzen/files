@@ -220,25 +220,35 @@ struct CueTrackPlanProperties {
 
     struct Layout: Sendable, CustomStringConvertible {
         var files: [String]
+        /// The audio on disk for each FILE: its own name, the same name with another audio
+        /// extension, or, for a sheet with one FILE, the cue sheet's name
+        var created: [String]
         /// Per track: its number, the file its INDEX 01 is in and when, its INDEX 00, title
         /// and performer
         var tracks: [TrackLayout]
-        var albumPerformer: String?
+        var album: AlbumLayout
 
         var description: String {
-            "files: \(files), performer: \(albumPerformer.debugDescription)\n"
+            "files: \(files), created: \(created), album: \(album)\n"
                 + tracks.map { "  \($0)" }.joined(separator: "\n")
         }
 
         var sheet: CueSheet {
             var sheet = CueSheet()
-            sheet.title = "Album"
-            sheet.performer = albumPerformer
+            sheet.title = album.title
+            sheet.performer = album.performer
+            sheet.songwriter = album.songwriter
+            sheet.genre = album.genre
+            sheet.date = album.date
+            sheet.discNumber = album.discNumber
+            sheet.totalDiscs = album.totalDiscs
             sheet.files = files
             sheet.tracks = tracks.map { layout in
                 var track = CueSheet.Track(number: layout.number)
                 track.title = layout.title
                 track.performer = layout.performer
+                track.songwriter = layout.songwriter
+                track.isrc = layout.isrc
                 if let start = layout.start {
                     track.indexes[1] = CueSheet.Position(file: layout.file, time: CueTime(frames: start))
                     if let pregap = layout.pregap {
@@ -251,6 +261,29 @@ struct CueTrackPlanProperties {
         }
     }
 
+    struct AlbumLayout: Sendable {
+        var title: String?
+        var performer: String?
+        var songwriter: String?
+        var genre: String?
+        var date: String?
+        var discNumber: String?
+        var totalDiscs: String?
+
+        init(
+            title: String? = nil, performer: String? = nil, songwriter: String? = nil, genre: String? = nil,
+            date: String? = nil, discNumber: String? = nil, totalDiscs: String? = nil
+        ) {
+            self.title = title
+            self.performer = performer
+            self.songwriter = songwriter
+            self.genre = genre
+            self.date = date
+            self.discNumber = discNumber
+            self.totalDiscs = totalDiscs
+        }
+    }
+
     struct TrackLayout: Sendable, CustomStringConvertible {
         var number: Int
         var file: Int
@@ -258,11 +291,26 @@ struct CueTrackPlanProperties {
         var pregap: Int?
         var title: String?
         var performer: String?
+        var songwriter: String?
+        var isrc: String?
 
         var description: String {
-            "TRACK \(number) file \(file) start \(start.map(String.init) ?? "none") pregap \(pregap.map(String.init) ?? "none") title \(title.debugDescription) performer \(performer.debugDescription)"
+            "TRACK \(number) file \(file) start \(start.map(String.init) ?? "none") pregap \(pregap.map(String.init) ?? "none") title \(title.debugDescription) performer \(performer.debugDescription) songwriter \(songwriter.debugDescription) isrc \(isrc.debugDescription)"
         }
     }
+
+    /// Names that repeat ignoring case, that are empty or blank, that hold a slash or are all
+    /// dots, and any text
+    static let name: Gen<String> = .oneOf(
+        .element(of: ["Song", "song", "SONG", "Intro", "", "  ", "a/b", "..."]),
+        .element(of: ["Song", "song", "SONG"]),
+        .string(count: 0...8)
+    )
+
+    static let performer: Gen<String> = .oneOf(
+        .element(of: ["Band", "Guest", "", " "]), .element(of: ["Band", "Guest"]), .string(count: 0...4))
+
+    static let field: Gen<String?> = .optional(.oneOf(.element(of: ["1", "2", "Rock", "1999"]), .string(count: 0...6)))
 
     /// Layouts whose files each hold a run of tracks. `ordered` keeps every start after the one
     /// before it in the same file; otherwise starts can tie or go back, and some go missing.
@@ -270,6 +318,17 @@ struct CueTrackPlanProperties {
         Gen { tc in
             let fileCount = try tc.draw(.int(in: 1...3))
             let files = Array(try tc.draw(.element(of: [audioFiles, audioFiles.reversed()])).prefix(fileCount))
+            var created: [String] = []
+            for file in files {
+                let stem = (file as NSString).deletingPathExtension
+                let ownExtension = (file as NSString).pathExtension.lowercased()
+                let others = AudioSource.extensions.filter { $0 != ownExtension }
+                switch try tc.draw(.int(in: 0...(files.count == 1 ? 2 : 1))) {
+                    case 0: created.append(file)
+                    case 1: created.append("\(stem).\(try tc.draw(.element(of: others)))")
+                    default: created.append("album.\(try tc.draw(.element(of: AudioSource.extensions)))")
+                }
+            }
             let missingRate = ordered ? 0 : try tc.draw(.element(of: [0.0, 0.2]))
             var tracks: [TrackLayout] = []
             for file in files.indices {
@@ -280,32 +339,54 @@ struct CueTrackPlanProperties {
                     let missing = try tc.draw(.bool(probability: missingRate))
                     tracks.append(
                         TrackLayout(
-                            number: try tc.draw(.oneOf(.just(tracks.count + 1), .int(in: 0...120))),
+                            // Numbers can repeat, so names do
+                            number: try tc.draw(.oneOf(.just(tracks.count + 1), .element(of: [1, 2]), .int(in: 0...120))),
                             file: file,
                             start: missing ? nil : time,
                             pregap: try tc.draw(.optional(.int(in: 0...time))),
-                            title: try tc.draw(.optional(.element(of: ["Song", "song", "SONG", "Intro", "", "a/b", "..."]))),
-                            performer: try tc.draw(.optional(.element(of: ["Band", "Guest"])))))
+                            title: try tc.draw(.optional(name)),
+                            performer: try tc.draw(.optional(performer)),
+                            songwriter: try tc.draw(field),
+                            isrc: try tc.draw(.optional(.string(of: .characters("ABCZ0129"), count: 12...12)))))
                 }
             }
-            let albumPerformer = try tc.draw(.optional(.element(of: ["Band", "Guest"])))
-            return Layout(files: files, tracks: tracks, albumPerformer: albumPerformer)
+            let album = AlbumLayout(
+                title: try tc.draw(field), performer: try tc.draw(.optional(performer)), songwriter: try tc.draw(field),
+                genre: try tc.draw(field), date: try tc.draw(field), discNumber: try tc.draw(field),
+                totalDiscs: try tc.draw(field))
+            return Layout(files: files, created: created, tracks: tracks, album: album)
         }
     }
 
-    /// Plans the sheet with its audio files present, empty, next to the cue sheet
+    /// Plans the sheet with its audio present, empty, next to the cue sheet
     static func plan(_ layout: Layout) throws -> (result: Result<[CueTrack], CueSheetError>, directory: String) {
-        let directory = try TestHelpers.createTestDirectory(files: Dictionary(uniqueKeysWithValues: layout.files.map { ($0, "") }))
+        let directory = try TestHelpers.createTestDirectory(files: Dictionary(uniqueKeysWithValues: layout.created.map { ($0, "") }))
         let path = directory.path(percentEncoded: false)
         return (layout.sheet.plan(cuePath: (path as NSString).appendingPathComponent("album.cue")), path)
     }
 
+    /// The extension a cut of this source gets: its own, or FLAC for APE and WavPack
+    static func outputExtension(_ source: String) -> String {
+        let pathExtension = (source as NSString).pathExtension.lowercased()
+        return ["ape", "wv"].contains(pathExtension) ? "flac" : pathExtension
+    }
+
+    static func isBlank(_ text: String) -> Bool {
+        text.unicodeScalars.allSatisfy { $0.properties.isWhitespace || $0 == "\u{FEFF}" }
+    }
+
+    static func isBlankOrDots(_ text: String) -> Bool {
+        text.unicodeScalars.allSatisfy { $0.properties.isWhitespace || $0 == "\u{FEFF}" || $0 == "." }
+    }
+
     /// Every track of an ordered sheet becomes one cut, in order; within each file the cuts
-    /// tile the audio: the first starts at 0, each ends where the next starts, and the last
-    /// runs to the end of the file.
+    /// tile the audio found for it: the first starts at 0, each ends where the next starts, and
+    /// the last runs to the end of the file.
     @Test(.hegel(testCases: 300))
     func tracksTileEachFile() throws {
-        try property(reaching: ["several tracks in a file", "a file whose first track starts late"]) { tc in
+        try property(
+            reaching: ["several tracks in a file", "a file whose first track starts late", "audio under another name"]
+        ) { tc in
             let layout = try tc.draw(Self.layout(ordered: true), named: "layout")
             let (result, directory) = try Self.plan(layout)
             defer { try? FileManager.default.removeItem(atPath: directory) }
@@ -326,11 +407,12 @@ struct CueTrackPlanProperties {
                 for (cut, next) in zip(inFile, inFile.dropFirst()) {
                     #expect(cut.end == next.start)
                 }
-                #expect(inFile.allSatisfy { $0.source == (directory as NSString).appendingPathComponent(layout.files[file]) })
+                #expect(inFile.allSatisfy { $0.source == (directory as NSString).appendingPathComponent(layout.created[file]) })
                 if inFile.count > 1 { try tc.event("several tracks in a file") }
                 if layout.tracks.first(where: { $0.file == file })?.start != 0 {
                     try tc.event("a file whose first track starts late")
                 }
+                if layout.created[file] != layout.files[file] { try tc.event("audio under another name") }
             }
             // The others start at their INDEX 01
             for index in layout.tracks.indices.dropFirst()
@@ -340,12 +422,43 @@ struct CueTrackPlanProperties {
         }
     }
 
-    /// Cut file names never collide ignoring case, carry the track number and the output
-    /// extension of their source, and hold no slash; tags carry the track's and album's
-    /// metadata.
+    /// Whether a cut's name is the stem and extension it should have, with " (n)" between them
+    /// when an earlier cut took that name. Compared a scalar at a time, since a stem can end
+    /// with a scalar that joins the dot after it.
+    static func isNamed(_ name: String, stem: String, extension pathExtension: String) -> Bool {
+        let scalars = Array(name.unicodeScalars)
+        let head = Array(stem.unicodeScalars)
+        let tail = Array(".\(pathExtension)".unicodeScalars)
+        guard scalars.count >= head.count + tail.count, scalars.starts(with: head),
+            scalars.reversed().starts(with: tail.reversed())
+        else {
+            return false
+        }
+        let suffix = String(String.UnicodeScalarView(scalars[head.count..<(scalars.count - tail.count)]))
+        return suffix.isEmpty || suffix.wholeMatch(of: /\ \(([2-9]|[1-9][0-9]+)\)/) != nil
+    }
+
+    /// Cut file names never collide ignoring case. Each is "NN - Title.ext", or
+    /// "NN - Performer - Title.ext" when the track's performer differs from the album's, made
+    /// safe, with the number padded to the sheet's widest, "Track NN" for a title that is
+    /// missing or holds only whitespace and dots, and the output extension of the audio found
+    /// for its file.
     @Test(.hegel(testCases: 300))
-    func namesAndTagsFollowTheTracks() throws {
-        try property(reaching: ["a repeated title"]) { tc in
+    func namesFollowTheTracks() throws {
+        // An empty TITLE once named the cut "01.flac"
+        let emptyTitle = Layout(
+            files: ["a.flac"], created: ["a.flac"],
+            tracks: [
+                TrackLayout(number: 1, file: 0, start: 1, pregap: nil, title: "", performer: nil, songwriter: nil, isrc: nil)
+            ],
+            album: AlbumLayout())
+        // A title of dots once named the cut "01 -.flac"
+        var dotsTitle = emptyTitle
+        dotsTitle.tracks[0].title = "..."
+        try property(
+            examples: [["layout": emptyTitle], ["layout": dotsTitle]],
+            reaching: ["a repeated name", "a performer in the name", "a track without a title", "audio under another name"]
+        ) { tc in
             let layout = try tc.draw(Self.layout(ordered: true), named: "layout")
             try tc.assume(!layout.tracks.isEmpty)
             let (result, directory) = try Self.plan(layout)
@@ -353,20 +466,45 @@ struct CueTrackPlanProperties {
             let cuts = try #require(try? result.get(), "\(result)")
 
             #expect(Set(cuts.map { $0.fileName.lowercased() }).count == cuts.count)
+            let width = max(2, String(layout.tracks.map(\.number).max() ?? 0).count)
             for (track, cut) in zip(layout.tracks, cuts) {
-                let source = layout.files[track.file].lowercased()
-                let output = ["ape", "wv"].contains((source as NSString).pathExtension) ? "flac" : (source as NSString).pathExtension
-                #expect((cut.fileName.lowercased() as NSString).pathExtension == output, "\(cut.fileName)")
-                #expect(!cut.fileName.contains("/"))
-                #expect(cut.tags.trackNumber == track.number)
-                #expect(cut.tags.trackTotal == layout.tracks.count)
-                #expect(cut.tags.title == track.title)
-                #expect(cut.tags.artist == (track.performer ?? layout.albumPerformer))
-                #expect(cut.tags.albumArtist == layout.albumPerformer)
-                #expect(cut.tags.album == "Album")
+                let number = String(repeating: "0", count: max(0, width - String(track.number).count)) + String(track.number)
+                let performer = track.performer.flatMap { Self.isBlank($0) || $0 == layout.album.performer ? nil : $0 }
+                let title = track.title.flatMap { Self.isBlankOrDots($0) ? nil : $0 } ?? "Track \(number)"
+                let stem = TrackFileName.sanitized(([number] + [performer].compactMap { $0 } + [title]).joined(separator: " - "))
+                let output = Self.outputExtension(layout.created[track.file])
+                #expect(Self.isNamed(cut.fileName, stem: stem, extension: output), "\(cut.fileName) for \(stem).\(output)")
+                if performer != nil { try tc.event("a performer in the name") }
+                if track.title.map(Self.isBlankOrDots) != false { try tc.event("a track without a title") }
+                if cut.fileName != "\(stem).\(output)" { try tc.event("a repeated name") }
+                if layout.created[track.file] != layout.files[track.file] { try tc.event("audio under another name") }
             }
-            let titles = layout.tracks.compactMap { $0.title?.lowercased() }
-            if Set(titles).count < titles.count { try tc.event("a repeated title") }
+        }
+    }
+
+    /// Each cut is tagged with its track's title, ISRC, number, and the number of tracks; its
+    /// performer and songwriter, or the album's when it has none; and the album's title,
+    /// performer, genre, date and disc fields.
+    @Test(.hegel(testCases: 300))
+    func tagsFollowTheTracks() throws {
+        try property(reaching: ["a track's own performer", "the album's songwriter"]) { tc in
+            let layout = try tc.draw(Self.layout(ordered: true), named: "layout")
+            try tc.assume(!layout.tracks.isEmpty)
+            let (result, directory) = try Self.plan(layout)
+            defer { try? FileManager.default.removeItem(atPath: directory) }
+            let cuts = try #require(try? result.get(), "\(result)")
+
+            for (track, cut) in zip(layout.tracks, cuts) {
+                let album = layout.album
+                let expected = AudioTags(
+                    title: track.title, artist: track.performer ?? album.performer, album: album.title,
+                    albumArtist: album.performer, composer: track.songwriter ?? album.songwriter,
+                    genre: album.genre, date: album.date, isrc: track.isrc, trackNumber: track.number,
+                    trackTotal: layout.tracks.count, discNumber: album.discNumber, discTotal: album.totalDiscs)
+                #expect(cut.tags == expected)
+                if track.performer != nil { try tc.event("a track's own performer") }
+                if track.songwriter == nil, album.songwriter != nil { try tc.event("the album's songwriter") }
+            }
         }
     }
 

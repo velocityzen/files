@@ -218,33 +218,67 @@ struct IgnoreTests {
 /// `Ignore` against a reference matcher written from the pattern syntax it supports: `*` and
 /// `?` stay inside one path component, `**/` spans folders, a trailing `**` matches
 /// everything, a leading `/` anchors at the root, a trailing `/` matches folders only, `!`
-/// re-includes, `\\` escapes, and the last matching pattern decides. The reference treats every
-/// character of a file name alike, line breaks included.
+/// re-includes, `\\` escapes the next Unicode scalar, whitespace at the ends of a line is
+/// trimmed unless escaped, and the last matching pattern decides. The reference reads
+/// patterns and paths as Unicode scalars, as the file system names files, line breaks
+/// included.
 @Suite("Ignore properties", .hegel)
 struct IgnoreProperties {
     /// Patterns made of the syntax characters and two letters, so wildcards, escapes and
-    /// anchors meet paths built from the same letters
-    static let pattern: Gen<String> = .oneOf(
-        .string(of: .characters("ab./*?\\"), count: 0...7),
-        Hegel.zip(
-            Gen.element(of: ["", "!", "/", "!/", " ", "#"]),
-            Gen.string(of: .characters("ab.*?\\/"), count: 1...6),
-            Gen.element(of: ["", "/", " "])
+    /// anchors meet paths built from the same letters; patterns with other letters, digits
+    /// and regular-expression characters; and any text
+    static let pattern: Gen<String> = Hegel.zip(
+        Gen.element(of: ["", "", "!"]),
+        .oneOf(
+            .string(of: .characters("ab./*?\\"), count: 0...7),
+            Hegel.zip(
+                Gen.element(of: ["", "!", "/", "!/", " ", "#", "\\ ", "\\#", "\\!"]),
+                Gen.string(of: .characters("ab.*?\\/\u{301}"), count: 1...6),
+                Gen.element(of: ["", "/", " ", "\\ ", "\\\\ ", "\\\t ", "\\"])
+            )
+            .map { $0 + $1 + $2 },
+            .string(of: .characters("ab./*?\\!# "), count: 0...8),
+            .string(of: .characters("aAb1-_()[]{}+^$|é*?/\\"), count: 1...6),
+            .string(count: 0...8)
         )
-        .map { $0 + $1 + $2 },
-        .string(of: .characters("ab./*?\\!# "), count: 0...8)
     )
+    .map { $0 + $1 }
 
     /// Relative paths whose names use the same letters, and sometimes a line break, an
-    /// asterisk, a space, a backslash or an accent
+    /// asterisk, a space, a backslash, an accent, a capital, a digit or a
+    /// regular-expression character
     static let path: Gen<String> = Gen.array(
         of: .oneOf(
             .string(of: .characters("ab."), count: 1...3),
-            .string(of: .characters("ab.*?\\ \ne\u{301}é"), count: 1...3)
+            .string(of: .characters("ab.*?\\ \ne\u{301}é"), count: 1...3),
+            .string(of: .characters("aAb1-_()[]{}+^$|é"), count: 1...3)
         ),
         count: 1...4
     )
     .map { $0.joined(separator: "/") }
+
+    /// Each name drawn, as it is or with each of its letters drawn in either case
+    static func inAnyCase(_ names: Gen<String>) -> Gen<String> {
+        Gen { tc in
+            let name = try tc.draw(names)
+            if try tc.draw(.bool(probability: 0.3)) {
+                return name
+            }
+            var spelled = ""
+            for character in name {
+                spelled += try tc.draw(.bool()) ? character.uppercased() : String(character)
+            }
+            return spelled
+        }
+    }
+
+    /// Whether a path component is one of the tool's own files, whatever its case:
+    /// `.files`, `.filesignore`, or a temporary file a copy builds
+    static func isOwnFile(_ component: String) -> Bool {
+        let name = component.lowercased()
+        return name == ".files" || name == ".filesignore" || name.hasSuffix(".files-tmp")
+            || name.contains(".files-tmp.")
+    }
 
     /// `.files`, `.filesignore` and leftover temporary files are ignored in any folder,
     /// whatever patterns come after them, negations included.
@@ -252,8 +286,13 @@ struct IgnoreProperties {
     func noPatternIncludesTheToolsOwnFiles() throws {
         // `!.files` in a source's .filesignore once synced its .files into the destination
         try property(
-            examples: [["patterns": ["!.files"], "folders": [String](), "name": ".files", "isDirectory": false]],
-            reaching: ["with a negation"]
+            examples: [
+                ["patterns": ["!.files"], "folders": [String](), "name": ".files", "isDirectory": false],
+                // On a case-insensitive volume the next run reads `.Files` as the destination's
+                // settings, so a source's `.Files` with `deletions = true` once synced into it
+                ["patterns": [String](), "folders": [String](), "name": ".Files", "isDirectory": false],
+            ],
+            reaching: ["with a negation", "spelled with a capital"]
         ) { tc in
             let patterns = try tc.draw(
                 .array(
@@ -264,17 +303,62 @@ struct IgnoreProperties {
                 named: "patterns")
             let folders = try tc.draw(.array(of: .element(of: ["a", "b.c", ".files-dir"]), count: 0...2), named: "folders")
             let name = try tc.draw(
-                .oneOf(
-                    .element(of: [".files", ".filesignore"]),
-                    Gen.string(of: .characters("ab."), count: 0...4).map { ".\($0).files-tmp" },
-                    Hegel.zip(Gen.string(of: .characters("ab"), count: 0...3), .element(of: [".flac", ".a.b", "."]))
-                        .map { ".\($0)AAAA.files-tmp\($1)" }),
+                Self.inAnyCase(
+                    .oneOf(
+                        .element(of: [".files", ".filesignore"]),
+                        Gen.string(of: .characters("ab."), count: 0...4).map { ".\($0).files-tmp" },
+                        Hegel.zip(Gen.string(of: .characters("ab"), count: 0...3), .element(of: [".flac", ".a.b", "."]))
+                            .map { ".\($0)AAAA.files-tmp\($1)" })),
                 named: "name")
             let isDirectory = try tc.draw(.bool(probability: 0.2), named: "isDirectory")
             let path = (folders + [name]).joined(separator: "/")
 
             #expect(Ignore(patterns: patterns).shouldIgnore(path, isDirectory: isDirectory), "\(path.debugDescription)")
             if patterns.contains(where: { $0.hasPrefix("!") }) { try tc.event("with a negation") }
+            // The tool's own name, not the filler around it
+            if let own = name.range(of: ".files", options: .caseInsensitive), name[own] != ".files" {
+                try tc.event("spelled with a capital")
+            }
+        }
+    }
+
+    /// With no patterns, only the tool's own files are ignored: a name that resembles one,
+    /// such as `.files.bak`, `x.files` or `.files-tmpl`, is kept, in any folder.
+    @Test(.hegel(testCases: 1_000))
+    func namesLikeTheToolsOwnFilesAreKept() throws {
+        try property(
+            examples: [["folders": [String](), "name": ".files.bak", "isDirectory": false]],
+            reaching: ["kept", "ignored"]
+        ) { tc in
+            let folders = try tc.draw(.array(of: .element(of: ["a", ".files-dir", ".filesx"]), count: 0...2), named: "folders")
+            let name = try tc.draw(
+                Self.inAnyCase(
+                    .oneOf(
+                        // One edit away from an own name
+                        Hegel.zip(
+                            Gen.element(of: [".files", ".filesignore", ".a.files-tmp", ".a.files-tmp.flac"]),
+                            Gen.int(in: 0...20), Gen.element(of: ["", "x", ".", "-", " ", "/"]))
+                            .map { name, position, insert in
+                                var characters = Array(name)
+                                let index = position % (characters.count + 1)
+                                if insert.isEmpty {
+                                    characters.remove(at: min(index, characters.count - 1))
+                                } else if insert == "/" {
+                                    characters.insert(contentsOf: "x", at: index)
+                                } else {
+                                    characters.insert(contentsOf: insert, at: index)
+                                }
+                                return String(characters)
+                            },
+                        .element(of: [".files.bak", ".filesrc", "x.files", ".files-tmpl", "files", ".file", ".files-tmp-x"]),
+                        Gen.string(of: .characters(".filesgnortmp-x"), count: 1...12))),
+                named: "name")
+            let isDirectory = try tc.draw(.bool(probability: 0.2), named: "isDirectory")
+            let path = (folders + [name]).joined(separator: "/")
+            let expected = (folders + [name]).contains(where: Self.isOwnFile)
+
+            #expect(Ignore(patterns: []).shouldIgnore(path, isDirectory: isDirectory) == expected, "\(path.debugDescription)")
+            try tc.event(expected ? "ignored" : "kept")
         }
     }
 
@@ -307,38 +391,45 @@ struct IgnoreProperties {
     /// that have a component equal to the name, whatever characters the name holds.
     @Test(.hegel(testCases: 1_000))
     func anEscapedNameMatchesItselfLiterally() throws {
-        try property(reaching: ["has the name", "lacks the name"]) { tc in
+        try property(
+            examples: [
+                // The backslash and the accent were one `Character`, so the parser missed the
+                // escape and looked for the backslash
+                ["name": "\u{301}", "components": ["\u{301}"]],
+                // Trimming took the escaped space, so no pattern could ignore "a "
+                ["name": "a ", "components": ["a "]],
+            ],
+            reaching: ["has the name", "lacks the name", "starts with a mark the backslash joins", "ends with whitespace"]
+        ) { tc in
             let name = try tc.draw(Self.literalName, named: "name")
             let components = try tc.draw(
                 .array(of: .oneOf(.just(name), Self.literalName), count: 1...3),
                 named: "components")
             let path = components.joined(separator: "/")
 
-            let escaped = name.map { "\\\($0)" }.joined()
+            let escaped = name.unicodeScalars.map { "\\" + String($0) }.joined()
             let ignored = Ignore(patterns: [escaped]).shouldIgnore(path)
             let expected = components.contains { Array($0.unicodeScalars) == Array(name.unicodeScalars) }
             #expect(ignored == expected)
             try tc.event(expected ? "has the name" : "lacks the name")
+            if let first = name.unicodeScalars.first, "\\\(first)".count == 1 {
+                try tc.event("starts with a mark the backslash joins")
+            }
+            if let last = name.unicodeScalars.last, CharacterSet.whitespaces.contains(last) {
+                try tc.event("ends with whitespace")
+            }
         }
     }
 
-    /// Any text but a slash, and no edge whitespace, which pattern lines lose to trimming
+    /// Any text but a slash scalar, which separates path components. Names can start with a
+    /// mark that joins the backslash before it into one `Character`, and start or end with
+    /// whitespace, which an escape keeps.
     static let literalName: Gen<String> = Gen.oneOf(
         Gen.string(of: .characters("ab.*?[]()+^$|{}\\"), count: 1...4),
+        Gen.string(of: .characters("a \t\u{301}\u{200D}\u{0D4E}"), count: 1...4),
         Gen.string(count: 1...6)
     )
-    .map { $0.replacing("/", with: "_") }
-    .filter { name in
-        // A backslash and a character that extends the one before it, such as a combining
-        // accent, are one `Character`, which the pattern parser does not see as an escape
-        name.allSatisfy { "\\\($0)".count == 2 }
-            && name.unicodeScalars.first.map { !Self.isTrimmed($0) } == true
-            && name.unicodeScalars.last.map { !Self.isTrimmed($0) } == true
-    }
-
-    static func isTrimmed(_ scalar: Unicode.Scalar) -> Bool {
-        CharacterSet.whitespaces.contains(scalar)
-    }
+    .map { String(String.UnicodeScalarView($0.unicodeScalars.map { $0 == "/" ? "_" : $0 })) }
 
     /// The pattern syntax, matched by backtracking over Unicode scalars
     /// A temporary file a copy builds next to its destination is ignored, as `.files` is,
@@ -360,21 +451,67 @@ struct IgnoreProperties {
         }
     }
 
-    /// A `.filesignore` as written: its lines, line ending and byte order mark
-    static let ignoreFile = Gen.optional(
+    /// A `.filesignore` as written: absent, not UTF-8, or its lines, line ending and byte order
+    /// mark
+    enum IgnoreFile: Sendable, CustomStringConvertible {
+        case absent
+        case unreadable
+        case text(lines: [String], lineEnding: String, byteOrderMark: Bool)
+
+        var lines: [String] {
+            if case .text(let lines, _, _) = self { lines } else { [] }
+        }
+
+        var description: String {
+            switch self {
+                case .absent: "absent"
+                case .unreadable: "unreadable"
+                case .text(let lines, let lineEnding, let byteOrderMark):
+                    ((byteOrderMark ? "\u{FEFF}" : "") + lines.joined(separator: lineEnding)).debugDescription
+            }
+        }
+    }
+
+    /// A pattern as a line of a file holds it, since a line break would end the line, and
+    /// short patterns that the paths often meet, so one file can undo another
+    static let line: Gen<String> = .oneOf(
+        Self.pattern.map { pattern in
+            String(String.UnicodeScalarView(pattern.unicodeScalars.map { CharacterSet.newlines.contains($0) ? "_" : $0 }))
+        },
+        .element(of: ["a", "!a", "b", "!b", "*", "!*", "a*", "!a*", "**/b", "!**/b", "*.", "!*."])
+    )
+
+    static let ignoreFile: Gen<IgnoreFile> = .oneOf(
+        .element(of: [.absent, .unreadable]),
         Hegel.zip(
-            Gen.array(of: Self.pattern, count: 0...4), Gen.element(of: ["\n", "\r\n", "\r"]),
-            Gen.bool(probability: 0.2)))
+            Gen.array(of: Self.line, count: 0...4), Gen.element(of: ["\n", "\r\n", "\r"]),
+            Gen.bool(probability: 0.2)
+        )
+        .map { IgnoreFile.text(lines: $0, lineEnding: $1, byteOrderMark: $2) }
+    )
+
+    /// A file with each of the other's lines negated, or a negation's `!` taken off
+    static func turnedAround(_ file: IgnoreFile) -> IgnoreFile {
+        guard case .text(let lines, let lineEnding, _) = file else {
+            return .absent
+        }
+        let turned = lines.map { $0.hasPrefix("!") ? String($0.dropFirst()) : "!" + $0 }
+        return .text(lines: turned, lineEnding: lineEnding, byteOrderMark: false)
+    }
 
     /// Loading reads the home `.filesignore`, then the left one, then the right one, each line
     /// a pattern, so a later file can re-include what an earlier one ignores. It lists the
-    /// files it read, in that order.
+    /// files it read, in that order, and skips a file that is not text.
     @Test(.hegel(testCases: 300))
     func loadingAppliesEachFileInOrder() async throws {
-        try await property(reaching: ["both files", "byte order mark", "ignored"]) { tc in
+        try await property(reaching: ["both files", "byte order mark", "ignored", "skipped a file", "order decided"]) { tc in
             let left = try tc.draw(Self.ignoreFile, named: "left")
-            let right = try tc.draw(Self.ignoreFile, named: "right")
-            let paths = try tc.draw(.array(of: Self.path, count: 1...6), named: "paths")
+            // Sometimes the right turns each of the left's lines around, so which file comes
+            // first decides
+            let right = try tc.draw(.oneOf(Self.ignoreFile, .just(Self.turnedAround(left))), named: "right")
+            let paths = try tc.draw(
+                .array(of: .oneOf(Self.path, .element(of: ["a", "b", "a/b", "b/a", "ab", "a."])), count: 1...6),
+                named: "paths")
             let isDirectory = try tc.draw(.bool(), named: "isDirectory")
             let leftDirectory = try TestHelpers.createTestDirectory(files: [:])
             let rightDirectory = try TestHelpers.createTestDirectory(files: [:])
@@ -387,26 +524,38 @@ struct IgnoreProperties {
             let homeLines = (try? String(contentsOfFile: home, encoding: .utf8))?.components(separatedBy: .newlines)
             if homeLines != nil { loaded.append(home) }
             for (file, directory) in [(left, leftDirectory), (right, rightDirectory)] {
-                if let (lines, lineEnding, byteOrderMark) = file {
-                    let url = URL(fileURLWithPath: directory.path(percentEncoded: false)).appendingPathComponent(".filesignore")
-                    try Data(((byteOrderMark ? "\u{FEFF}" : "") + lines.joined(separator: lineEnding)).utf8).write(to: url)
-                    loaded.append(url.path(percentEncoded: false))
+                let url = URL(fileURLWithPath: directory.path(percentEncoded: false)).appendingPathComponent(".filesignore")
+                switch file {
+                    case .absent:
+                        break
+                    case .unreadable:
+                        try Data([0x80, 0x81, 0xFE]).write(to: url)
+                    case .text(let lines, let lineEnding, let byteOrderMark):
+                        try Data(((byteOrderMark ? "\u{FEFF}" : "") + lines.joined(separator: lineEnding)).utf8).write(to: url)
+                        loaded.append(url.path(percentEncoded: false))
                 }
             }
 
             let ignore = await Ignore.load(
                 leftPath: leftDirectory.path(percentEncoded: false), rightPath: rightDirectory.path(percentEncoded: false))
-            let expected = Ignore(patterns: (homeLines ?? []) + (left?.0 ?? []) + (right?.0 ?? []))
+            let expected = Ignore(patterns: (homeLines ?? []) + left.lines + right.lines)
+            let reordered = Ignore(patterns: (homeLines ?? []) + right.lines + left.lines)
 
             for path in paths {
                 #expect(
                     ignore.shouldIgnore(path, isDirectory: isDirectory) == expected.shouldIgnore(path, isDirectory: isDirectory),
                     "\(path.debugDescription)")
                 if expected.shouldIgnore(path, isDirectory: isDirectory) { try tc.event("ignored") }
+                if expected.shouldIgnore(path, isDirectory: isDirectory) != reordered.shouldIgnore(path, isDirectory: isDirectory) {
+                    try tc.event("order decided")
+                }
             }
             #expect(ignore.loadedFiles == loaded)
-            if left != nil && right != nil { try tc.event("both files") }
-            if left?.2 == true || right?.2 == true { try tc.event("byte order mark") }
+            if case .text = left, case .text = right { try tc.event("both files") }
+            for file in [left, right] {
+                if case .text(_, _, true) = file { try tc.event("byte order mark") }
+                if case .unreadable = file { try tc.event("skipped a file") }
+            }
         }
     }
 
@@ -431,7 +580,7 @@ struct IgnoreProperties {
         }
 
         let patterns: [Pattern]
-        /// Ignored whatever the patterns say
+        /// Ignored whatever the patterns say, in any case
         let alwaysIgnored: [Pattern]
 
         init(patterns lines: [String]) {
@@ -439,16 +588,28 @@ struct IgnoreProperties {
             alwaysIgnored = [".filesignore", ".files", "*.files-tmp", "*.files-tmp.*"].compactMap(Self.pattern)
         }
 
+        static func isBlank(_ scalar: Unicode.Scalar) -> Bool {
+            CharacterSet.whitespaces.contains(scalar)
+        }
+
         static func pattern(_ line: String) -> Pattern? {
-            var text = Substring(line.trimmingCharacters(in: .whitespaces))
-            guard !text.isEmpty, !text.hasPrefix("#") else {
+            var text = Array(line.unicodeScalars)[...]
+            // Whitespace at the start goes. At the end it goes unless an odd number of
+            // backslashes come before it, which escape it.
+            while let first = text.first, isBlank(first) { text = text.dropFirst() }
+            while let last = text.last, isBlank(last),
+                text.dropLast().reversed().prefix(while: { $0 == "\\" }).count % 2 == 0
+            {
+                text = text.dropLast()
+            }
+            guard let first = text.first, first != "#" else {
                 return nil
             }
-            let isNegation = text.hasPrefix("!")
+            let isNegation = first == "!"
             if isNegation { text = text.dropFirst() }
-            let isDirectoryOnly = text.hasSuffix("/")
+            let isDirectoryOnly = text.last == "/"
             if isDirectoryOnly { text = text.dropLast() }
-            let isRooted = text.hasPrefix("/")
+            let isRooted = text.first == "/"
             if isRooted { text = text.dropFirst() }
 
             var tokens: [Token] = []
@@ -475,11 +636,11 @@ struct IgnoreProperties {
                         i += 1
                     case "\\":
                         if i + 1 < characters.count {
-                            tokens.append(.literal(Array(characters[i + 1].unicodeScalars)))
+                            tokens.append(.literal([characters[i + 1]]))
                         }
                         i += 2
                     default:
-                        tokens.append(.literal(Array(characters[i].unicodeScalars)))
+                        tokens.append(.literal([characters[i]]))
                         i += 1
                 }
             }
@@ -491,11 +652,26 @@ struct IgnoreProperties {
         /// true when ignored, false when a negation re-included it, nil when no pattern matched
         func ignores(_ path: String, isDirectory: Bool) -> Bool? {
             let scalars = Array(path.unicodeScalars)
-            if alwaysIgnored.contains(where: { matches($0, scalars, isDirectory: isDirectory) }) {
+            let folded = scalars.map(Self.fold)
+            if alwaysIgnored.contains(where: { matches(Self.folded($0), folded, isDirectory: isDirectory) }) {
                 return true
             }
             return patterns.last { matches($0, scalars, isDirectory: isDirectory) }
                 .map { !$0.isNegation }
+        }
+
+        /// A scalar with its case folded away, where that gives one scalar
+        static func fold(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
+            let folded = String(scalar).folding(options: .caseInsensitive, locale: nil).unicodeScalars
+            return folded.count == 1 ? folded.first! : scalar
+        }
+
+        static func folded(_ pattern: Pattern) -> Pattern {
+            Pattern(
+                isNegation: pattern.isNegation, isDirectoryOnly: pattern.isDirectoryOnly, isRooted: pattern.isRooted,
+                tokens: pattern.tokens.map { token in
+                    if case .literal(let scalars) = token { .literal(scalars.map(fold)) } else { token }
+                })
         }
 
         private func matches(_ pattern: Pattern, _ path: [Unicode.Scalar], isDirectory: Bool) -> Bool {

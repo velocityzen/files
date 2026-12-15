@@ -328,24 +328,37 @@ struct FileContentsProperties {
         return path
     }
 
-    /// Two files are equal exactly when their bytes are, whichever is compared first.
+    /// A path to the file, or to a symbolic link to it when `throughLink` is set
+    static func path(to file: String, throughLink: Bool) throws -> String {
+        guard throughLink else {
+            return file
+        }
+        let link = file + "-link"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: file)
+        return link
+    }
+
+    /// Two files are equal exactly when their bytes are, whichever is compared first, and
+    /// whether each is named directly or through a symbolic link, which is followed.
     @Test(.hegel(testCases: 150))
     func contentsAreEqualExactlyWhenTheBytesAre() throws {
-        try property(reaching: ["equal", "different", "past one chunk"]) { tc in
+        try property(reaching: ["equal", "different", "past one chunk", "through a link"]) { tc in
             let chunk = Self.comparisonChunk
             let left = try tc.draw(Self.contents(sizes: [0, 1, chunk - 1, chunk, chunk + 1, 2 * chunk]), named: "left")
             let change = try tc.draw(Self.change, named: "change")
             let right = change.apply(to: left)
+            let links = try tc.draw(.array(of: .bool(), count: 2...2), named: "links")
 
             let directory = try TestHelpers.createTestDirectory(files: [:])
             defer { try? TestHelpers.cleanupTestDirectory(directory) }
-            let leftPath = try Self.write(left, named: "left", in: directory)
-            let rightPath = try Self.write(right, named: "right", in: directory)
+            let leftPath = try Self.path(to: Self.write(left, named: "left", in: directory), throughLink: links[0])
+            let rightPath = try Self.path(to: Self.write(right, named: "right", in: directory), throughLink: links[1])
 
             #expect(fileContentsEqual(leftPath, rightPath) == .success(left == right))
             #expect(fileContentsEqual(rightPath, leftPath) == .success(left == right))
             try tc.event(left == right ? "equal" : "different")
             if left.count > chunk { try tc.event("past one chunk") }
+            if links.contains(true) { try tc.event("through a link") }
         }
     }
 
@@ -373,20 +386,55 @@ struct FileContentsProperties {
         }
     }
 
-    /// Copying onto a path that is taken fails and leaves what is there alone.
+    /// What can already be at a copy's destination
+    enum Taken: CaseIterable, Sendable {
+        case file, linkToFile, danglingLink, folder
+    }
+
+    /// Copying onto a path that is taken fails as already existing, and leaves what is there
+    /// alone: a file, a folder, or a symbolic link, dangling or not, whose target keeps its
+    /// bytes and a dangling one stays missing.
     @Test(.hegel(testCases: 100))
     func copiesNeverReplaceAFile() throws {
-        try property { tc in
+        try property(reaching: ["file", "linkToFile", "danglingLink", "folder"]) { tc in
             let source = try tc.draw(Self.contents(sizes: [0, 1, 100]), named: "source")
             let existing = try tc.draw(Self.contents(sizes: [0, 1, 100]), named: "existing")
+            let taken = try tc.draw(.element(of: Taken.allCases), named: "taken")
 
             let directory = try TestHelpers.createTestDirectory(files: [:])
             defer { try? TestHelpers.cleanupTestDirectory(directory) }
             let sourcePath = try Self.write(source, named: "source", in: directory)
-            let destination = try Self.write(existing, named: "copy", in: directory)
+            let destination = directory.appendingPathComponent("copy").path(percentEncoded: false)
+            let target = directory.appendingPathComponent("target").path(percentEncoded: false)
+            let manager = FileManager.default
+            switch taken {
+                case .file:
+                    try existing.write(to: URL(filePath: destination))
+                case .linkToFile:
+                    try existing.write(to: URL(filePath: target))
+                    try manager.createSymbolicLink(atPath: destination, withDestinationPath: target)
+                case .danglingLink:
+                    try manager.createSymbolicLink(atPath: destination, withDestinationPath: target)
+                case .folder:
+                    try manager.createDirectory(atPath: destination, withIntermediateDirectories: false)
+            }
 
-            #expect(throws: FileSystemError.self) { try copyFileContents(from: sourcePath, to: destination).get() }
-            #expect(try Data(contentsOf: URL(filePath: destination)) == existing)
+            let copied = copyFileContents(from: sourcePath, to: destination)
+
+            #expect(copied == .failure(FileSystemError(operation: .write, path: destination, reason: .alreadyExists)))
+            switch taken {
+                case .file:
+                    #expect(try Data(contentsOf: URL(filePath: destination)) == existing)
+                case .linkToFile:
+                    #expect(try manager.destinationOfSymbolicLink(atPath: destination) == target)
+                    #expect(try Data(contentsOf: URL(filePath: target)) == existing)
+                case .danglingLink:
+                    #expect(try manager.destinationOfSymbolicLink(atPath: destination) == target)
+                    #expect(!manager.fileExists(atPath: target))
+                case .folder:
+                    #expect(try manager.contentsOfDirectory(atPath: destination).isEmpty)
+            }
+            try tc.event("\(taken)")
         }
     }
 }

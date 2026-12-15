@@ -22,13 +22,14 @@ A fast and efficient command-line tool for comparing and synchronizing directori
 - **Dry-run mode** - Preview changes before applying them
 - **Safe operations** - Creates intermediate directories and validates paths. Sync refuses two directories when one is inside the other, and a copy never replaces a file or folder that it did not compare
 - **Names the volume treats as one** - On a case-insensitive volume, `photo.jpg` and `Photo.jpg` are one file. Sync updates it under its existing name. A mirror (`--deletions`) gives it the source's name: it deletes the file and copies it again
-- **Links and pipes left alone** - Symbolic links, named pipes and other items that are not files or folders are skipped on both sides, with everything at their paths on the other side. Sync and compare list each one as skipped
+- **Unicode forms** - A name such as `café` can be written with `é` as one character or as `e` and an accent. Sync and compare take the two forms as one name. They read and write each side's file by that side's own spelling, so a volume that keeps the forms apart, as Linux volumes usually do, gets no second file when each path uses one form throughout. A mirror keeps the destination's spelling
+- **Links and pipes left alone** - Symbolic links, named pipes and other items that are not files or folders are skipped on both sides, with everything at their paths on the other side, also under another spelling that the volume takes as the same name. Sync and compare list each one as skipped. A copy never follows or replaces a link, also a link to nothing
 
 ### Cue Sheet Splitting
 - **Lossless, bit-exact cuts** - Tracks keep the source format and bit depth
 - **FLAC, WAV, AIFF** natively through Core Audio; **APE and WavPack** through ffmpeg
 - **Tags from the cue sheet** - FLAC tracks get title, artist, album, track and disc numbers
-- **Legacy encodings** - Detects Windows-1251, Windows-1252, Shift JIS and others
+- **Legacy encodings** - On macOS, detects Windows-1251, Windows-1252, Shift JIS, Central European, Greek, Chinese, Korean and other code pages. A title of a letter or two can fit several code pages. For such a title, give `--encoding`
 
 ### Terminal Status
 - **Program Status Protocol (OSC 7501)** - Terminals that support it can show progress on the tab and notify when a long sync, copy or cut finishes
@@ -67,19 +68,14 @@ Patterns from all found files are merged together.
 - `/` at start - Pattern is relative to directory root
 - `/` at end - Pattern matches directories only (e.g. `node_modules/` ignores everything inside any `node_modules` folder)
 - `!` - Negates a pattern (includes files that were previously excluded). As in `.gitignore`, it can't re-include a file inside an ignored directory
+- `\` - Matches the next character literally, for example `\*`, `\?`, `\#` or `\!`
 - `#` - Comment line
 - Empty lines are ignored
+- Spaces and tabs at the start and end of a line are ignored. To match a name that ends in a space, escape the space: `name\ `
 
 ### Default Ignored Files
 
-By default, `.filesignore` and `.files` are always ignored and will not be copied during sync operations. This prevents configuration files from being propagated to destination directories. The hidden `.files-tmp` files that a copy builds before it moves them into place are ignored too, so one left by an interrupted run is never compared or synced.
-
-To explicitly include them in sync operations, add negation patterns:
-
-```
-!.filesignore
-!.files
-```
+`.filesignore` and `.files` are always ignored, in any case such as `.Files`, and are never copied to the destination. A source folder cannot sync its own settings into the destination, where the next run reads them. No negation pattern such as `!.files` includes them again. The hidden `.files-tmp` files that a copy builds before it moves them into place are ignored too, so one left by an interrupted run is never compared or synced.
 
 ### Example .filesignore
 
@@ -152,7 +148,7 @@ If the source `.files` contains any of them, they are ignored and a warning nami
 
 ### Format
 
-Simple `key = value` format, one per line. A comment starts with `#`, on its own line or after a value:
+Simple `key = value` format, one per line. A comment starts with `#`, on its own line or after a value. If a key appears more than once, its last valid value wins. A value that is not valid for its key sets nothing, so a misspelled `dryRun = ture` after `dryRun = true` keeps the preview:
 
 ```
 # Fuzzy matching settings
@@ -310,7 +306,9 @@ files sync <source-directory> <destination-directory> [options]
 - Copies files that exist only in source
 - Updates files that differ between source and destination
 - By default, does NOT delete files that exist only in destination
-- Use `--deletions` flag to delete extra files in destination (mirrors source exactly). It also removes the folders that these deletions leave empty.
+- Use `--deletions` flag to delete extra files in destination (mirrors source exactly). It also removes the folders that these deletions leave empty, and keeps the other empty folders.
+- A mirror gives the destination the source's names: for each fuzzy-matched pair, it deletes the destination's file and copies the source's file by the source's name. Deletions go first.
+- Sync copies files, not folders: a source folder that holds no file is not copied. A destination folder that holds no file, only empty folders or nothing, gives way to a source file at its path.
 
 **Two-way sync** (`--two-way`): Bidirectional synchronization
 - Copies files that exist only in either directory to the other
@@ -335,7 +333,7 @@ files cut <cue-file> [options]
 - FLAC, WAV and AIFF are cut with Core Audio and keep their format and bit depth (16, 20 or 24-bit).
 - APE and WavPack need [ffmpeg](https://ffmpeg.org) (`brew install ffmpeg`), which is found on `PATH`, `/opt/homebrew/bin` or `/usr/local/bin`. They are decoded once and written as FLAC.
 - FLAC tracks are tagged with `TITLE`, `ARTIST`, `ALBUM`, `ALBUMARTIST`, `COMPOSER`, `GENRE`, `DATE`, `ISRC`, `TRACKNUMBER`, `TRACKTOTAL`, `DISCNUMBER` and `DISCTOTAL` from the cue sheet, with 8 KB of padding after the tags so a tag editor can change them later without rewriting the audio. WAV and AIFF tracks are not tagged.
-- Tracks are named `NN - Title.ext`, or `NN - Performer - Title.ext` when a track's performer differs from the album's.
+- Tracks are named `NN - Title.ext`, or `NN - Performer - Title.ext` when a track's performer differs from the album's. A track with no title, or one of only spaces and dots, is named `NN - Track NN.ext`.
 
 How tracks are cut:
 
@@ -385,6 +383,7 @@ The `--match-precision` option enables fuzzy matching of filenames using Levensh
 - **One-to-one mapping**: Each right file can only match one left file
 - **Best pairs first**: the most similar pairs are matched first; ties go to files in the same folder, then to the alphabetically first path, so every run gives the same result
 - **Ignore patterns and `--no-recursive` apply** to the files considered for matching
+- **One-way sync** updates a changed pair by the source's name. It writes the source's file next to the destination's file, which stays as it is (see the example below). With `--deletions`, it deletes the destination's file of the pair and copies the source's file by its name, so the destination matches the source exactly
 - **Two-way sync** resolves a matched pair between its two actual files and overwrites the losing file in place, so each side keeps its own name
 
 ### Size Tolerance
@@ -523,7 +522,7 @@ Summary: 3 left-only, 2 right-only, 1 modified, 10 unchanged
 files /path/to/dir1 /path/to/dir2 --format json
 ```
 
-Status lines such as `Using config:` and `DRY RUN` go to stderr, so stdout holds only the JSON. `matches` maps each fuzzy-matched left file to the right file it was paired with (empty without `--match-precision`).
+Status lines such as `Using config:` and `DRY RUN` go to stderr, so stdout holds only the JSON. `matches` maps a left file to the right file it was paired with when their names differ: a fuzzy match, a name that differs only in case on a case-insensitive volume, or a name in another Unicode form. Each side's path is that side's own spelling.
 
 Output:
 ```json
