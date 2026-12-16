@@ -2053,8 +2053,12 @@ struct DirectorySyncProperties {
     }
 
     /// A reader that is cancelled, or stops reading and drops the stream, stops the sync
-    /// before its next operation: the one under way finishes, and no other starts. The trees
-    /// end as the operations reported so far left them, or with one more done.
+    /// before its next operation: the one under way finishes, and no other starts. The stream
+    /// buffers results that the reader has not read yet. A cancelled reader still reads
+    /// them, so the trees end as the operations it saw left them, or with one more done. A
+    /// reader that drops the stream drops them too, so the sync can be further along than
+    /// the reader saw: the trees end as a longer part of the plan left them, each operation
+    /// whole. `aReaderThatStopsStopsBeforeTheNextOperation` checks that a drop stops it.
     @Test(.hegel(testCases: 200))
     func aReaderThatStopsStopsTheSync() async throws {
         try await property(reaching: [
@@ -2092,10 +2096,8 @@ struct DirectorySyncProperties {
 
             let done = seen.operations.count
             #expect(seen.operations.map(\.relativePath) == plan.prefix(done).map(\.relativePath))
-            let states = [
-                Self.applying(plan.prefix(done), to: setup),
-                Self.applying(plan.prefix(done + 1), to: setup),
-            ]
+            let most = max(done, cancel ? done + 1 : plan.count)
+            let states = (done...most).map { Self.applying(plan.prefix($0), to: setup) }
             #expect(
                 states.contains { $0.left == after.left && $0.right == after.right }, "\(after)")
 
@@ -2106,10 +2108,11 @@ struct DirectorySyncProperties {
         }
     }
 
-    /// A sync whose reader is cancelled finishes the operation under way, so no file is left
-    /// half copied, and starts no other: it once copied every file.
-    @Test
-    func cancellingTheReaderStopsBeforeTheNextOperation() async throws {
+    /// A sync whose reader is cancelled, or breaks out of its loop and drops the stream,
+    /// finishes the operation under way, so no file is left half copied, and starts no
+    /// other: a cancelled one once copied every file.
+    @Test(arguments: [true, false])
+    func aReaderThatStopsStopsBeforeTheNextOperation(cancel: Bool) async throws {
         let left = try TestHelpers.createTestDirectory(files: [:])
         let right = try TestHelpers.createTestDirectory(files: [:])
         defer {
@@ -2129,7 +2132,11 @@ struct DirectorySyncProperties {
                 mode: .oneWay,
                 ignore: Ignore(patterns: []))
             {
-                withUnsafeCurrentTask { $0?.cancel() }
+                if cancel {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                } else {
+                    break
+                }
             }
         }
         await reader.value
