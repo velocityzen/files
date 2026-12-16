@@ -6,6 +6,9 @@ on:
   pull_request:
     types: [opened, reopened, synchronize]
 
+permissions:
+  contents: read
+
 jobs:
   compare:
     name: Compare Benchmarks
@@ -14,10 +17,11 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The commit to compare with is benchmarked too, so fetch history.
           fetch-depth: 0
+          persist-credentials: false
 
       # Same Xcode as tests.yml: Swift 6.3.3 and the macOS 26 SDK.
       - name: Select Xcode 26.6

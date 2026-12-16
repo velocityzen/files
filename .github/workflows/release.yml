@@ -5,14 +5,21 @@ on:
     tags:
       - "*"
 
+permissions: {}
+
 jobs:
   build-and-release:
     name: Build and Upload Release Assets
     runs-on: macos-26
+    # To create the release and upload its assets
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Get Version from Tag
         id: version
@@ -39,7 +46,9 @@ jobs:
           cd export
           tar -czf ../files.tar.gz files
 
-      - name: Release
-        uses: softprops/action-gh-release@v2
+      # gh release could do this, but the action also uploads to a release that exists
+      # already, as a rerun finds it
+      - name: Release # zizmor: ignore[superfluous-actions]
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: "./files.tar.gz"

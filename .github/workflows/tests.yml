@@ -6,15 +6,30 @@ on:
   pull_request:
     types: [opened, reopened, synchronize]
 
+permissions:
+  contents: read
+
 jobs:
+  # When a push or pull request changes .github, zizmor audits the workflows first, and a
+  # finding stops the tests before they run.
+  zizmor:
+    name: zizmor
+    uses: velocityzen/actions/.github/workflows/zizmor.yml@306cf89815ab5b567604004a6019536aec1059bc # v1.4.0
+
   test-macos:
     name: Run macOS Tests
+    needs: zizmor
     runs-on: macos-26
+    timeout-minutes: 30
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
+      # Xcode's Swift 6.3.3 is the oldest Swift the package supports. Linux tests the
+      # latest 6.4.
       - name: Select Xcode 26.6
         run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
 
@@ -22,39 +37,40 @@ jobs:
         run: swift --version
 
       - name: Build
-        run: swift build
+        run: swift build --build-tests
 
       - name: Run tests
-        run: swift test
+        id: tests
+        uses: velocityzen/actions/swift-test@306cf89815ab5b567604004a6019536aec1059bc # v1.4.0
 
       # A crashed test process shows only its signal, and with every test started at once
       # the log can't tell which one crashed; the runners keep no crash reports. Run one at
       # a time, the last test started before a crash is the one.
       - name: Rerun tests one at a time
-        if: failure()
-        run: swift test --no-parallel 2>&1 | tail -n 40
+        if: failure() && steps.tests.outcome == 'failure'
+        uses: velocityzen/actions/swift-test@306cf89815ab5b567604004a6019536aec1059bc # v1.4.0
+        with:
+          arguments: --no-parallel
 
   test-linux:
     name: Run Linux Tests
+    needs: zizmor
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Install Swift
-        run: |
-          curl -O https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz
-          tar zxf swiftly-$(uname -m).tar.gz
-          ./swiftly init --quiet-shell-followup
-          . "${SWIFTLY_HOME_DIR:-$HOME/.local/share/swiftly}/env.sh"
-          hash -r
-
-      - name: Swift version
-        run: swift --version
+      - name: Set up Swift
+        uses: velocityzen/actions/setup-swift@306cf89815ab5b567604004a6019536aec1059bc # v1.4.0
+        with:
+          swift-version: "6.4"
 
       - name: Build
-        run: swift build
+        run: swift build --build-tests
 
       - name: Run tests
-        run: swift test
+        uses: velocityzen/actions/swift-test@306cf89815ab5b567604004a6019536aec1059bc # v1.4.0
