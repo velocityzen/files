@@ -1525,13 +1525,13 @@ struct DirectorySyncProperties {
             if showMoreRight, case .oneWay(deletions: false) = mode {
                 let left = Trees.visible(setup.leftTree, recursive: recursive, ignore: ignore)
                 let right = Trees.visible(setup.rightTree, recursive: recursive, ignore: ignore)
-                let folders = Set(left.keys.map { ($0 as NSString).deletingLastPathComponent })
+                let folders = Set(left.keys.map { $0.parentPath })
                 let leaves = folders.filter { folder in
                     !folder.isEmpty && !folders.contains { $0.hasPrefix(folder + "/") }
                 }
                 shown = Set(
                     right.keys.filter {
-                        leaves.contains(($0 as NSString).deletingLastPathComponent)
+                        leaves.contains($0.parentPath)
                             && left[$0] == nil
                     })
             }
@@ -2381,7 +2381,7 @@ struct DirectorySyncProperties {
                     case .dotDot: reached + "/../" + (reached as NSString).lastPathComponent
                     case .otherCase:
                         throughLink
-                            ? (reached as NSString).deletingLastPathComponent + "/"
+                            ? reached.parentPath + "/"
                                 + (reached as NSString).lastPathComponent.uppercased()
                             : (outerDirectory.deletingLastPathComponent().path(
                                 percentEncoded: false) as NSString)

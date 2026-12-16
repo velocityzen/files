@@ -961,6 +961,27 @@ struct CueSheetParsingProperties {
         }
     }
 
+    /// The text in an encoding, or nil if the encoding can't hold it. A legacy code page gets
+    /// one scalar at a time: Foundation on Linux hangs or traps on a character followed by a
+    /// zero-width joiner, and turns a joiner alone into no bytes, though no code page holds one.
+    static func encoded(_ text: String, _ encoding: String.Encoding) -> Data? {
+        guard ![.utf8, .utf16].contains(encoding) else {
+            return text.data(using: encoding, allowLossyConversion: false)
+        }
+        var data = Data()
+        for scalar in text.unicodeScalars {
+            guard
+                let bytes = String(Character(scalar)).data(
+                    using: encoding, allowLossyConversion: false),
+                !bytes.isEmpty
+            else {
+                return nil
+            }
+            data.append(bytes)
+        }
+        return data
+    }
+
     /// A sheet saved in an encoding, as a file, and the encoding it was saved in. Most of its
     /// values are in the encoding's script; with `anyText`, some are anything, which the
     /// encoding may not hold. Text it can't hold is saved as UTF-8.
@@ -975,9 +996,7 @@ struct CueSheetParsingProperties {
         let spelling = try tc.draw(Self.spelling, named: "spelling")
         let text = Self.text(Self.lines(sheet, spelling), spelling)
         let (data, encoding) =
-            text.data(using: wanted, allowLossyConversion: false).map { ($0, wanted) } ?? (
-                Data(text.utf8), .utf8
-            )
+            Self.encoded(text, wanted).map { ($0, wanted) } ?? (Data(text.utf8), .utf8)
         let path = TestHelpers.temporaryDirectory
             .appendingPathComponent("sheet-\(UUID().uuidString).cue").path(percentEncoded: false)
         try data.write(to: URL(fileURLWithPath: path))

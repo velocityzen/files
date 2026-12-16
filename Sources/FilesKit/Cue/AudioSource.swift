@@ -45,7 +45,7 @@ struct AudioSource: Sendable, Equatable {
     private static func candidates(for name: String, cuePath: String, isOnlyFile: Bool)
         -> (exact: [String], renamed: some Sequence<String>)
     {
-        let directory = (cuePath as NSString).deletingLastPathComponent
+        let directory = cuePath.parentPath
         let name = name.replacing("\\", with: "/")
         let named =
             (name.hasPrefix("/") ? [] : [name]) + [(name as NSString).lastPathComponent]

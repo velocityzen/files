@@ -1592,7 +1592,7 @@ struct DirectoryDifferenceProperties {
 
     /// The leaf folders of these files: the folders that hold some of them and no folder
     static func leafFolders(_ files: some Collection<String>) -> Set<String> {
-        let folders = Set(files.map { ($0 as NSString).deletingLastPathComponent })
+        let folders = Set(files.map { $0.parentPath })
         return folders.filter { folder in
             !folder.isEmpty && !folders.contains { $0.hasPrefix(folder + "/") }
         }
@@ -1600,7 +1600,7 @@ struct DirectoryDifferenceProperties {
 
     /// Whether a right path is in one of the left's leaf folders, as the volume names them
     static func inLeafFolders(_ path: String, _ leaves: Set<String>) -> Bool {
-        let folder = (path as NSString).deletingLastPathComponent
+        let folder = path.parentPath
         return leaves.contains { Trees.sameOnVolume($0, folder) }
     }
 
@@ -1647,7 +1647,8 @@ struct DirectoryDifferenceProperties {
                     "concurrentReads": 1, "recursive": true, "ignore": ["a/"],
                 ],
             ],
-            reaching: ["found right-only files in leaf folders", "paired names"]
+            reaching: ["found right-only files in leaf folders"]
+                + (Trees.takesNamesAsOne ? ["paired names"] : [])
         ) { tc in
             let clashes = try tc.draw(.bool(probability: 0.75), named: "clashes")
             let trees = try tc.draw(Trees.pair(clashes: clashes), named: "trees")
@@ -1833,7 +1834,7 @@ struct DirectoryDifferenceProperties {
         var right: [(String, String)] = []
         for (path, content) in left.sorted(by: { $0.key < $1.key })
         where try tc.draw(.bool(probability: 0.75)) {
-            let folder = (path as NSString).deletingLastPathComponent
+            let folder = path.parentPath
             let name = try tc.draw(
                 .element(of: [
                     "track01.flac", "track02.flac", "track_01.flac", "track1.flac", "song.flac",
@@ -1879,7 +1880,8 @@ struct DirectoryDifferenceProperties {
                     "mode": IncludeOnlyInRight.leafFoldersOnly,
                 ]
             ],
-            reaching: ["paired", "paired across folders", "paired names the volume takes as one"]
+            reaching: ["paired", "paired across folders"]
+                + (Trees.takesNamesAsOne ? ["paired names the volume takes as one"] : [])
         ) { tc in
             let trees = try tc.draw(Self.fuzzyTrees, named: "trees")
             let precision = try tc.draw(Self.matchPrecision, named: "matchPrecision")
@@ -1919,8 +1921,7 @@ struct DirectoryDifferenceProperties {
                     stringSimilarity(Array(Self.name(leftFile)), Array(Self.name(rightFile)))
                         >= precision)
                 if Self.name(leftFile) != leftFile || Self.name(rightFile) != rightFile,
-                    (leftFile as NSString).deletingLastPathComponent
-                        != (rightFile as NSString).deletingLastPathComponent
+                    leftFile.parentPath != rightFile.parentPath
                 {
                     try tc.event("paired across folders")
                 }

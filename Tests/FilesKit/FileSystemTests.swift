@@ -229,7 +229,7 @@ struct FileSystemTests {
         func name(nextTo destination: String) throws -> String {
             let withTemporaryFile = temporaryFile(nextTo: "\(directory)/\(destination)")
             let path = try withTemporaryFile { .success($0) }.get()
-            #expect((path as NSString).deletingLastPathComponent == directory)
+            #expect(path.parentPath == directory)
             return (path as NSString).lastPathComponent
         }
 
@@ -246,6 +246,21 @@ struct FileSystemTests {
         let longExtension = try name(nextTo: "a." + String(repeating: "x", count: 250))
         #expect(longExtension.hasSuffix(temporaryFileMarker))
         #expect(longExtension.utf8.count <= Int(NAME_MAX))
+    }
+
+    /// Foundation on Linux traps on a one-character path, so these run there too
+    @Test(
+        "A path's parent is what NSString gives, a one-character path included",
+        arguments: [
+            ("", ""), ("/", "/"), ("//", "/"), ("a", ""), ("a/", ""), ("a//", ""), ("é", ""),
+            ("e\u{301}", ""), ("ab", ""), ("/a", "/"), ("a/b", "a"), ("a/b/", "a"),
+            ("/a/b", "/a"), ("x.txt/b", "x.txt"), ("a//b", "a"),
+        ])
+    func parentPaths(path: String, parent: String) {
+        #expect(path.parentPath == parent)
+        #if canImport(Darwin)
+        #expect((path as NSString).deletingLastPathComponent == parent)
+        #endif
     }
 
     private func path(_ directory: URL, _ name: String) -> String {

@@ -428,7 +428,7 @@ func createDirectory(at path: String) -> Result<Void, FileSystemError> {
         case EEXIST:
             return existingDirectory(at: path)
         case ENOENT:
-            let parent = (path as NSString).deletingLastPathComponent
+            let parent = path.parentPath
             guard !parent.isEmpty, parent != path else {
                 return .failure(posixFailure(.createDirectory, path: path))
             }

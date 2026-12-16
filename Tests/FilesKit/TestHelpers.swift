@@ -229,7 +229,7 @@ enum Trees {
             .appendingPathComponent("case-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        FileManager.default.createFile(
+        _ = FileManager.default.createFile(
             atPath: directory.appendingPathComponent("a").path(percentEncoded: false), contents: nil
         )
         return FileManager.default.fileExists(
@@ -243,11 +243,17 @@ enum Trees {
             .appendingPathComponent("forms-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        FileManager.default.createFile(
+        _ = FileManager.default.createFile(
             atPath: directory.appendingPathComponent("\u{E9}").path(percentEncoded: false),
             contents: nil)
         return access(directory.path(percentEncoded: false) + "/e\u{301}", F_OK) == 0
     }()
+
+    /// Whether the volume takes some names that differ as one, by case or by Unicode form.
+    /// Only there can a comparison pair two such names.
+    static var takesNamesAsOne: Bool {
+        caseInsensitive || normalizationInsensitive
+    }
 
     /// The name sync knows a path by: one name for both Unicode forms, as Swift strings
     /// compare, and for both cases on a volume that ignores case
@@ -402,7 +408,7 @@ enum Trees {
             }
             rightEntries += try tc.draw(.array(of: Hegel.zip(path, content), count: 0...4))
             // Files of the right's own next to the left's, as in a folder both sides share
-            let folders = Set(left.keys.map { ($0 as NSString).deletingLastPathComponent })
+            let folders = Set(left.keys.map { $0.parentPath })
                 .filter { !$0.isEmpty }.sorted()
             if !folders.isEmpty {
                 let sibling = Hegel.zip(Gen.element(of: folders), Gen.element(of: names)).map {
