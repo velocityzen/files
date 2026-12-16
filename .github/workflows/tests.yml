@@ -14,7 +14,7 @@ jobs:
   # finding stops the tests before they run.
   zizmor:
     name: zizmor
-    uses: velocityzen/actions/.github/workflows/zizmor.yml@306cf89815ab5b567604004a6019536aec1059bc # v1.4.0
+    uses: velocityzen/actions/.github/workflows/zizmor.yml@2c9692c9cc281d73291483a8af2f604a2e28e5f3 # v1.5.0
 
   test-macos:
     name: Run macOS Tests
@@ -41,14 +41,14 @@ jobs:
 
       - name: Run tests
         id: tests
-        uses: velocityzen/actions/swift-test@306cf89815ab5b567604004a6019536aec1059bc # v1.4.0
+        uses: velocityzen/actions/swift-test@2c9692c9cc281d73291483a8af2f604a2e28e5f3 # v1.5.0
 
       # A crashed test process shows only its signal, and with every test started at once
       # the log can't tell which one crashed; the runners keep no crash reports. Run one at
       # a time, the last test started before a crash is the one.
       - name: Rerun tests one at a time
         if: failure() && steps.tests.outcome == 'failure'
-        uses: velocityzen/actions/swift-test@306cf89815ab5b567604004a6019536aec1059bc # v1.4.0
+        uses: velocityzen/actions/swift-test@2c9692c9cc281d73291483a8af2f604a2e28e5f3 # v1.5.0
         with:
           arguments: --no-parallel
 
@@ -65,7 +65,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Swift
-        uses: velocityzen/actions/setup-swift@306cf89815ab5b567604004a6019536aec1059bc # v1.4.0
+        uses: velocityzen/actions/setup-swift@2c9692c9cc281d73291483a8af2f604a2e28e5f3 # v1.5.0
         with:
           swift-version: "6.4"
 
@@ -73,4 +73,4 @@ jobs:
         run: swift build --build-tests
 
       - name: Run tests
-        uses: velocityzen/actions/swift-test@306cf89815ab5b567604004a6019536aec1059bc # v1.4.0
+        uses: velocityzen/actions/swift-test@2c9692c9cc281d73291483a8af2f604a2e28e5f3 # v1.5.0

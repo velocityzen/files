@@ -11,19 +11,18 @@ jobs:
   build-and-release:
     name: Build and Upload Release Assets
     runs-on: macos-26
-    # To create the release and upload its assets
     permissions:
+      # To create the release and upload its files
       contents: write
+      # To attest the files' build provenance
+      id-token: write
+      attestations: write
 
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Get Version from Tag
-        id: version
-        run: echo "tag=${GITHUB_REF#refs/*/}" >> $GITHUB_OUTPUT
 
       - name: Select Xcode
         run: |
@@ -46,9 +45,15 @@ jobs:
           cd export
           tar -czf ../files.tar.gz files
 
-      # gh release could do this, but the action also uploads to a release that exists
-      # already, as a rerun finds it
-      - name: Release # zizmor: ignore[superfluous-actions]
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+      # Puts files.tar.gz.sha256 beside the archive and attests the archive's build
+      # provenance. A new release gets the notes GitHub writes. A release made by hand
+      # first, with its own notes, gets the files added to it.
+      - name: Release
+        uses: velocityzen/actions/github-release@2c9692c9cc281d73291483a8af2f604a2e28e5f3 # v1.5.0
         with:
-          files: "./files.tar.gz"
+          tag: ${{ github.ref_name }}
+          files: files.tar.gz
+          notes-file: ""
+          existing: upload
+          checksums: "true"
+          attest: "true"
