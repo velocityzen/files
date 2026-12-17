@@ -346,7 +346,7 @@ private func fuzzyComparison(
     let unmatchedLeft = filesLeft.subtracting(filesRight).subtracting(pairs.keys)
     let unmatchedRight = filesRight.subtracting(filesLeft).subtracting(pairs.values)
 
-    let fuzzyMatches = findFuzzyMatches(
+    let fuzzyMatches = await findFuzzyMatches(
         leftFiles: unmatchedLeft,
         rightFiles: unmatchedRight,
         threshold: matchPrecision
@@ -604,7 +604,7 @@ private func leafFoldersComparison(
 
     // With fuzzy matching, the files with no namesake are paired with the right files in the
     // leaf folders
-    let fuzzyMatches = findFuzzyMatches(
+    let fuzzyMatches = await findFuzzyMatches(
         leftFiles: unmatchedLeft,
         rightFiles: unmatchedRight,
         threshold: matchPrecision
@@ -1205,31 +1205,41 @@ private func getFileStatus(in diff: DirectoryDifference, file: String) -> String
 ///   - leftFiles: Files from the left directory
 ///   - rightFiles: Files from the right directory
 ///   - threshold: Minimum similarity threshold (0.0 to 1.0)
+///   - pairsPerTask: About how many pairs of names one task compares. Every left name is
+///     compared with every right name, so many names are split across tasks that run at
+///     once, and few are compared in one.
 /// - Returns: A dictionary mapping left files to their best matching right files
 ///
 /// Every pair above the threshold is scored first, then pairs are assigned best-first,
-/// so the result never depends on Set iteration order. Ties prefer files in the same
-/// directory, then the alphabetically first paths.
+/// so the result never depends on Set iteration order or on how the work was split. Ties
+/// prefer files in the same directory, then the alphabetically first paths.
 internal func findFuzzyMatches(
     leftFiles: Set<String>,
     rightFiles: Set<String>,
-    threshold: Double
-) -> [String: String] {
-    let left = leftFiles.sorted().map(splitPath)
-    let right = rightFiles.sorted().map(splitPath)
+    threshold: Double,
+    pairsPerTask: Int = 20_000
+) async -> [String: String] {
+    guard !leftFiles.isEmpty, !rightFiles.isEmpty else {
+        return [:]
+    }
+    let names = FuzzyNames(
+        left: leftFiles.sorted(), right: rightFiles.sorted(), threshold: threshold)
 
-    var candidates: [(left: Int, right: Int, similarity: Double, sameDirectory: Bool)] = []
-    for (leftIndex, leftFile) in left.enumerated() {
-        for (rightIndex, rightFile) in right.enumerated()
-        where maximumSimilarity(leftFile.name.count, rightFile.name.count) >= threshold {
-            let similarity = stringSimilarity(leftFile.name, rightFile.name)
-            if similarity >= threshold {
-                candidates.append(
-                    (
-                        leftIndex, rightIndex, similarity,
-                        leftFile.directory == rightFile.directory
-                    ))
+    let rowsPerTask = max(1, pairsPerTask / names.rightCount)
+    var candidates: [FuzzyCandidate]
+    if rowsPerTask >= names.leftCount {
+        candidates = names.candidates(forLeft: 0..<names.leftCount)
+    } else {
+        candidates = await withTaskGroup(of: [FuzzyCandidate].self) { group in
+            for start in stride(from: 0, to: names.leftCount, by: rowsPerTask) {
+                let rows = start..<min(start + rowsPerTask, names.leftCount)
+                group.addTask { names.candidates(forLeft: rows) }
             }
+            var all: [FuzzyCandidate] = []
+            for await part in group {
+                all += part
+            }
+            return all
         }
     }
 
@@ -1244,23 +1254,143 @@ internal func findFuzzyMatches(
     var matches: [String: String] = [:]
     var usedRight = Set<Int>()
     for candidate in candidates
-    where matches[left[candidate.left].path] == nil && !usedRight.contains(candidate.right) {
-        matches[left[candidate.left].path] = right[candidate.right].path
+    where matches[names.paths[candidate.left]] == nil && !usedRight.contains(candidate.right) {
+        matches[names.paths[candidate.left]] = names.paths[candidate.right]
         usedRight.insert(candidate.right)
     }
 
     return matches
 }
 
-/// Splits a relative path into its directory and the characters of its file name, which are
-/// compared with every other name. It splits at the last "/" scalar, as the file system does:
-/// a name that starts with a combining mark joins that slash into one `Character`.
-private func splitPath(_ path: String) -> (path: String, directory: Substring, name: [Character]) {
-    let scalars = path.unicodeScalars
-    guard let slash = scalars.lastIndex(of: "/") else {
-        return (path, "", Array(path))
+/// A pair of names at least as alike as the threshold, by their indices in `FuzzyNames`
+private struct FuzzyCandidate: Sendable {
+    let left: Int
+    let right: Int
+    let similarity: Double
+    let sameDirectory: Bool
+}
+
+/// The paths fuzzy matching pairs up, the sorted left ones and then the sorted right ones,
+/// with the file name of each as a run of `codes`: its characters as numbers, one for each
+/// distinct `Character`, as numbers compare faster. Every left name is compared with every
+/// right name, so the comparison reads them where they are and copies none.
+private struct FuzzyNames: Sendable {
+    let paths: [String]
+    let directories: [Substring]
+    let starts: [Int]
+    let lengths: [Int]
+    let codes: [Int32]
+    /// Each name's characters counted, which rules out most pairs before their distance
+    let counts: [CharacterCounts]
+    let leftCount: Int
+    var rightCount: Int { paths.count - leftCount }
+    /// The edit limit for each length of the longer name in a pair
+    let limits: [Int]
+    /// The right names' indices, shortest name first, and the run of them each length has
+    let rightByLength: [Int]
+    let lengthRuns: [(length: Int, range: Range<Int>)]
+
+    /// Splits each path at its last "/" scalar, as the file system does: a name that starts
+    /// with a combining mark joins that slash into one `Character`. Characters that are equal
+    /// get the same number.
+    init(left: [String], right: [String], threshold: Double) {
+        paths = left + right
+        leftCount = left.count
+        var directories: [Substring] = []
+        var starts: [Int] = []
+        var lengths: [Int] = []
+        var codes: [Int32] = []
+        var numbers: [Character: Int32] = [:]
+        for path in paths {
+            let scalars = path.unicodeScalars
+            let name: String
+            if let slash = scalars.lastIndex(of: "/") {
+                directories.append(Substring(scalars[..<slash]))
+                name = String(scalars[scalars.index(after: slash)...])
+            } else {
+                directories.append("")
+                name = path
+            }
+            starts.append(codes.count)
+            for character in name {
+                if let number = numbers[character] {
+                    codes.append(number)
+                } else {
+                    let number = Int32(numbers.count)
+                    numbers[character] = number
+                    codes.append(number)
+                }
+            }
+            lengths.append(codes.count - starts[starts.count - 1])
+        }
+        self.directories = directories
+        self.starts = starts
+        self.lengths = lengths
+        self.codes = codes
+        counts = zip(starts, lengths).map { start, length in
+            CharacterCounts(codes[start..<start + length])
+        }
+        limits = editLimits(upTo: lengths.max() ?? 0, threshold: threshold)
+
+        let byLength = (left.count..<paths.count).sorted { lengths[$0] < lengths[$1] }
+        var runs: [(length: Int, range: Range<Int>)] = []
+        var runStart = 0
+        for position in byLength.indices
+        where position == byLength.count - 1
+            || lengths[byLength[position]] != lengths[byLength[position + 1]]
+        {
+            runs.append((lengths[byLength[position]], runStart..<position + 1))
+            runStart = position + 1
+        }
+        rightByLength = byLength
+        lengthRuns = runs
     }
-    return (
-        path, Substring(scalars[..<slash]), Array(String(scalars[scalars.index(after: slash)...]))
-    )
+
+    /// The pairs of these left names with every right name that are alike enough. A run of
+    /// right names whose length alone puts them past the limit is skipped without comparing,
+    /// and so is a name with more characters the other lacks than the limit allows.
+    func candidates(forLeft rows: Range<Int>) -> [FuzzyCandidate] {
+        var found: [FuzzyCandidate] = []
+        // One cell more than the longest name has characters
+        var row = [Int](repeating: 0, count: limits.count)
+        codes.withUnsafeBufferPointer { codes in
+            row.withUnsafeMutableBufferPointer { row in
+                for leftIndex in rows {
+                    let leftLength = lengths[leftIndex]
+                    let leftCounts = counts[leftIndex]
+                    let leftName = UnsafeBufferPointer(
+                        rebasing: codes[starts[leftIndex]..<starts[leftIndex] + leftLength])
+                    for run in lengthRuns {
+                        let longer = max(leftLength, run.length)
+                        let limit = limits[longer]
+                        guard limit >= 0, abs(leftLength - run.length) <= limit else {
+                            continue
+                        }
+                        for position in run.range {
+                            let rightIndex = rightByLength[position]
+                            guard leftCounts.fewestEdits(to: counts[rightIndex]) <= limit else {
+                                continue
+                            }
+                            let rightName = UnsafeBufferPointer(
+                                rebasing: codes[
+                                    starts[rightIndex]..<starts[rightIndex] + run.length])
+                            guard
+                                let distance = levenshteinDistance(
+                                    leftName, rightName, limit: limit, row: row)
+                            else {
+                                continue
+                            }
+                            found.append(
+                                FuzzyCandidate(
+                                    left: leftIndex, right: rightIndex,
+                                    similarity: similarity(distance: distance, maxLength: longer),
+                                    sameDirectory: directories[leftIndex] == directories[rightIndex]
+                                ))
+                        }
+                    }
+                }
+            }
+        }
+        return found
+    }
 }

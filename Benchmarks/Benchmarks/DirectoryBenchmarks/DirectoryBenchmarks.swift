@@ -18,6 +18,15 @@ let benchmarks: @Sendable () -> Void = {
                 left: fixture.left, right: fixture.right, ignore: Ignore(), matchPrecision: 0.8)
         }
 
+        // No name is on both sides, so every left name is compared with every right name
+        onDirectories(
+            "directoryDifference fuzzy 0.8, every name differs", files: count,
+            everyNameDiffers: true
+        ) { fixture in
+            await directoryDifference(
+                left: fixture.left, right: fixture.right, ignore: Ignore(), matchPrecision: 0.8)
+        }
+
         // A dry run plans the operations without copying anything, so it measures the
         // comparison plus planning
         onDirectories("directorySync one-way dry run", files: count) { fixture in
@@ -44,9 +53,10 @@ let benchmarks: @Sendable () -> Void = {
 func onDirectories<Result>(
     _ name: String,
     files count: Int,
+    everyNameDiffers: Bool = false,
     _ body: @escaping (DirectoryFixture) async -> Result
 ) {
-    let fixture = DirectoryFixture(count: count)
+    let fixture = DirectoryFixture(count: count, everyNameDiffers: everyNameDiffers)
     Benchmark(name, configuration: .files(["n": "\(count)"])) { benchmark in
         for _ in benchmark.scaledIterations {
             blackHole(await body(fixture))

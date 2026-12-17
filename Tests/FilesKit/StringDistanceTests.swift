@@ -163,11 +163,11 @@ struct StringDistanceTests {
 struct FuzzyMatchingTests {
 
     @Test("No matches when threshold is too high")
-    func testNoMatchesHighThreshold() {
+    func testNoMatchesHighThreshold() async {
         let leftFiles: Set<String> = ["file1.txt", "file2.txt"]
         let rightFiles: Set<String> = ["completely_different.txt", "another.txt"]
 
-        let matches = findFuzzyMatches(
+        let matches = await findFuzzyMatches(
             leftFiles: leftFiles,
             rightFiles: rightFiles,
             threshold: 0.9
@@ -177,11 +177,11 @@ struct FuzzyMatchingTests {
     }
 
     @Test("Exact matches with threshold 1.0")
-    func testExactMatches() {
+    func testExactMatches() async {
         let leftFiles: Set<String> = ["file1.txt", "file2.txt"]
         let rightFiles: Set<String> = ["file1.txt", "file2.txt", "file3.txt"]
 
-        let matches = findFuzzyMatches(
+        let matches = await findFuzzyMatches(
             leftFiles: leftFiles,
             rightFiles: rightFiles,
             threshold: 1.0
@@ -193,11 +193,11 @@ struct FuzzyMatchingTests {
     }
 
     @Test("Fuzzy matches with typos")
-    func testFuzzyMatchesTypos() {
+    func testFuzzyMatchesTypos() async {
         let leftFiles: Set<String> = ["report.txt", "document.txt"]
         let rightFiles: Set<String> = ["reprot.txt", "documnet.txt"]
 
-        let matches = findFuzzyMatches(
+        let matches = await findFuzzyMatches(
             leftFiles: leftFiles,
             rightFiles: rightFiles,
             threshold: 0.8
@@ -209,11 +209,11 @@ struct FuzzyMatchingTests {
     }
 
     @Test("Best match is selected when multiple candidates exist")
-    func testBestMatchSelection() {
+    func testBestMatchSelection() async {
         let leftFiles: Set<String> = ["test.txt"]
         let rightFiles: Set<String> = ["test1.txt", "test.txt", "testing.txt"]
 
-        let matches = findFuzzyMatches(
+        let matches = await findFuzzyMatches(
             leftFiles: leftFiles,
             rightFiles: rightFiles,
             threshold: 0.8
@@ -225,11 +225,11 @@ struct FuzzyMatchingTests {
     }
 
     @Test("Each right file can only match once")
-    func testOneToOneMatching() {
+    func testOneToOneMatching() async {
         let leftFiles: Set<String> = ["file1.txt", "file2.txt"]
         let rightFiles: Set<String> = ["file1.txt"]
 
-        let matches = findFuzzyMatches(
+        let matches = await findFuzzyMatches(
             leftFiles: leftFiles,
             rightFiles: rightFiles,
             threshold: 0.8
@@ -241,11 +241,11 @@ struct FuzzyMatchingTests {
     }
 
     @Test("Matches are based on filename only, not full path")
-    func testFilenameOnlyMatching() {
+    func testFilenameOnlyMatching() async {
         let leftFiles: Set<String> = ["dir1/file.txt", "dir2/document.txt"]
         let rightFiles: Set<String> = ["otherdir/file.txt", "anotherdir/document.txt"]
 
-        let matches = findFuzzyMatches(
+        let matches = await findFuzzyMatches(
             leftFiles: leftFiles,
             rightFiles: rightFiles,
             threshold: 1.0
@@ -258,12 +258,12 @@ struct FuzzyMatchingTests {
     }
 
     @Test("Lower threshold allows more fuzzy matches")
-    func testThresholdEffect() {
+    func testThresholdEffect() async {
         let leftFiles: Set<String> = ["file_abc.txt"]
         let rightFiles: Set<String> = ["file_xyz.txt"]
 
         // High threshold - no match
-        let strictMatches = findFuzzyMatches(
+        let strictMatches = await findFuzzyMatches(
             leftFiles: leftFiles,
             rightFiles: rightFiles,
             threshold: 0.9
@@ -271,7 +271,7 @@ struct FuzzyMatchingTests {
         #expect(strictMatches.isEmpty)
 
         // Lower threshold - might match
-        let lenientMatches = findFuzzyMatches(
+        let lenientMatches = await findFuzzyMatches(
             leftFiles: leftFiles,
             rightFiles: rightFiles,
             threshold: 0.5
@@ -280,21 +280,24 @@ struct FuzzyMatchingTests {
     }
 
     @Test("Empty sets return empty matches")
-    func testEmptySets() {
+    func testEmptySets() async {
         let emptyLeft: Set<String> = []
         let emptyRight: Set<String> = []
         let someFiles: Set<String> = ["file.txt"]
 
         #expect(
-            findFuzzyMatches(leftFiles: emptyLeft, rightFiles: emptyRight, threshold: 0.8).isEmpty)
+            await findFuzzyMatches(leftFiles: emptyLeft, rightFiles: emptyRight, threshold: 0.8)
+                .isEmpty)
         #expect(
-            findFuzzyMatches(leftFiles: emptyLeft, rightFiles: someFiles, threshold: 0.8).isEmpty)
+            await findFuzzyMatches(leftFiles: emptyLeft, rightFiles: someFiles, threshold: 0.8)
+                .isEmpty)
         #expect(
-            findFuzzyMatches(leftFiles: someFiles, rightFiles: emptyRight, threshold: 0.8).isEmpty)
+            await findFuzzyMatches(leftFiles: someFiles, rightFiles: emptyRight, threshold: 0.8)
+                .isEmpty)
     }
 
     @Test("Complex path matching")
-    func testComplexPaths() {
+    func testComplexPaths() async {
         let leftFiles: Set<String> = [
             "src/components/Header.tsx",
             "src/components/Footer.tsx",
@@ -304,7 +307,7 @@ struct FuzzyMatchingTests {
             "src/components/Footer.tsx",
         ]
 
-        let matches = findFuzzyMatches(
+        let matches = await findFuzzyMatches(
             leftFiles: leftFiles,
             rightFiles: rightFiles,
             threshold: 0.8
@@ -316,12 +319,12 @@ struct FuzzyMatchingTests {
     }
 
     @Test("Greedy algorithm behavior")
-    func testGreedyMatching() {
+    func testGreedyMatching() async {
         // Tests that the algorithm greedily matches as it iterates
         let leftFiles: Set<String> = ["aaa.txt", "aab.txt"]
         let rightFiles: Set<String> = ["aaa.txt"]
 
-        let matches = findFuzzyMatches(
+        let matches = await findFuzzyMatches(
             leftFiles: leftFiles,
             rightFiles: rightFiles,
             threshold: 0.9
@@ -429,31 +432,6 @@ struct StringDistanceProperties {
         }
     }
 
-    /// `maximumSimilarity` of two lengths is the most two strings of those lengths can be
-    /// alike: no pair exceeds it, which fuzzy matching relies on to skip pairs without
-    /// computing their distance, and a string and one that extends it reach it exactly, so
-    /// the skip never passes over a pair it could have kept.
-    @Test(.hegel(testCases: 1_000))
-    func maximumSimilarityIsTheLeastUpperBound() throws {
-        try property(reaching: ["reached the bound"]) { tc in
-            let a = try tc.draw(Self.text, named: "a")
-            let b = try tc.draw(Self.text, named: "b")
-            let (left, right) = (Array(a), Array(b))
-
-            #expect(stringSimilarity(left, right) <= maximumSimilarity(left.count, right.count))
-            #expect(
-                maximumSimilarity(left.count, right.count)
-                    == maximumSimilarity(right.count, left.count))
-            let extended = left + right
-            #expect(
-                stringSimilarity(left, extended) == maximumSimilarity(left.count, extended.count),
-                "\(left) and \(extended)")
-            if stringSimilarity(left, right) == maximumSimilarity(left.count, right.count) {
-                try tc.event("reached the bound")
-            }
-        }
-    }
-
     /// A pair exactly as alike as a threshold written as a decimal, such as 1 of 5 characters
     /// at 0.2 or 3 of 15, meets that threshold, and a pair one edit less alike does not.
     /// Names up to 1,000 characters make each case slow, so it runs fewer cases.
@@ -486,6 +464,140 @@ struct StringDistanceProperties {
                 #expect(stringSimilarity(same, lessAlike) < threshold, "\(written)")
             }
             if scale > 1 { try tc.event("a scaled length") }
+        }
+    }
+
+    /// The distance with a limit is the distance when that is within the limit, and nil when
+    /// it is past it, for limits around the distance. The characters become numbers as fuzzy
+    /// matching numbers them, so "é" in either form is one number. The row kept from one
+    /// pair to the next starts each pair afresh: the pair before used it the other way round.
+    @Test(.hegel(testCases: 1_000))
+    func boundedDistanceIsTheDistanceWithinTheLimit() throws {
+        try property(
+            // The distance is on the last cell of the band: "b" with a character on each side
+            examples: [["a": "b", "b": "aba", "limit": 2]],
+            reaching: ["within the limit", "exactly at the limit", "past the limit"]
+        ) { tc in
+            let a = Array(try tc.draw(Self.text, named: "a"))
+            let b = Array(try tc.draw(Self.text, named: "b"))
+            let distance = levenshteinDistance(a, b)
+            let limit = try tc.draw(
+                .oneOf(
+                    .int(in: -1...(max(a.count, b.count) + 2)),
+                    .int(in: max(-1, distance - 2)...(distance + 2))),
+                named: "limit")
+            let (left, right) = Self.numbered(a, b)
+            let expected = distance <= limit ? distance : nil
+
+            var row: [Int] = []
+            #expect(levenshteinDistance(right[...], left[...], limit: limit, row: &row) == expected)
+            #expect(levenshteinDistance(left[...], right[...], limit: limit, row: &row) == expected)
+
+            if distance < limit { try tc.event("within the limit") }
+            if distance == limit { try tc.event("exactly at the limit") }
+            if distance > limit, limit >= 0 { try tc.event("past the limit") }
+        }
+    }
+
+    /// The fewest edits the character counts give are how many characters one name has more
+    /// of than the other, on the side with more, counting characters whose numbers share the
+    /// last 5 bits as one. That is never more than the distance, so no pair alike enough is
+    /// ruled out. A name past `longestName` gets no bound. Long names of few characters fill
+    /// a count up to the 7 bits it has.
+    @Test(.hegel(testCases: 1_000))
+    func characterCountsNeverExceedTheDistance() throws {
+        try property(
+            examples: [
+                ["a": Array(repeating: 3, count: 127), "b": [Int]()],
+                ["a": Array(repeating: 3, count: 128), "b": [Int]()],
+            ],
+            reaching: [
+                "a bound as large as the distance", "characters that share a group",
+                "a name too long to count",
+            ]
+        ) { tc in
+            let name: Gen<[Int]> = .oneOf(
+                .array(of: .int(in: 0...70), count: 0...30),
+                .array(of: .int(in: 0...3), count: 100...130)
+            )
+            let a = try tc.draw(name, named: "a")
+            let b = try tc.draw(name, named: "b")
+            let bound = CharacterCounts(a.map(Int32.init))
+                .fewestEdits(to: CharacterCounts(b.map(Int32.init)))
+
+            #expect(
+                bound
+                    == CharacterCounts(b.map(Int32.init))
+                    .fewestEdits(to: CharacterCounts(a.map(Int32.init))))
+            let longest = CharacterCounts.longestName
+            if a.count > longest || b.count > longest {
+                #expect(bound == 0)
+                try tc.event("a name too long to count")
+                return
+            }
+            var difference: [Int: Int] = [:]
+            for code in a { difference[code & 31, default: 0] += 1 }
+            for code in b { difference[code & 31, default: 0] -= 1 }
+            let more = difference.values.filter { $0 > 0 }.reduce(0, +)
+            let fewer = -difference.values.filter { $0 < 0 }.reduce(0, +)
+            #expect(bound == max(more, fewer))
+
+            // Numbers as distinct ASCII characters, none of which join another
+            let characters = { (codes: [Int]) in
+                codes.map { Character(Unicode.Scalar(UInt8(48 + $0))) }
+            }
+            let distance = levenshteinDistance(characters(a), characters(b))
+            #expect(bound <= distance)
+
+            if bound > 0, bound == distance {
+                try tc.event("a bound as large as the distance")
+            }
+            if Set(a + b).count > Set((a + b).map { $0 & 31 }).count {
+                try tc.event("characters that share a group")
+            }
+        }
+    }
+
+    /// Two character sequences as numbers, one for each distinct `Character`
+    static func numbered(_ a: [Character], _ b: [Character]) -> ([Int32], [Int32]) {
+        var codes: [Character: Int32] = [:]
+        func number(_ characters: [Character]) -> [Int32] {
+            characters.map { character in
+                if let code = codes[character] { return code }
+                codes[character] = Int32(codes.count)
+                return Int32(codes.count - 1)
+            }
+        }
+        return (number(a), number(b))
+    }
+
+    /// For each length, the edit limit is the most edits at which a pair that long is still
+    /// alike enough, and -1 when none is: every distance up to it meets the threshold and
+    /// every one past it does not. Thresholds include exact ratios of short lengths, where
+    /// rounding decides.
+    @Test(.hegel(testCases: 500))
+    func editLimitsAreTheLastDistanceAlikeEnough() throws {
+        try property(reaching: ["a ratio threshold", "a length with no limit"]) { tc in
+            let longest = try tc.draw(.int(in: 0...60), named: "longest")
+            let ratio = Hegel.zip(Gen.int(in: 0...60), Gen.int(in: 1...60)).map { alike, length in
+                Double(min(alike, length)) / Double(length)
+            }
+            let threshold = try tc.draw(
+                .oneOf(FuzzyPairProperties.threshold, ratio), named: "threshold")
+            let limits = editLimits(upTo: longest, threshold: threshold)
+
+            #expect(limits.count == longest + 1)
+            for (length, limit) in limits.enumerated() {
+                let wrong = (0...length).filter { distance in
+                    (distance <= limit)
+                        != (similarity(distance: distance, maxLength: length) >= threshold)
+                }
+                #expect(limit >= -1 && limit <= length && wrong.isEmpty, "length \(length)")
+                if limit == -1 { try tc.event("a length with no limit") }
+            }
+            if threshold > 0, threshold < 1, threshold * 3600 == (threshold * 3600).rounded() {
+                try tc.event("a ratio threshold")
+            }
         }
     }
 

@@ -8,10 +8,10 @@ Every benchmark records wall clock and CPU time, instructions, malloc count and 
 
 | Target | Covers |
 | --- | --- |
-| `DirectoryBenchmarks` | `directoryDifference` exact and fuzzy (`matchPrecision: 0.8`), a one-way `directorySync` dry run, and `Ignore.shouldIgnore` with the README's example patterns |
+| `DirectoryBenchmarks` | `directoryDifference` exact and fuzzy (`matchPrecision: 0.8`), fuzzy again where every name differs, a one-way `directorySync` dry run, and `Ignore.shouldIgnore` with the README's example patterns |
 | `CueBenchmarks` | `CueSheet.parse` and `CueSheet.plan` at 12 and 99 tracks, and `cutTracks` of 30 seconds of WAV and FLAC in 10 tracks |
 
-The directory benchmarks run at `n: 100` and `n: 1000` files on two real trees of 4 KB files, ten per folder. 80% of the files are the same on both sides, so their contents are read and compared. 10% differ only in their last byte, and 10% are renamed on the right with two letters swapped, so fuzzy matching has pairs to find. The files sit in the disk cache after warmup, so the numbers are FilesKit's scanning, matching and the reads it asks for. Every call gets an explicit `Ignore()`, so a `~/.filesignore` on the machine can't change the results.
+The directory benchmarks run at `n: 100` and `n: 1000` files on two real trees of 4 KB files, ten per folder. 80% of the files are the same on both sides, so their contents are read and compared. 10% differ only in their last byte, and 10% are renamed on the right with two letters swapped, so fuzzy matching has pairs to find. In the benchmark where every name differs, no right file has its left file's name: half are renamed with two letters swapped and half have unrelated names, so fuzzy matching compares every left name with every right name. The files sit in the disk cache after warmup, so the numbers are FilesKit's scanning, matching and the reads it asks for. Every call gets an explicit `Ignore()`, so a `~/.filesignore` on the machine can't change the results.
 
 Fixtures are created in each benchmark's setup, in the temporary directory, and removed in its teardown.
 

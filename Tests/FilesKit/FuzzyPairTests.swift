@@ -9,10 +9,10 @@ struct FuzzyPairTests {
     // MARK: - Pair selection
 
     @Test("The most similar pair wins, whatever the iteration order")
-    func bestPairWins() {
+    func bestPairWins() async {
         // file_abcd.txt is closer to file_abc.txt than file_ab.txt is
         for _ in 0..<20 {
-            let matches = findFuzzyMatches(
+            let matches = await findFuzzyMatches(
                 leftFiles: ["file_ab.txt", "file_abcd.txt"],
                 rightFiles: ["file_abc.txt"],
                 threshold: 0.8
@@ -22,15 +22,15 @@ struct FuzzyPairTests {
     }
 
     @Test("Ties prefer the same directory, then the first path")
-    func tiesAreDeterministic() {
-        let sameDirectory = findFuzzyMatches(
+    func tiesAreDeterministic() async {
+        let sameDirectory = await findFuzzyMatches(
             leftFiles: ["a/report.txt"],
             rightFiles: ["b/report1.txt", "a/report1.txt"],
             threshold: 0.8
         )
         #expect(sameDirectory == ["a/report.txt": "a/report1.txt"])
 
-        let pathOrder = findFuzzyMatches(
+        let pathOrder = await findFuzzyMatches(
             leftFiles: ["doc_b.txt", "doc_a.txt"],
             rightFiles: ["doc_c.txt"],
             threshold: 0.8
@@ -236,10 +236,10 @@ struct FuzzyPairProperties {
     /// Each left file is paired with at most one right file and the other way round, only
     /// with files it was given, and only when their names are at least `threshold` alike.
     @Test(.hegel(testCases: 1_000))
-    func pairsAreOneToOneAndAboveTheThreshold() throws {
+    func pairsAreOneToOneAndAboveTheThreshold() async throws {
         // The accent joined the slash into one character, so the right file's name was its
         // whole path, "b" and an accented slash, which is half like "b"
-        try property(
+        try await property(
             examples: [["left": Set(["b"]), "right": Set(["b/\u{301}"]), "threshold": 0.5]],
             reaching: ["paired files"]
         ) { tc in
@@ -247,7 +247,8 @@ struct FuzzyPairProperties {
             let right = try tc.draw(Self.paths, named: "right")
             let threshold = try tc.draw(Self.threshold, named: "threshold")
 
-            let matches = findFuzzyMatches(leftFiles: left, rightFiles: right, threshold: threshold)
+            let matches = await findFuzzyMatches(
+                leftFiles: left, rightFiles: right, threshold: threshold)
 
             #expect(Set(matches.keys).isSubset(of: left))
             #expect(Set(matches.values).isSubset(of: right))
@@ -266,8 +267,8 @@ struct FuzzyPairProperties {
     /// match. Ranked by similarity, then same folder, then path. With nobody paired at all
     /// this says every pair above the threshold was taken.
     @Test(.hegel(testCases: 1_000))
-    func noPassedOverPairIsBetterForBothFiles() throws {
-        try property(
+    func noPassedOverPairIsBetterForBothFiles() async throws {
+        try await property(
             examples: [
                 // The accent joined each folder's slash into one character, so both whole paths
                 // were compared as names and the equal names went unpaired
@@ -282,7 +283,8 @@ struct FuzzyPairProperties {
             let right = try tc.draw(Self.paths, named: "right")
             let threshold = try tc.draw(Self.threshold, named: "threshold")
 
-            let matches = findFuzzyMatches(leftFiles: left, rightFiles: right, threshold: threshold)
+            let matches = await findFuzzyMatches(
+                leftFiles: left, rightFiles: right, threshold: threshold)
             let partner = Dictionary(uniqueKeysWithValues: matches.map { ($1, $0) })
 
             for leftFile in left {
@@ -313,6 +315,49 @@ struct FuzzyPairProperties {
                 try tc.event("a slash joined to a mark")
             }
         }
+    }
+
+    /// The pairing is the one the plain algorithm gives, which computes every pair's whole
+    /// distance in one loop: the edit limits, the rows left out, the numbered characters and
+    /// the lengths skipped change no pair, and neither does how the left names are split
+    /// across tasks.
+    @Test(.hegel(testCases: 1_000))
+    func pairingMatchesThePlainAlgorithm() async throws {
+        try await property(reaching: ["paired files", "split across tasks"]) { tc in
+            let left = try tc.draw(Self.paths, named: "left")
+            let right = try tc.draw(Self.paths, named: "right")
+            let threshold = try tc.draw(Self.threshold, named: "threshold")
+            let pairsPerTask = try tc.draw(.int(in: 1...80), named: "pairsPerTask")
+
+            let matches = await findFuzzyMatches(
+                leftFiles: left, rightFiles: right, threshold: threshold,
+                pairsPerTask: pairsPerTask)
+
+            #expect(matches == Self.plainMatches(left, right, threshold: threshold))
+            if !matches.isEmpty {
+                try tc.event("paired files")
+            }
+            if !right.isEmpty, max(1, pairsPerTask / right.count) < left.count {
+                try tc.event("split across tasks")
+            }
+        }
+    }
+
+    /// Fuzzy pairing done the plain way: every pair alike enough, ranked, and taken best
+    /// first while both of its files are free
+    static func plainMatches(_ left: Set<String>, _ right: Set<String>, threshold: Double)
+        -> [String: String]
+    {
+        let ranked = left.flatMap { leftFile in right.map { rank(leftFile, $0) } }
+            .filter { $0.similarity >= threshold }
+            .sorted()
+        var matches: [String: String] = [:]
+        var paired = Set<String>()
+        for rank in ranked where matches[rank.left] == nil && !paired.contains(rank.right) {
+            matches[rank.left] = rank.right
+            paired.insert(rank.right)
+        }
+        return matches
     }
 
     /// How good a pair is; smaller ranks first
