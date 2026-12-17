@@ -31,3 +31,14 @@ jobs:
       xcode: /Applications/Xcode_27.1.app
       arguments: --filter Properties
       scale: "10"
+      # Retried on one crash only. On Linux aarch64 a libdispatch worker
+      # dereferences DISPATCH_OBJECT_LISTLESS (0xffffffff89abcdff) under
+      # heavy task creation and cancellation: a toolchain bug, still in
+      # Swift 6.4, that a loop with none of a package's code hits too
+      # (MM-59). The sync properties create and cancel many tasks, and the
+      # first nightly crashed so while they ran. A run that crashed so, with
+      # no issue recorded before the crash, runs again with fresh inputs, up
+      # to three attempts. If all three crash so, the job passes with a
+      # warning: macOS and x86_64 still ran every property. Any other
+      # failure fails at once. One run takes about 5 minutes on aarch64.
+      retry-on: "0xffffffff89abcdff"
