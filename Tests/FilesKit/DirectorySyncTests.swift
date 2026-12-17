@@ -2432,19 +2432,21 @@ struct DirectorySyncProperties {
         }
     }
 
-    /// A copy of 10 MiB or more reports its progress as successes for the same operation, the
-    /// bytes so far rising to the file's size, and still counts as one operation; a smaller
-    /// one reports only its result. Copies and updates, one-way and two-way, report alike: a
-    /// copy of exactly 10 MiB once counted twice.
+    /// A streamed copy of 10 MiB or more reports its progress as successes for the same
+    /// operation, the bytes so far rising to the file's size, and still counts as one
+    /// operation; a smaller one reports only its result. A clone reports only its result,
+    /// whatever its size. Copies and updates, one-way and two-way, report alike: a copy of
+    /// exactly 10 MiB once counted twice.
     @Test(.hegel(testCases: 8))
     func largeCopiesCountOnce() async throws {
         let chunk = 10 * 1024 * 1024
         try await property(
             examples: [
-                ["sizes": [chunk], "update": [false], "twoWay": false],
-                ["sizes": [2 * chunk], "update": [true], "twoWay": false],
+                ["sizes": [chunk], "update": [false], "twoWay": false, "cloning": false],
+                ["sizes": [2 * chunk], "update": [true], "twoWay": false, "cloning": true],
             ],
             reaching: ["reported progress", "updated"]
+                + (TestHelpers.volumeClones ? ["cloned a large file"] : [])
         ) { tc in
             let sizes = try tc.draw(
                 .array(
@@ -2455,6 +2457,8 @@ struct DirectorySyncProperties {
                 .array(of: .bool(probability: 0.75), count: sizes.count...sizes.count),
                 named: "update")
             let twoWay = try tc.draw(.bool(), named: "twoWay")
+            let cloning = try tc.draw(.bool(), named: "cloning")
+            let clones = cloning && TestHelpers.volumeClones
             let left = try TestHelpers.createTestDirectory(files: [:])
             let right = try TestHelpers.createTestDirectory(files: [:])
             defer {
@@ -2471,12 +2475,14 @@ struct DirectorySyncProperties {
                 }
             }
 
-            let results = await TestHelpers.collect(
-                await directorySync(
-                    left: left.path(percentEncoded: false),
-                    right: right.path(percentEncoded: false),
-                    mode: twoWay ? .twoWay(conflictResolution: .keepLeft) : .oneWay,
-                    ignore: Ignore(patterns: [])))
+            let results = await Cloning.$isEnabled.withValue(cloning) {
+                await TestHelpers.collect(
+                    await directorySync(
+                        left: left.path(percentEncoded: false),
+                        right: right.path(percentEncoded: false),
+                        mode: twoWay ? .twoWay(conflictResolution: .keepLeft) : .oneWay,
+                        ignore: Ignore(patterns: [])))
+            }
 
             #expect(results.succeeded == sizes.count)
             #expect(results.failed == 0)
@@ -2492,8 +2498,12 @@ struct DirectorySyncProperties {
                 }
                 #expect(reports.last == Int64(size))
                 #expect(zip(reports, reports.dropFirst()).allSatisfy { $0 <= $1 })
-                #expect((reports.count > 1) == (size >= chunk), "\(size): \(reports)")
+                #expect((reports.count > 1) == (size >= chunk && !clones), "\(size): \(reports)")
+                #expect(
+                    try Data(contentsOf: right.appendingPathComponent("\(index)"))
+                        == Data(repeating: UInt8(index), count: size))
                 if reports.count > 1 { try tc.event("reported progress") }
+                if clones, size >= chunk { try tc.event("cloned a large file") }
             }
             if results.operations.contains(where: { $0.type == .update }) {
                 try tc.event("updated")

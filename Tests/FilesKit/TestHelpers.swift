@@ -126,6 +126,18 @@ enum TestHelpers {
         return results
     }
 
+    /// Whether the volume that holds the test directories can clone files, so a copy on it
+    /// with cloning on is a clone
+    static var volumeClones: Bool {
+        #if canImport(Darwin)
+        let values = try? temporaryDirectory.resourceValues(forKeys: [.volumeSupportsFileCloningKey]
+        )
+        return values?.volumeSupportsFileCloning == true
+        #else
+        return false
+        #endif
+    }
+
     /// Files in a directory whose name marks them as an unfinished copy
     static func leftoverTempFiles(in url: URL) throws -> [String] {
         try FileManager.default.contentsOfDirectory(atPath: url.path(percentEncoded: false))

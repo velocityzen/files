@@ -572,6 +572,12 @@ func copyItem(at source: String, to destination: String) -> Result<Void, FileSys
     }
 }
 
+/// Whether copies clone files where the volume can. Tests turn it off to reach the streamed
+/// copy, which Linux and volumes that cannot clone take.
+enum Cloning {
+    @TaskLocal static var isEnabled = true
+}
+
 /// Clones a file on a volume whose files can share blocks, such as APFS, keeping what
 /// `copyItem` keeps. The clone is created whole or not at all, and an item already at the
 /// destination fails it, a symbolic link included. Returns nil where the volume can't clone,
@@ -579,6 +585,9 @@ func copyItem(at source: String, to destination: String) -> Result<Void, FileSys
 /// report what fails.
 func cloneItem(at source: String, to destination: String) -> Result<Void, FileSystemError>? {
     #if canImport(Darwin)
+    guard Cloning.isEnabled else {
+        return nil
+    }
     // copyfile's forced clone drops the access control list, so clonefile is asked to keep it
     if clonefile(source, destination, UInt32(CLONE_NOFOLLOW | CLONE_ACL)) == 0 {
         return .success(())

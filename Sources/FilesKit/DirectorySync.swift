@@ -1,7 +1,8 @@
 import FP
 import Foundation
 
-/// Files this large are copied a chunk at a time, reporting progress as they go
+/// Files this large that cannot be cloned are copied a chunk at a time, reporting progress as
+/// they go
 let minSizeToChunk = copyChunkSize * 10
 
 public struct FileOperation: Sendable, Equatable, Hashable {
@@ -575,18 +576,22 @@ private func executeFileOperation(
     _ operation: FileOperation,
     with continuation: AsyncStream<OperationResult>.Continuation
 ) async {
+    // A detached task starts without task-local values, so the cloning switch is carried over
+    let cloning = Cloning.isEnabled
     await Task.detached {
-        switch operation.type {
-            case .copy, .update:
-                await copyOperation(for: operation, with: continuation)
+        await Cloning.$isEnabled.withValue(cloning) {
+            switch operation.type {
+                case .copy, .update:
+                    await copyOperation(for: operation, with: continuation)
 
-            case .delete:
-                let result = deleteOperation(for: operation)
-                continuation.yield(result)
+                case .delete:
+                    let result = deleteOperation(for: operation)
+                    continuation.yield(result)
 
-            case .info, .skip, .compare:
-                // just forward operations
-                continuation.success(operation: operation, bytesTransferred: 0)
+                case .info, .skip, .compare:
+                    // just forward operations
+                    continuation.success(operation: operation, bytesTransferred: 0)
+            }
         }
     }.value
 }
@@ -620,9 +625,9 @@ private func copyOperation(
 }
 
 /// Copies next to the destination first and moves the copy into place, so a failed or
-/// interrupted copy never touches an existing file. A file below the size that streams, with
-/// nothing at its destination, is cloned straight into place where the volume can clone: a
-/// clone appears whole or not at all, so it needs no copy beside it.
+/// interrupted copy never touches an existing file. A file with nothing at its destination is
+/// cloned straight into place where the volume can clone: a clone appears whole or not at
+/// all, so it needs no copy beside it.
 ///
 /// A copy was planned for a path with nothing at it, so it never replaces an item: on a
 /// case-insensitive volume the path can name a file whose name differs only in case, and
@@ -660,9 +665,7 @@ private func copyIntoPlace(
     let directory = URL(fileURLWithPath: destination).deletingLastPathComponent()
         .path(percentEncoded: false)
     return createDirectory(at: directory).flatMap { _ in
-        if existing == nil, attributes.size < minSizeToChunk,
-            let cloned = cloneItem(at: source, to: destination)
-        {
+        if existing == nil, let cloned = cloneItem(at: source, to: destination) {
             return cloned
         }
         let withTemporaryFile = temporaryFile(nextTo: destination)
@@ -704,6 +707,10 @@ private func copyFile(
 ) -> Result<Void, FileSystemError> {
     if attributes.size < minSizeToChunk {
         return copyItem(at: source, to: destination)
+    }
+    // A clone shares the source's blocks and takes no time, so it has no progress to report
+    if let cloned = cloneItem(at: source, to: destination) {
+        return cloned
     }
     // A streamed copy has fresh metadata, so keep what copyItem would keep
     return copyFileWithProgress(
