@@ -1722,6 +1722,13 @@ struct DirectoryDifferenceProperties {
                     "specials": [Trees.SpecialItem(right: true, path: "A", kind: .linkToFile)],
                     "precision": -0.5,
                 ],
+                // A link in a right folder that is listed, as it holds two of the left's
+                // files: the listing tells the link from a file
+                [
+                    "trees": Trees.Pair(left: ["a/x": "1", "a/y": "1"], right: ["a/y": "1"]),
+                    "specials": [Trees.SpecialItem(right: true, path: "a/x", kind: .linkToFile)],
+                    "precision": 1.0,
+                ],
             ],
             reaching: [
                 "skipped on the left", "skipped on the right", "a file faced a skipped item",

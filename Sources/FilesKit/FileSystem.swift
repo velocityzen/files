@@ -135,6 +135,36 @@ func itemKind(at path: String) -> ItemKind? {
     }
 }
 
+/// Lists the items a folder holds, each by its name as the volume stores it, the bytes
+/// without the terminating zero, and its kind, until `body` returns false or the list ends.
+/// The kind is nil where the listing doesn't give one, as on some volumes or for a whiteout:
+/// only a look-up can tell those. The name is valid only during the call. Returns false when
+/// the folder can't be opened.
+func listItems(
+    in folder: String, _ body: (Slice<UnsafeRawBufferPointer>, ItemKind?) -> Bool
+) -> Bool {
+    guard let directory = opendir(folder) else {
+        return false
+    }
+    defer { closedir(directory) }
+    while let entry = readdir(directory) {
+        let kind: ItemKind? =
+            switch Int(entry.pointee.d_type) {
+                case Int(DT_REG): .file
+                case Int(DT_DIR): .folder
+                case Int(DT_LNK), Int(DT_FIFO), Int(DT_SOCK), Int(DT_CHR), Int(DT_BLK): .other
+                default: nil
+            }
+        let goOn = withUnsafeBytes(of: entry.pointee.d_name) { bytes in
+            body(bytes.prefix { $0 != 0 }, kind)
+        }
+        if !goOn {
+            break
+        }
+    }
+    return true
+}
+
 /// Whether two different paths name one item, such as `a` and `A` on a case-insensitive
 /// volume
 func namesSameItem(_ path: String, _ other: String) -> Bool {

@@ -315,7 +315,8 @@ private func exactComparison(
         concurrentReads: concurrentReads
     )
     let paired = try await classifyFuzzyMatches(
-        pairs, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0)
+        pairs, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0,
+        concurrentReads: concurrentReads)
 
     return DirectoryDifference(
         onlyInLeft: onlyInLeft.subtracting(pairs.keys),
@@ -359,12 +360,14 @@ private func fuzzyComparison(
         concurrentReads: concurrentReads
     )
     let paired = try await classifyFuzzyMatches(
-        pairs, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0)
+        pairs, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0,
+        concurrentReads: concurrentReads)
     let fuzzy = try await classifyFuzzyMatches(
         fuzzyMatches,
         leftPath: leftPath,
         rightPath: rightPath,
-        sizeTolerance: sizeTolerance
+        sizeTolerance: sizeTolerance,
+        concurrentReads: concurrentReads
     )
 
     return DirectoryDifference(
@@ -454,39 +457,41 @@ private func otherForms(of left: Set<String>, in right: Set<String>) -> [String:
     return pairs
 }
 
-/// Compares the content of fuzzy-matched pairs
+/// Compares the content of fuzzy-matched pairs, up to `concurrentReads` pairs at once
 /// - Returns: Left paths of pairs treated as the same file, and of pairs that differ
 @concurrent
 private func classifyFuzzyMatches(
     _ fuzzyMatches: [String: String],
     leftPath: String,
     rightPath: String,
-    sizeTolerance: Double
+    sizeTolerance: Double,
+    concurrentReads: Int
 ) async throws -> (common: Set<String>, modified: Set<String>) {
     let leftBase = absolutePath(leftPath)
     let rightBase = absolutePath(rightPath)
+    // The tasks get indices and give back only whether each pair differs, so no path is
+    // retained on the way in or out
+    let pairs = Array(fuzzyMatches)
+    let differs = try await Array(pairs.indices).traverseAsync(concurrency: concurrentReads) {
+        index -> Result<Bool, FileSystemError> in
+        let leftFullPath = joinPath(leftBase, pairs[index].key)
+        let rightFullPath = joinPath(rightBase, pairs[index].value)
+        return sizeTolerance > 0
+            ? filesAreSimilarSize(leftFullPath, rightFullPath, tolerance: sizeTolerance)
+                .map { !$0 }
+            : filesAreDifferent(leftFullPath, rightFullPath)
+    }
+    .get()
+
     var common = Set<String>()
     var modified = Set<String>()
-
-    for (leftFile, rightFile) in fuzzyMatches {
-        let leftFullPath = joinPath(leftBase, leftFile)
-        let rightFullPath = joinPath(rightBase, rightFile)
-
-        let isDifferent =
-            if sizeTolerance > 0 {
-                try !filesAreSimilarSize(leftFullPath, rightFullPath, tolerance: sizeTolerance)
-                    .get()
-            } else {
-                try filesAreDifferent(leftFullPath, rightFullPath).get()
-            }
-
+    for (pair, isDifferent) in zip(pairs, differs) {
         if isDifferent {
-            modified.insert(leftFile)
+            modified.insert(pair.key)
         } else {
-            common.insert(leftFile)
+            common.insert(pair.key)
         }
     }
-
     return (common, modified)
 }
 
@@ -582,7 +587,8 @@ private func leafFoldersComparison(
     let forms = otherForms(
         of: filesLeft.subtracting(found).subtracting(foundModified), in: filesInRightLeaves)
     let paired = try await classifyFuzzyMatches(
-        forms, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0)
+        forms, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0,
+        concurrentReads: concurrentReads)
     let exactSame = found.union(paired.common)
     let exactModified = foundModified.union(paired.modified)
     let pairs = lookedUp.merging(forms) { pair, _ in pair }
@@ -614,7 +620,8 @@ private func leafFoldersComparison(
         fuzzyMatches,
         leftPath: leftPath,
         rightPath: rightPath,
-        sizeTolerance: sizeTolerance
+        sizeTolerance: sizeTolerance,
+        concurrentReads: concurrentReads
     )
 
     return DirectoryDifference(
@@ -646,12 +653,17 @@ private func checkLeftFilesInRight(
     let ignoresCase = volumeIgnoresCase(at: rightBase)
     // The full scan doesn't look inside a symbolic link to a folder, so neither does this
     let blocked = otherItems(among: Set(leftFiles.flatMap(folders(of:))), in: rightBase)
-    let statuses = try await Array(leftFiles.excluding(blocked)).traverseAsync(
+    let lookUps = Array(leftFiles.excluding(blocked))
+    let listed = await listedRightItems(
+        of: lookUps, in: rightBase, canonicalBase: canonicalRight, ignoresCase: ignoresCase,
+        concurrentReads: concurrentReads)
+    let statuses = try await Array(zip(lookUps, listed)).traverseAsync(
         concurrency: concurrentReads
     ) {
-        relativePath -> Result<(String, FileStatus, String?), FileSystemError> in
-        let (spelling, kind) = lookUp(relativePath, in: rightBase)
-        let fileRight = joinPath(rightBase, spelling)
+        relativePath, listedKind -> Result<(String, FileStatus, String?), FileSystemError> in
+        // A path its right folder listed is found by the left's spelling, and has it
+        let (spelling, kind) =
+            listedKind.map { (relativePath, $0) } ?? lookUp(relativePath, in: rightBase)
         switch kind {
             case .file:
                 break
@@ -664,8 +676,12 @@ private func checkLeftFilesInRight(
         // The volume can find the file under the right's own spelling, in another case or
         // Unicode form. That is a pair, unless a pattern ignores that spelling: the full scan
         // finds no such file then.
-        let name = ownSpelling(
-            of: spelling, at: fileRight, in: canonicalRight, ignoresCase: ignoresCase)
+        let name =
+            listedKind == nil
+            ? ownSpelling(
+                of: spelling, at: joinPath(rightBase, spelling), in: canonicalRight,
+                ignoresCase: ignoresCase)
+            : relativePath
         var rightName: String?
         if !name.unicodeScalars.elementsEqual(relativePath.unicodeScalars) {
             if isIgnored(name, by: ignore) {
@@ -699,6 +715,133 @@ private func checkLeftFilesInRight(
         pairs[file] = rightName
     }
     return (common, modified, skipped, pairs)
+}
+
+/// The fewest of the left's files a right folder must hold to be listed: one file is looked up
+/// for less than a listing costs
+private let fewestFilesToList = 2
+
+/// The kinds of the right's items for the left paths that a listing of their right folder
+/// settles, in the order of the paths, each folder listed once: a path whose folder the
+/// volume spells as the left does, and whose name the folder holds byte for byte. Such a path
+/// needs no look-up of its own, and the right's own spelling of it is the left's. A folder is
+/// read only so far, so a large one costs no more than looking its paths up. Every path a
+/// listing doesn't settle, nil here, is looked up on its own.
+///
+/// The paths are compared by their bytes where they are, through hashes, so the cost is a few
+/// arrays in all and one for each folder, never one for each path or item, and the paths are
+/// touched only where a hash matches.
+@concurrent
+private func listedRightItems(
+    of paths: [String], in base: String, canonicalBase: String?, ignoresCase: Bool,
+    concurrentReads: Int
+) async -> [ItemKind?] {
+    guard !paths.isEmpty else {
+        return []
+    }
+    // By folder hash, then by name hash: each folder's paths are one run. Two folders that
+    // only share a hash share a run, and a name is found only in its own folder's listing.
+    let keys = paths.indices.map { index in
+        let (folder, name) = folderAndName(of: paths[index])
+        return ListedKey(folderHash: byteHash(folder), nameHash: byteHash(name), index: index)
+    }
+    .sorted {
+        ($0.folderHash, $0.nameHash, $0.index) < ($1.folderHash, $1.nameHash, $1.index)
+    }
+    var runs: [Range<Int>] = []
+    var start = 0
+    for end in 1...keys.count
+    where end == keys.count || keys[end].folderHash != keys[start].folderHash {
+        if end - start >= fewestFilesToList {
+            runs.append(start..<end)
+        }
+        start = end
+    }
+
+    let listings = await runs.traverseAsync(concurrency: concurrentReads) {
+        run -> [(index: Int, kind: ItemKind)] in
+        let folder = folderAndName(of: paths[keys[run.lowerBound].index]).folder
+        let relativeFolder = String(Substring(folder))
+        let path = relativeFolder.isEmpty ? base : joinPath(base, relativeFolder)
+        // In a folder the volume spells another way, every file has another spelling too
+        guard
+            relativeFolder.isEmpty
+                || itemKind(at: path) == .folder
+                    && ownSpelling(
+                        of: relativeFolder, at: path, in: canonicalBase, ignoresCase: ignoresCase
+                    ).unicodeScalars.elementsEqual(relativeFolder.unicodeScalars)
+        else {
+            return []
+        }
+        var found: [(index: Int, kind: ItemKind)] = []
+        var read = 0
+        let limit = max(1024, 64 * run.count)
+        // Through a buffer, as each read of the captured array would retain it
+        keys.withUnsafeBufferPointer { keys in
+            _ = listItems(in: path) { name, kind in
+                read += 1
+                if let kind {
+                    let hash = byteHash(name)
+                    var low = run.lowerBound
+                    var high = run.upperBound
+                    while low < high {
+                        let middle = (low + high) / 2
+                        if keys[middle].nameHash < hash {
+                            low = middle + 1
+                        } else {
+                            high = middle
+                        }
+                    }
+                    while low < run.upperBound, keys[low].nameHash == hash {
+                        let index = keys[low].index
+                        let parts = folderAndName(of: paths[index])
+                        if parts.name.elementsEqual(name), parts.folder.elementsEqual(folder) {
+                            found.append((index, kind))
+                        }
+                        low += 1
+                    }
+                }
+                return found.count < run.count && read < limit
+            }
+        }
+        return found
+    }
+    .get()
+
+    var kinds = [ItemKind?](repeating: nil, count: paths.count)
+    for (index, kind) in listings.joined() {
+        kinds[index] = kind
+    }
+    return kinds
+}
+
+/// A left path by its index, with hashes of the bytes of its folder and of its name. It holds
+/// no string, so sorting and searching these retains nothing.
+private struct ListedKey: Sendable {
+    let folderHash: UInt64
+    let nameHash: UInt64
+    let index: Int
+}
+
+/// The bytes of a path's folder and name, split at its last "/" byte, as the volume splits
+/// it. Strings that differ only in Unicode form are equal, so paths are compared as bytes.
+private func folderAndName(of path: String) -> (
+    folder: Substring.UTF8View, name: Substring.UTF8View
+) {
+    let utf8 = path.utf8
+    guard let slash = utf8.lastIndex(of: UInt8(ascii: "/")) else {
+        return (utf8.prefix(0), utf8[...])
+    }
+    return (utf8[..<slash], utf8[utf8.index(after: slash)...])
+}
+
+/// The FNV-1a hash of some bytes
+private func byteHash(_ bytes: some Sequence<UInt8>) -> UInt64 {
+    var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+    for byte in bytes {
+        hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3
+    }
+    return hash
 }
 
 /// The right's item for a left path, and the spelling that found it: the left's, or, for a
