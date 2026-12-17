@@ -499,6 +499,63 @@ struct StringDistanceProperties {
         }
     }
 
+    /// The bit-parallel distance is the distance when that is within the limit, and nil when
+    /// it is past it, for patterns of 1 to 64 characters: one, and 64, whose last character
+    /// takes the word's top bit. The masks come from the pattern alone, as fuzzy matching
+    /// builds them. Texts run past 64 characters, and the early stop must not cut a text off
+    /// that still comes back within the limit.
+    @Test(.hegel(testCases: 1_000))
+    func bitParallelDistanceIsTheDistanceWithinTheLimit() throws {
+        try property(
+            examples: [
+                ["pattern": Array(repeating: 1, count: 64), "text": [Int](), "limit": 64],
+                ["pattern": [0], "text": Array(repeating: 0, count: 80), "limit": 79],
+            ],
+            reaching: [
+                "within the limit", "exactly at the limit", "past the limit",
+                "a pattern of 64 characters", "a text past 64 characters",
+            ]
+        ) { tc in
+            let pattern = try tc.draw(
+                .oneOf(
+                    .array(of: .int(in: 0...2), count: 1...64),
+                    .array(of: .int(in: 0...40), count: 1...64),
+                    .array(of: .int(in: 0...2), count: 60...64)),
+                named: "pattern")
+            let text = try tc.draw(
+                .oneOf(
+                    .array(of: .int(in: 0...2), count: 0...90),
+                    .array(of: .int(in: 0...40), count: 0...90),
+                    .array(of: .int(in: 0...2), count: 55...90)),
+                named: "text")
+            let character = { (number: Int) in Character(UnicodeScalar(UInt8(48 + number))) }
+            let distance = levenshteinDistance(pattern.map(character), text.map(character))
+            let limit = try tc.draw(
+                .oneOf(
+                    .int(in: -1...(max(pattern.count, text.count) + 2)),
+                    .int(in: max(-1, distance - 2)...(distance + 2))),
+                named: "limit")
+
+            var masks = [UInt64](repeating: 0, count: 41)
+            for (position, number) in pattern.enumerated() {
+                masks[number] |= 1 << position
+            }
+            let found = masks.withUnsafeBufferPointer { masks in
+                text.map(Int32.init).withUnsafeBufferPointer { text in
+                    bitParallelDistance(
+                        patternLength: pattern.count, masks: masks, text: text, limit: limit)
+                }
+            }
+            #expect(found == (distance <= limit ? distance : nil))
+
+            if distance < limit { try tc.event("within the limit") }
+            if distance == limit { try tc.event("exactly at the limit") }
+            if distance > limit, limit >= 0 { try tc.event("past the limit") }
+            if pattern.count == 64 { try tc.event("a pattern of 64 characters") }
+            if text.count > 64 { try tc.event("a text past 64 characters") }
+        }
+    }
+
     /// The fewest edits the character counts give are how many characters one name has more
     /// of than the other, on the side with more, counting characters whose numbers share the
     /// last 5 bits as one. That is never more than the distance, so no pair alike enough is

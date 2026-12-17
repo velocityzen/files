@@ -86,6 +86,55 @@ struct CopySafetyTests {
         #expect(try TestHelpers.leftoverTempFiles(in: rightDir).isEmpty)
     }
 
+    #if canImport(Darwin)
+    @Test("A new small file keeps its extended attributes and access control list")
+    func smallCopyKeepsExtendedMetadata() async throws {
+        let leftDir = try TestHelpers.createTestDirectory(files: ["a.txt": "content"])
+        let rightDir = try TestHelpers.createTestDirectory(files: [:])
+
+        defer {
+            try? TestHelpers.cleanupTestDirectory(leftDir)
+            try? TestHelpers.cleanupTestDirectory(rightDir)
+        }
+
+        let source = leftDir.appendingPathComponent("a.txt").path(percentEncoded: false)
+        let modificationDate = Date(timeIntervalSince1970: 1_577_836_800)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o751, .modificationDate: modificationDate],
+            ofItemAtPath: source)
+        #expect(setxattr(source, "com.example.note", "kept", 4, 0, 0) == 0)
+        // An entry that lets everyone read the file
+        let entry = "!#acl 1\ngroup:ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C:everyone:12:allow:read\n"
+        let acl = try #require(acl_from_text(entry))
+        defer { acl_free(UnsafeMutableRawPointer(acl)) }
+        #expect(acl_set_file(source, ACL_TYPE_EXTENDED, acl) == 0)
+
+        let results = await TestHelpers.collect(
+            await directorySync(
+                left: leftDir.path(percentEncoded: false),
+                right: rightDir.path(percentEncoded: false),
+                mode: .oneWay,
+                ignore: Ignore(patterns: [])
+            ))
+
+        let copy = rightDir.appendingPathComponent("a.txt").path(percentEncoded: false)
+        #expect(results.failed == 0)
+        #expect(try TestHelpers.readFile(at: rightDir.appendingPathComponent("a.txt")) == "content")
+        let attrs = try FileManager.default.attributesOfItem(atPath: copy)
+        #expect((attrs[.posixPermissions] as? Int) == 0o751)
+        #expect((attrs[.modificationDate] as? Date) == modificationDate)
+        var note = [UInt8](repeating: 0, count: 16)
+        #expect(getxattr(copy, "com.example.note", &note, note.count, 0, 0) == 4)
+        #expect(Array(note.prefix(4)) == Array("kept".utf8))
+        let copied = try #require(acl_get_file(copy, ACL_TYPE_EXTENDED))
+        defer { acl_free(UnsafeMutableRawPointer(copied)) }
+        let text = try #require(acl_to_text(copied, nil))
+        defer { acl_free(UnsafeMutableRawPointer(text)) }
+        #expect(String(cString: text).contains("everyone:12:allow:read"))
+        #expect(try TestHelpers.leftoverTempFiles(in: rightDir).isEmpty)
+    }
+    #endif
+
     @Test("A large file update replaces the existing destination file")
     func largeUpdateReplacesDestination() async throws {
         let leftDir = try TestHelpers.createTestDirectory(files: [:])

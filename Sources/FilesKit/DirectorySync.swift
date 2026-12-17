@@ -620,7 +620,9 @@ private func copyOperation(
 }
 
 /// Copies next to the destination first and moves the copy into place, so a failed or
-/// interrupted copy never touches an existing file.
+/// interrupted copy never touches an existing file. A file below the size that streams, with
+/// nothing at its destination, is cloned straight into place where the volume can clone: a
+/// clone appears whole or not at all, so it needs no copy beside it.
 ///
 /// A copy was planned for a path with nothing at it, so it never replaces an item: on a
 /// case-insensitive volume the path can name a file whose name differs only in case, and
@@ -638,7 +640,8 @@ private func copyIntoPlace(
     if itemKind(at: destination) == .folder, holdsOnlyFolders(destination) {
         removeFolders(at: destination)
     }
-    switch itemKind(at: destination) {
+    let existing = itemKind(at: destination)
+    switch existing {
         case nil:
             break
         case .file where replacingFile:
@@ -656,9 +659,14 @@ private func copyIntoPlace(
     }
     let directory = URL(fileURLWithPath: destination).deletingLastPathComponent()
         .path(percentEncoded: false)
-    let withTemporaryFile = temporaryFile(nextTo: destination)
     return createDirectory(at: directory).flatMap { _ in
-        withTemporaryFile { temporary in
+        if existing == nil, attributes.size < minSizeToChunk,
+            let cloned = cloneItem(at: source, to: destination)
+        {
+            return cloned
+        }
+        let withTemporaryFile = temporaryFile(nextTo: destination)
+        return withTemporaryFile { temporary in
             copyFile(source, to: temporary, attributes, onProgress: onProgress)
                 .flatMap { _ in
                     replacingFile

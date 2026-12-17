@@ -215,7 +215,9 @@ struct FuzzyPairProperties {
         Gen.oneOf(
             Gen.string(of: .characters("ab-"), count: 0...6),
             Gen.string(of: .characters("ab\u{301}\u{200D}"), count: 0...6),
-            Gen.string(count: 0...10)
+            Gen.string(count: 0...10),
+            // Around the 64 characters the bit-parallel distance takes
+            Gen.string(of: .characters("ab-"), count: 58...68)
         ),
         Gen.element(of: ["", ".txt", ".mp3"])
     )
@@ -227,6 +229,13 @@ struct FuzzyPairProperties {
     .filter { !$0.isEmpty && $0.unicodeScalars.last != "/" }
 
     static let paths: Gen<Set<String>> = .set(of: path, count: 0...8)
+
+    /// How many characters a path's name has, after its last "/" scalar, as pairing counts
+    static func nameLength(_ path: String) -> Int {
+        let scalars = path.unicodeScalars
+        let start = scalars.lastIndex(of: "/").map(scalars.index(after:)) ?? scalars.startIndex
+        return String(scalars[start...]).count
+    }
 
     static let threshold: Gen<Double> = .oneOf(
         .element(of: [0.0, 0.5, 0.8, 1.0, 1.5, -1.0, .nan]),
@@ -323,7 +332,9 @@ struct FuzzyPairProperties {
     /// across tasks.
     @Test(.hegel(testCases: 1_000))
     func pairingMatchesThePlainAlgorithm() async throws {
-        try await property(reaching: ["paired files", "split across tasks"]) { tc in
+        try await property(
+            reaching: ["paired files", "split across tasks", "a name past 64 characters"]
+        ) { tc in
             let left = try tc.draw(Self.paths, named: "left")
             let right = try tc.draw(Self.paths, named: "right")
             let threshold = try tc.draw(Self.threshold, named: "threshold")
@@ -339,6 +350,10 @@ struct FuzzyPairProperties {
             }
             if !right.isEmpty, max(1, pairsPerTask / right.count) < left.count {
                 try tc.event("split across tasks")
+            }
+            if left.union(right).contains(where: { Self.nameLength($0) > longestBitParallelPattern }
+            ) {
+                try tc.event("a name past 64 characters")
             }
         }
     }

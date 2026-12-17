@@ -227,3 +227,53 @@ func levenshteinDistance(
     }
     return row[n] <= limit ? row[n] : nil
 }
+
+/// The most characters a pattern of `bitParallelDistance` can have: one bit of a word each
+let longestBitParallelPattern = UInt64.bitWidth
+
+/// The Levenshtein distance from a pattern of 1 to 64 characters to a text, when it is at most
+/// `limit`, or nil when it is more, by Myers' bit-parallel algorithm as Hyyrö gives it for the
+/// distance between two strings. A column of the distance matrix is kept as the steps up and
+/// down between its cells, one bit for each of the pattern's characters, so each character of
+/// the text costs a few word operations, whatever the limit.
+///
+/// `masks[c]` has bit i set where the pattern's character i is number c, and no other bits,
+/// for every number c the text holds. Fuzzy matching sets one pattern's masks and compares it
+/// with many texts. Each character of the text moves the distance by one at most, so it stops
+/// once the distance so far, less the characters left, is past the limit.
+func bitParallelDistance(
+    patternLength: Int, masks: UnsafeBufferPointer<UInt64>, text: UnsafeBufferPointer<Int32>,
+    limit: Int
+) -> Int? {
+    precondition(
+        (1...longestBitParallelPattern).contains(patternLength),
+        "A bit-parallel pattern holds 1 to 64 characters")
+    // The names are the papers': pv and mv mark the cells one more and one less than the cell
+    // above, ph and mh the cells one more and one less than the cell to their left. At first
+    // each cell of the column is one more than the one above.
+    var pv = UInt64.max
+    var mv: UInt64 = 0
+    var distance = patternLength
+    let last: UInt64 = 1 << (patternLength - 1)
+    for position in text.indices {
+        let eq = masks[Int(text[position])]
+        let xv = eq | mv
+        let xh = (((eq & pv) &+ pv) ^ pv) | eq
+        var ph = mv | ~(xh | pv)
+        var mh = pv & xh
+        if ph & last != 0 {
+            distance += 1
+        } else if mh & last != 0 {
+            distance -= 1
+        }
+        // The row above the pattern is 0, 1, 2 and so on: one more in every column
+        ph = (ph << 1) | 1
+        mh <<= 1
+        pv = mh | ~(xv | ph)
+        mv = ph & xv
+        if distance - (text.count - position - 1) > limit {
+            return nil
+        }
+    }
+    return distance <= limit ? distance : nil
+}

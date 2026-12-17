@@ -136,13 +136,17 @@ func itemKind(at path: String) -> ItemKind? {
 }
 
 /// Lists the items a folder holds, each by its name as the volume stores it, the bytes
-/// without the terminating zero, and its kind, until `body` returns false or the list ends.
-/// The kind is nil where the listing doesn't give one, as on some volumes or for a whiteout:
-/// only a look-up can tell those. The name is valid only during the call. Returns false when
-/// the folder can't be opened.
+/// without the terminating zero, its kind, and a file's size, until `body` returns false or
+/// the list ends. The kind is nil where the listing doesn't give one, as on some volumes or
+/// for a whiteout, and the size is nil where it doesn't give one, as on Linux: only a look-up
+/// can tell those. The name is valid only during the call. Returns false when the folder
+/// can't be opened or read to its end.
 func listItems(
-    in folder: String, _ body: (Slice<UnsafeRawBufferPointer>, ItemKind?) -> Bool
+    in folder: String, _ body: (Slice<UnsafeRawBufferPointer>, ItemKind?, Int64?) -> Bool
 ) -> Bool {
+    #if canImport(Darwin)
+    listItemsInBulk(in: folder, body)
+    #else
     guard let directory = opendir(folder) else {
         return false
     }
@@ -156,14 +160,93 @@ func listItems(
                 default: nil
             }
         let goOn = withUnsafeBytes(of: entry.pointee.d_name) { bytes in
-            body(bytes.prefix { $0 != 0 }, kind)
+            body(bytes.prefix { $0 != 0 }, kind, nil)
         }
         if !goOn {
             break
         }
     }
     return true
+    #endif
 }
+
+#if canImport(Darwin)
+/// `listItems(in:_:)` through getattrlistbulk, which gives each item's kind and a file's size
+/// with its name, so a file's size needs no lstat of its own. Each entry in the buffer is
+/// its length, the set of attributes it holds, then those it holds of the error, the name,
+/// the kind and the size, in that order, each at a 4-byte boundary.
+private func listItemsInBulk(
+    in folder: String, _ body: (Slice<UnsafeRawBufferPointer>, ItemKind?, Int64?) -> Bool
+) -> Bool {
+    let descriptor = open(folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    guard descriptor >= 0 else {
+        return false
+    }
+    defer { close(descriptor) }
+    var request = attrlist()
+    request.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+    request.commonattr =
+        attrgroup_t(ATTR_CMN_RETURNED_ATTRS) | attrgroup_t(ATTR_CMN_NAME)
+        | attrgroup_t(ATTR_CMN_ERROR) | attrgroup_t(ATTR_CMN_OBJTYPE)
+    request.fileattr = attrgroup_t(ATTR_FILE_DATALENGTH)
+    let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 32 * 1024, alignment: 8)
+    defer { buffer.deallocate() }
+    guard let start = buffer.baseAddress else {
+        return false
+    }
+    while true {
+        let count = getattrlistbulk(descriptor, &request, start, buffer.count, 0)
+        guard count > 0 else {
+            return count == 0
+        }
+        var entry = UnsafeRawPointer(start)
+        for _ in 0..<count {
+            let length = Int(entry.loadUnaligned(as: UInt32.self))
+            var field = entry + MemoryLayout<UInt32>.size
+            let returned = field.loadUnaligned(as: attribute_set_t.self)
+            field += MemoryLayout<attribute_set_t>.size
+            var failed = false
+            if returned.commonattr & attrgroup_t(ATTR_CMN_ERROR) != 0 {
+                failed = field.loadUnaligned(as: UInt32.self) != 0
+                field += MemoryLayout<UInt32>.size
+            }
+            var name: Slice<UnsafeRawBufferPointer>?
+            if returned.commonattr & attrgroup_t(ATTR_CMN_NAME) != 0 {
+                // The name lies past the fixed fields, from where its reference starts
+                let reference = field.loadUnaligned(as: attrreference_t.self)
+                let bytes = UnsafeRawBufferPointer(
+                    start: field + Int(reference.attr_dataoffset),
+                    count: Int(reference.attr_length))
+                name = bytes.prefix { $0 != 0 }
+                field += MemoryLayout<attrreference_t>.size
+            }
+            var kind: ItemKind?
+            if returned.commonattr & attrgroup_t(ATTR_CMN_OBJTYPE) != 0 {
+                kind =
+                    switch field.loadUnaligned(as: fsobj_type_t.self) {
+                        case fsobj_type_t(VREG.rawValue): .file
+                        case fsobj_type_t(VDIR.rawValue): .folder
+                        case fsobj_type_t(VLNK.rawValue), fsobj_type_t(VFIFO.rawValue),
+                            fsobj_type_t(VSOCK.rawValue), fsobj_type_t(VCHR.rawValue),
+                            fsobj_type_t(VBLK.rawValue):
+                            .other
+                        default: nil
+                    }
+                field += MemoryLayout<fsobj_type_t>.size
+            }
+            var size: Int64?
+            if returned.fileattr & attrgroup_t(ATTR_FILE_DATALENGTH) != 0 {
+                size = Int64(field.loadUnaligned(as: off_t.self))
+            }
+            entry += length
+            // An entry whose attributes failed is left to a look-up
+            if let name, !body(name, failed ? nil : kind, failed ? nil : size) {
+                return true
+            }
+        }
+    }
+}
+#endif
 
 /// Whether two different paths name one item, such as `a` and `A` on a case-insensitive
 /// volume
@@ -487,6 +570,28 @@ func copyItem(at source: String, to destination: String) -> Result<Void, FileSys
     perform(.copy, path: source, destination: destination) {
         try $0.copyItem(atPath: source, toPath: destination)
     }
+}
+
+/// Clones a file on a volume whose files can share blocks, such as APFS, keeping what
+/// `copyItem` keeps. The clone is created whole or not at all, and an item already at the
+/// destination fails it, a symbolic link included. Returns nil where the volume can't clone,
+/// such as across volumes or on Linux, or on any other failure, for a copy to do the work and
+/// report what fails.
+func cloneItem(at source: String, to destination: String) -> Result<Void, FileSystemError>? {
+    #if canImport(Darwin)
+    // copyfile's forced clone drops the access control list, so clonefile is asked to keep it
+    if clonefile(source, destination, UInt32(CLONE_NOFOLLOW | CLONE_ACL)) == 0 {
+        return .success(())
+    }
+    guard errno == EEXIST else {
+        return nil
+    }
+    return .failure(
+        FileSystemError(
+            operation: .copy, path: source, destination: destination, reason: .alreadyExists))
+    #else
+    return nil
+    #endif
 }
 
 func moveItem(at source: String, to destination: String) -> Result<Void, FileSystemError> {

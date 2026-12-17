@@ -274,6 +274,7 @@ private func fullComparison(
                 rightPath: rightPath,
                 filesLeft: filesLeft,
                 filesRight: filesRight,
+                sizes: FileSizes(left: left.sizes, right: right.sizes),
                 concurrentReads: concurrentReads
             )
         } else {
@@ -284,6 +285,7 @@ private func fullComparison(
                 filesRight: filesRight,
                 matchPrecision: matchPrecision,
                 sizeTolerance: sizeTolerance,
+                sizes: FileSizes(left: left.sizes, right: right.sizes),
                 concurrentReads: concurrentReads
             )
         }
@@ -297,6 +299,7 @@ private func exactComparison(
     rightPath: String,
     filesLeft: Set<String>,
     filesRight: Set<String>,
+    sizes: FileSizes,
     concurrentReads: Int
 ) async throws -> DirectoryDifference {
     let onlyInLeft = filesLeft.subtracting(filesRight)
@@ -312,10 +315,11 @@ private func exactComparison(
         common: common,
         leftPath: leftPath,
         rightPath: rightPath,
+        sizes: sizes,
         concurrentReads: concurrentReads
     )
     let paired = try await classifyFuzzyMatches(
-        pairs, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0,
+        pairs, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0, sizes: sizes,
         concurrentReads: concurrentReads)
 
     return DirectoryDifference(
@@ -336,6 +340,7 @@ private func fuzzyComparison(
     filesRight: Set<String>,
     matchPrecision: Double,
     sizeTolerance: Double,
+    sizes: FileSizes,
     concurrentReads: Int
 ) async throws -> DirectoryDifference {
     let forms = otherForms(of: filesLeft, in: filesRight)
@@ -357,16 +362,18 @@ private func fuzzyComparison(
         common: exactCommon,
         leftPath: leftPath,
         rightPath: rightPath,
+        sizes: sizes,
         concurrentReads: concurrentReads
     )
     let paired = try await classifyFuzzyMatches(
-        pairs, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0,
+        pairs, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0, sizes: sizes,
         concurrentReads: concurrentReads)
     let fuzzy = try await classifyFuzzyMatches(
         fuzzyMatches,
         leftPath: leftPath,
         rightPath: rightPath,
         sizeTolerance: sizeTolerance,
+        sizes: sizes,
         concurrentReads: concurrentReads
     )
 
@@ -465,6 +472,7 @@ private func classifyFuzzyMatches(
     leftPath: String,
     rightPath: String,
     sizeTolerance: Double,
+    sizes: FileSizes,
     concurrentReads: Int
 ) async throws -> (common: Set<String>, modified: Set<String>) {
     let leftBase = absolutePath(leftPath)
@@ -474,12 +482,16 @@ private func classifyFuzzyMatches(
     let pairs = Array(fuzzyMatches)
     let differs = try await Array(pairs.indices).traverseAsync(concurrency: concurrentReads) {
         index -> Result<Bool, FileSystemError> in
-        let leftFullPath = joinPath(leftBase, pairs[index].key)
-        let rightFullPath = joinPath(rightBase, pairs[index].value)
+        let (left, right) = pairs[index]
+        let leftFullPath = joinPath(leftBase, left)
+        let rightFullPath = joinPath(rightBase, right)
+        let known = (sizes.left[left], sizes.right[right])
         return sizeTolerance > 0
-            ? filesAreSimilarSize(leftFullPath, rightFullPath, tolerance: sizeTolerance)
-                .map { !$0 }
-            : filesAreDifferent(leftFullPath, rightFullPath)
+            ? filesAreSimilarSize(
+                leftFullPath, rightFullPath, tolerance: sizeTolerance, sizes: known
+            )
+            .map { !$0 }
+            : filesAreDifferent(leftFullPath, rightFullPath, sizes: known)
     }
     .get()
 
@@ -514,6 +526,7 @@ private func optimizedComparison(
             leftPath: leftPath,
             rightPath: rightPath,
             ignore: ignore,
+            leftSizes: left.sizes,
             concurrentReads: concurrentReads
         )
 
@@ -538,6 +551,7 @@ private func optimizedComparison(
         filesRight: right.files.clear(of: left.skipped, on: leftPath),
         matchPrecision: matchPrecision,
         sizeTolerance: sizeTolerance,
+        sizes: FileSizes(left: left.sizes, right: right.sizes),
         concurrentReads: concurrentReads
     )
 
@@ -580,14 +594,16 @@ private func leafFoldersComparison(
         leftPath: leftPath,
         rightPath: rightPath,
         ignore: ignore,
+        leftSizes: left.sizes,
         concurrentReads: concurrentReads
     )
+    let sizes = FileSizes(left: left.sizes, right: rightLeaves.sizes)
     // A volume that keeps the Unicode forms apart finds no file by the other form: one in a
     // leaf folder is read by each side's spelling
     let forms = otherForms(
         of: filesLeft.subtracting(found).subtracting(foundModified), in: filesInRightLeaves)
     let paired = try await classifyFuzzyMatches(
-        forms, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0,
+        forms, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0, sizes: sizes,
         concurrentReads: concurrentReads)
     let exactSame = found.union(paired.common)
     let exactModified = foundModified.union(paired.modified)
@@ -621,6 +637,7 @@ private func leafFoldersComparison(
         leftPath: leftPath,
         rightPath: rightPath,
         sizeTolerance: sizeTolerance,
+        sizes: sizes,
         concurrentReads: concurrentReads
     )
 
@@ -643,6 +660,7 @@ private func checkLeftFilesInRight(
     leftPath: String,
     rightPath: String,
     ignore: Ignore,
+    leftSizes: [String: Int64],
     concurrentReads: Int
 ) async throws -> (
     common: Set<String>, modified: Set<String>, skipped: Set<String>, pairs: [String: String]
@@ -660,10 +678,10 @@ private func checkLeftFilesInRight(
     let statuses = try await Array(zip(lookUps, listed)).traverseAsync(
         concurrency: concurrentReads
     ) {
-        relativePath, listedKind -> Result<(String, FileStatus, String?), FileSystemError> in
+        relativePath, listedItem -> Result<(String, FileStatus, String?), FileSystemError> in
         // A path its right folder listed is found by the left's spelling, and has it
         let (spelling, kind) =
-            listedKind.map { (relativePath, $0) } ?? lookUp(relativePath, in: rightBase)
+            listedItem.map { (relativePath, $0.kind) } ?? lookUp(relativePath, in: rightBase)
         switch kind {
             case .file:
                 break
@@ -677,7 +695,7 @@ private func checkLeftFilesInRight(
         // Unicode form. That is a pair, unless a pattern ignores that spelling: the full scan
         // finds no such file then.
         let name =
-            listedKind == nil
+            listedItem == nil
             ? ownSpelling(
                 of: spelling, at: joinPath(rightBase, spelling), in: canonicalRight,
                 ignoresCase: ignoresCase)
@@ -691,7 +709,8 @@ private func checkLeftFilesInRight(
         }
 
         return filesAreDifferent(
-            joinPath(leftBase, relativePath), joinPath(rightBase, rightName ?? relativePath)
+            joinPath(leftBase, relativePath), joinPath(rightBase, rightName ?? relativePath),
+            sizes: (leftSizes[relativePath], listedItem?.size)
         )
         .map { isDifferent in (relativePath, isDifferent ? .modified : .same, rightName) }
     }
@@ -735,7 +754,7 @@ private let fewestFilesToList = 2
 private func listedRightItems(
     of paths: [String], in base: String, canonicalBase: String?, ignoresCase: Bool,
     concurrentReads: Int
-) async -> [ItemKind?] {
+) async -> [ListedItem?] {
     guard !paths.isEmpty else {
         return []
     }
@@ -759,7 +778,7 @@ private func listedRightItems(
     }
 
     let listings = await runs.traverseAsync(concurrency: concurrentReads) {
-        run -> [(index: Int, kind: ItemKind)] in
+        run -> [(index: Int, item: ListedItem)] in
         let folder = folderAndName(of: paths[keys[run.lowerBound].index]).folder
         let relativeFolder = String(Substring(folder))
         let path = relativeFolder.isEmpty ? base : joinPath(base, relativeFolder)
@@ -773,12 +792,12 @@ private func listedRightItems(
         else {
             return []
         }
-        var found: [(index: Int, kind: ItemKind)] = []
+        var found: [(index: Int, item: ListedItem)] = []
         var read = 0
         let limit = max(1024, 64 * run.count)
         // Through a buffer, as each read of the captured array would retain it
         keys.withUnsafeBufferPointer { keys in
-            _ = listItems(in: path) { name, kind in
+            _ = listItems(in: path) { name, kind, size in
                 read += 1
                 if let kind {
                     let hash = byteHash(name)
@@ -796,7 +815,7 @@ private func listedRightItems(
                         let index = keys[low].index
                         let parts = folderAndName(of: paths[index])
                         if parts.name.elementsEqual(name), parts.folder.elementsEqual(folder) {
-                            found.append((index, kind))
+                            found.append((index, ListedItem(kind: kind, size: size)))
                         }
                         low += 1
                     }
@@ -808,11 +827,18 @@ private func listedRightItems(
     }
     .get()
 
-    var kinds = [ItemKind?](repeating: nil, count: paths.count)
-    for (index, kind) in listings.joined() {
-        kinds[index] = kind
+    var items = [ListedItem?](repeating: nil, count: paths.count)
+    for (index, item) in listings.joined() {
+        items[index] = item
     }
-    return kinds
+    return items
+}
+
+/// A right item a folder listing found, and its size if it is a file and the listing gives
+/// sizes
+private struct ListedItem: Sendable {
+    let kind: ItemKind
+    let size: Int64?
 }
 
 /// A left path by its index, with hashes of the bytes of its folder and of its name. It holds
@@ -943,6 +969,15 @@ private func otherItems(among paths: Set<String>, in base: String) -> Set<String
 private struct Scan {
     var files = Set<String>()
     var skipped = Set<String>()
+    /// The files' sizes as the scan read them, so comparing a pair needs no lstat
+    var sizes: [String: Int64] = [:]
+}
+
+/// Sizes of the left's and the right's files that a scan read, each by its side's own
+/// relative path
+private struct FileSizes: Sendable {
+    var left: [String: Int64] = [:]
+    var right: [String: Int64] = [:]
 }
 
 extension Set<String> {
@@ -1051,7 +1086,7 @@ private func scanLeafDirectories(
             guard
                 case .success(let enumerator) = directoryEnumerator(
                     at: leafURL,
-                    includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey],
+                    includingPropertiesForKeys: Array(scannedKeys),
                     options: [.skipsSubdirectoryDescendants]
                 )
             else {
@@ -1059,9 +1094,7 @@ private func scanLeafDirectories(
             }
 
             while let fileURL = enumerator.nextObject() as? URL {
-                let resourceValues = try fileURL.resourceValues(forKeys: [
-                    .isDirectoryKey, .isRegularFileKey,
-                ])
+                let resourceValues = try fileURL.resourceValues(forKeys: scannedKeys)
                 if resourceValues.isDirectory == true {
                     continue
                 }
@@ -1075,6 +1108,7 @@ private func scanLeafDirectories(
                 }
                 if resourceValues.isRegularFile == true {
                     scan.files.insert(relativePath)
+                    scan.sizes[relativePath] = resourceValues.fileSize.map(Int64.init)
                 } else {
                     scan.skipped.insert(relativePath)
                 }
@@ -1084,6 +1118,10 @@ private func scanLeafDirectories(
         return scan
     }.value
 }
+
+/// What a scan reads of each item, read ahead with the listing. One set serves every item: a
+/// set built for each would cost an allocation and its keys' retains every time.
+private let scannedKeys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .fileSizeKey]
 
 /// Scans a directory and returns relative paths of all files
 @concurrent
@@ -1095,7 +1133,7 @@ private func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
     return try await Task.detached {
         let enumerator = try directoryEnumerator(
             at: baseURL,
-            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey],
+            includingPropertiesForKeys: Array(scannedKeys),
             options: recursive ? [] : [.skipsSubdirectoryDescendants]
         )
         .mapError { _ in DirectoryDifferenceError.accessDenied(path) }
@@ -1105,9 +1143,7 @@ private func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
         var scan = Scan()
 
         while let fileURL = enumerator.nextObject() as? URL {
-            let resourceValues = try fileURL.resourceValues(forKeys: [
-                .isDirectoryKey, .isRegularFileKey,
-            ])
+            let resourceValues = try fileURL.resourceValues(forKeys: scannedKeys)
             let relativePath = root.relativePath(of: fileURL)
 
             if resourceValues.isDirectory == true {
@@ -1120,6 +1156,7 @@ private func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
                 continue
             } else if resourceValues.isRegularFile == true {
                 scan.files.insert(relativePath)
+                scan.sizes[relativePath] = resourceValues.fileSize.map(Int64.init)
             } else {
                 // A symbolic link or named pipe: reading one can fail or never end
                 scan.skipped.insert(relativePath)
@@ -1158,7 +1195,8 @@ private struct ScanRoot {
     /// starts with neither prefix.
     func relativePath(of url: URL) -> String {
         let path = url.path(percentEncoded: false)
-        if let prefix = prefixes.first(where: path.hasPrefix) {
+        // A loop, as a closure over `path` would retain it for each item
+        for prefix in prefixes where path.hasPrefix(prefix) {
             // Directory URLs end in a slash, which standardizing drops
             let relative = path.dropFirst(prefix.count)
             return String(relative.hasSuffix("/") ? relative.dropLast() : relative)
@@ -1178,14 +1216,18 @@ private func findModifiedFiles(
     common: Set<String>,
     leftPath: String,
     rightPath: String,
+    sizes: FileSizes,
     concurrentReads: Int
 ) async throws -> Set<String> {
     let leftBase = absolutePath(leftPath)
     let rightBase = absolutePath(rightPath)
     let modified = try await Array(common).traverseAsync(concurrency: concurrentReads) {
         relativePath in
-        filesAreDifferent(joinPath(leftBase, relativePath), joinPath(rightBase, relativePath))
-            .map { isDifferent in isDifferent ? relativePath : nil }
+        filesAreDifferent(
+            joinPath(leftBase, relativePath), joinPath(rightBase, relativePath),
+            sizes: (sizes.left[relativePath], sizes.right[relativePath])
+        )
+        .map { isDifferent in isDifferent ? relativePath : nil }
     }
     .get()
     return Set(modified.compactMap(\.self))
@@ -1199,32 +1241,38 @@ public let defaultConcurrentReads = 4
 
 /// Compares two files to determine if they have different content. It reads in place, so it
 /// is called from `@concurrent` code, which runs off any actor.
-private func filesAreDifferent(_ path1: String, _ path2: String) -> Result<
-    Bool, FileSystemError
-> {
+private func filesAreDifferent(
+    _ path1: String, _ path2: String, sizes: (Int64?, Int64?) = (nil, nil)
+) -> Result<Bool, FileSystemError> {
     // First compare file sizes for quick check, then content
-    flatten(fileAttributes(at: path1), fileAttributes(at: path2))
+    flatten(fileSize(at: path1, known: sizes.0), fileSize(at: path2, known: sizes.1))
         .flatMap { left, right in
-            left.size != right.size
+            left != right
                 ? .success(true) : fileContentsEqual(path1, path2).map { equal in !equal }
         }
+}
+
+/// A file's size: the one a scan or listing read, or else the one lstat reads now
+private func fileSize(at path: String, known: Int64?) -> Result<Int64, FileSystemError> {
+    known.map { .success($0) } ?? fileAttributes(at: path).map(\.size)
 }
 
 /// Compares two files to determine if they have similar sizes within a tolerance
 private func filesAreSimilarSize(
     _ left: String,
     _ right: String,
-    tolerance: Double
+    tolerance: Double,
+    sizes: (Int64?, Int64?) = (nil, nil)
 ) -> Result<Bool, FileSystemError> {
-    flatten(fileAttributes(at: left), fileAttributes(at: right))
+    flatten(fileSize(at: left, known: sizes.0), fileSize(at: right, known: sizes.1))
         .map { left, right in
-            if left.size == 0 && right.size == 0 {
+            if left == 0 && right == 0 {
                 return true
             }
 
-            let minSize = min(left.size, right.size)
+            let minSize = min(left, right)
             let allowedDifference = Double(minSize) * tolerance
-            let actualDifference = abs(Double(left.size) - Double(right.size))
+            let actualDifference = abs(Double(left) - Double(right))
 
             return actualDifference <= allowedDifference
         }
@@ -1423,6 +1471,8 @@ private struct FuzzyNames: Sendable {
     let starts: [Int]
     let lengths: [Int]
     let codes: [Int32]
+    /// How many distinct characters the names hold: their numbers are 0 up to this
+    let characterCount: Int
     /// Each name's characters counted, which rules out most pairs before their distance
     let counts: [CharacterCounts]
     let leftCount: Int
@@ -1470,6 +1520,7 @@ private struct FuzzyNames: Sendable {
         self.starts = starts
         self.lengths = lengths
         self.codes = codes
+        characterCount = numbers.count
         counts = zip(starts, lengths).map { start, length in
             CharacterCounts(codes[start..<start + length])
         }
@@ -1496,39 +1547,64 @@ private struct FuzzyNames: Sendable {
         var found: [FuzzyCandidate] = []
         // One cell more than the longest name has characters
         var row = [Int](repeating: 0, count: limits.count)
+        // The masks of one left name at a time, for the bit-parallel distance
+        var masks = [UInt64](repeating: 0, count: characterCount)
         codes.withUnsafeBufferPointer { codes in
             row.withUnsafeMutableBufferPointer { row in
-                for leftIndex in rows {
-                    let leftLength = lengths[leftIndex]
-                    let leftCounts = counts[leftIndex]
-                    let leftName = UnsafeBufferPointer(
-                        rebasing: codes[starts[leftIndex]..<starts[leftIndex] + leftLength])
-                    for run in lengthRuns {
-                        let longer = max(leftLength, run.length)
-                        let limit = limits[longer]
-                        guard limit >= 0, abs(leftLength - run.length) <= limit else {
-                            continue
+                masks.withUnsafeMutableBufferPointer { masks in
+                    for leftIndex in rows {
+                        let leftLength = lengths[leftIndex]
+                        let leftCounts = counts[leftIndex]
+                        let leftName = UnsafeBufferPointer(
+                            rebasing: codes[starts[leftIndex]..<starts[leftIndex] + leftLength])
+                        // A name that fits in a word is the pattern for every right name, so
+                        // its masks are set once. A longer one takes the banded distance.
+                        let bitParallel = (1...longestBitParallelPattern).contains(leftLength)
+                        if bitParallel {
+                            for (position, code) in leftName.enumerated() {
+                                masks[Int(code)] |= 1 << position
+                            }
                         }
-                        for position in run.range {
-                            let rightIndex = rightByLength[position]
-                            guard leftCounts.fewestEdits(to: counts[rightIndex]) <= limit else {
+                        for run in lengthRuns {
+                            let longer = max(leftLength, run.length)
+                            let limit = limits[longer]
+                            guard limit >= 0, abs(leftLength - run.length) <= limit else {
                                 continue
                             }
-                            let rightName = UnsafeBufferPointer(
-                                rebasing: codes[
-                                    starts[rightIndex]..<starts[rightIndex] + run.length])
-                            guard
-                                let distance = levenshteinDistance(
-                                    leftName, rightName, limit: limit, row: row)
-                            else {
-                                continue
+                            for position in run.range {
+                                let rightIndex = rightByLength[position]
+                                guard leftCounts.fewestEdits(to: counts[rightIndex]) <= limit
+                                else {
+                                    continue
+                                }
+                                let rightName = UnsafeBufferPointer(
+                                    rebasing: codes[
+                                        starts[rightIndex]..<starts[rightIndex] + run.length])
+                                let distance =
+                                    bitParallel
+                                    ? bitParallelDistance(
+                                        patternLength: leftLength,
+                                        masks: UnsafeBufferPointer(masks), text: rightName,
+                                        limit: limit)
+                                    : levenshteinDistance(
+                                        leftName, rightName, limit: limit, row: row)
+                                guard let distance else {
+                                    continue
+                                }
+                                found.append(
+                                    FuzzyCandidate(
+                                        left: leftIndex, right: rightIndex,
+                                        similarity: similarity(
+                                            distance: distance, maxLength: longer),
+                                        sameDirectory: directories[leftIndex]
+                                            == directories[rightIndex]
+                                    ))
                             }
-                            found.append(
-                                FuzzyCandidate(
-                                    left: leftIndex, right: rightIndex,
-                                    similarity: similarity(distance: distance, maxLength: longer),
-                                    sameDirectory: directories[leftIndex] == directories[rightIndex]
-                                ))
+                        }
+                        if bitParallel {
+                            for code in leftName {
+                                masks[Int(code)] = 0
+                            }
                         }
                     }
                 }
