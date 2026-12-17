@@ -1,10 +1,10 @@
-// swift-tools-version: 6.3
+// swift-tools-version: 6.4
 import PackageDescription
 
 let package = Package(
     name: "Files",
     platforms: [
-        .macOS(.v26)
+        .macOS(.v27)
     ],
     products: [
         .library(
@@ -18,9 +18,9 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
-        .package(url: "https://github.com/velocityzen/fp-swift", from: "4.2.1"),
-        .package(url: "https://github.com/velocityzen/fp-swift-bracket", from: "2.1.0"),
-        .package(url: "https://github.com/velocityzen/ProgramStatus", from: "0.4.0"),
+        .package(url: "https://github.com/velocityzen/fp-swift", from: "4.9.0"),
+        .package(url: "https://github.com/velocityzen/fp-swift-bracket", from: "3.0.3"),
+        .package(url: "https://github.com/velocityzen/ProgramStatus", from: "0.4.1"),
         // Property-based tests. Test targets only, so FilesKit's users never fetch it.
         .package(url: "https://github.com/velocityzen/hegel-swift", from: "0.53.0"),
     ],

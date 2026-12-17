@@ -1,5 +1,5 @@
 {
-  "originHash" : "f0f0008e54435b4d2f7ce54312a97ef67d559caba0ded1738825f701ee998d62",
+  "originHash" : "641d0b7e52b5bf215efe3aa52c4475360c46a1e093b42e86a36bf9eb1adda863",
   "pins" : [
     {
       "identity" : "benchmark",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/velocityzen/fp-swift",
       "state" : {
-        "revision" : "807c45c000a42c803f72313dbdffc9ab731bba88",
-        "version" : "4.2.1"
+        "revision" : "87ec183a1dbb1eb3bba5c61a1310a458b4c81039",
+        "version" : "4.9.0"
       }
     },
     {
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/velocityzen/fp-swift-bracket",
       "state" : {
-        "revision" : "85c0404bb60050060572c9a003b729b9ad741e81",
-        "version" : "2.1.0"
+        "revision" : "89a3d593d38d6f6380eaf4a134e727aa4558a55b",
+        "version" : "3.0.3"
       }
     },
     {
@@ -51,8 +51,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/velocityzen/ProgramStatus",
       "state" : {
-        "revision" : "7c2b321ff5e4a5e6042267c0486e76845a7df125",
-        "version" : "0.4.0"
+        "revision" : "e1a5839a8bc676e7999584151cab82c76980aff9",
+        "version" : "0.4.1"
       }
     },
     {

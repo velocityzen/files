@@ -1,4 +1,4 @@
-// swift-tools-version: 6.3
+// swift-tools-version: 6.4
 
 import PackageDescription
 
@@ -6,7 +6,7 @@ import PackageDescription
 // `swift package benchmark` from this directory.
 let package = Package(
     name: "files-benchmarks",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS(.v27)],
     dependencies: [
         .package(name: "Files", path: ".."),
         .package(

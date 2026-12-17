@@ -36,7 +36,7 @@ A fast and efficient command-line tool for comparing and synchronizing directori
 
 ## Installation
 
-Files requires macOS 26 or later.
+Files requires macOS 27 or later.
 
 ### Download Pre-built Binary
 
@@ -788,7 +788,7 @@ files sync ~/projects/myapp /mnt/desktop/projects/myapp --two-way --conflict-res
 
 # Building
 
-Building needs Swift 6.3 or later (Xcode 26.4 or later).
+Building needs Swift 6.4 or later (Xcode 27.1 or later).
 
 ```
 swift build -c release \

@@ -26,5 +26,8 @@ jobs:
     uses: velocityzen/actions/.github/workflows/swift-nightly.yml@2c9692c9cc281d73291483a8af2f604a2e28e5f3 # v1.5.0
     with:
       swift-version: "6.4"
+      # The package needs macOS 27, which only the xcode-27 image (a public preview) runs
+      macos-runner: xcode-27
+      xcode: /Applications/Xcode_27.1.app
       arguments: --filter Properties
       scale: "10"

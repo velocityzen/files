@@ -17,7 +17,7 @@ Fixtures are created in each benchmark's setup, in the temporary directory, and 
 
 ## Running
 
-Requires Swift 6.3 or later. Malloc statistics come from the benchmark package's malloc interposer, so there is nothing to install.
+Requires Swift 6.4 or later. Malloc statistics come from the benchmark package's malloc interposer, so there is nothing to install.
 
 Run everything from this directory:
 
