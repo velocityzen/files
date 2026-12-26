@@ -1,0 +1,62 @@
+import FP
+import Foundation
+
+/// Where the files of one side go by their patterns. A file is in one of the two, or, if its
+/// kind has no pattern, in neither.
+struct NewPaths: Sendable {
+    /// The new path of each file, by its own path
+    var paths: [String: String] = [:]
+    var skipped: [String: SkipReason] = [:]
+}
+
+extension PathPatterns {
+    /// Reads the tags of the files that have a pattern, up to `concurrentReads` files at once.
+    /// The tags of other files are not read.
+    @concurrent
+    func newPaths(
+        of files: Set<String>, in base: String, ignoring isIgnored: @Sendable (String) -> Bool,
+        concurrentReads: Int
+    ) async -> NewPaths {
+        let named = files.compactMap { path in pattern(for: path).map { (path, $0) } }
+        // Each result is kept beside its path, so one failure doesn't end the others
+        let results = await named.traverseAsync(concurrency: concurrentReads) {
+            path, pattern -> (path: String, newPath: Result<String, SkipReason>) in
+            (path, newPath(of: path, in: base, pattern))
+        }
+        .get()
+
+        var found = NewPaths()
+        for (path, result) in results {
+            switch result {
+                case .success(let newPath) where isIgnored(newPath):
+                    found.skipped[path] = .ignoredPath(newPath)
+                case .success(let newPath): found.paths[path] = newPath
+                case .failure(let reason): found.skipped[path] = reason
+            }
+        }
+        return found
+    }
+}
+
+/// Reads only what the pattern needs: a pattern with nothing but the file's name and date also
+/// gives a path to a file whose tags are damaged
+private func newPath(of path: String, in base: String, _ pattern: PathPattern) -> Result<
+    String, SkipReason
+> {
+    let fullPath = joinPath(base, path)
+    let modified =
+        pattern.needsModificationDate
+        ? (try? fileAttributes(at: fullPath).get())?.modificationDate : nil
+    let tags =
+        pattern.needsTags
+        ? MediaTags.read(pattern.kind, from: fullPath) : .success(.none(of: pattern.kind))
+    return tags.mapError(SkipReason.unreadable).flatMap { tags in
+        pattern.path(
+            for: MediaFile(
+                name: (path as NSString).lastPathComponent, modified: modified, tags: tags)
+        )
+        .mapError(SkipReason.noValue)
+    }
+}
+
+extension SkipReason: Error {}

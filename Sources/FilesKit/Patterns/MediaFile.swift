@@ -19,6 +19,15 @@ public enum MediaTags: Sendable, Equatable {
             case .video: VideoTags.read(from: path).map(MediaTags.video)
         }
     }
+
+    /// The tags of a file that has none
+    static func none(of kind: MediaKind) -> MediaTags {
+        switch kind {
+            case .image: .image(ImageTags())
+            case .music: .music(MusicTags())
+            case .video: .video(VideoTags())
+        }
+    }
 }
 
 /// Everything about a file that a pattern can put in its new path

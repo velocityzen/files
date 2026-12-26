@@ -33,6 +33,8 @@ public struct FileOperation: Sendable, Equatable, Hashable {
     public let right: String
     /// Why sync left the file alone, for `.skip`
     public internal(set) var reason: String? = nil
+    /// The path in the destination that a pattern gives the file, if one does
+    public internal(set) var newPath: String? = nil
     /// Whether an update writes over the file it compared. A one-way update of a fuzzy pair
     /// writes the left's file by the left's name, next to the right's file, so like a copy it
     /// never replaces what is there, such as a file a pattern ignores.
@@ -87,10 +89,14 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
     case operationFailed(String)
     /// One directory is inside the other, so each side's files are also the other's
     case nestedDirectories(String, String)
+    /// A pattern leads from a file's tags to its path, and nothing leads back
+    case patternsInTwoWaySync
 
     public var errorDescription: String? {
         switch self {
             case .nestedDirectories(let inner, let outer): "\(inner) is inside \(outer)"
+            case .patternsInTwoWaySync:
+                "Patterns name files in one direction only, so two-way sync can't use them"
             case .invalidDirectory(let path): "Invalid directory: \(path)"
             case .accessDenied(let message): "Access denied: \(message)"
             case .operationFailed(let message): "Operation failed: \(message)"
@@ -125,6 +131,9 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
 ///     One-way sync without deletions updates a changed pair by the left's name, next to the right's file
 ///   - sizeTolerance: Maximum allowed file size difference ratio for fuzzy-matched files (0.0 to 1.0, default: 0.0)
 ///   - concurrentReads: How many pairs of files are read and compared at once, at least 1 (default: `defaultConcurrentReads`)
+///   - patterns: Where the copies of images, music and videos go, by their tags (default: none,
+///     so every file keeps its path). A copy at such a path never replaces a file. A sync that
+///     can't tell the new path of some file deletes nothing. One-way sync only
 /// - Returns: An AsyncStream that yields OperationResult for each completed operation. A
 ///   copy of 10 MiB or more also yields successes along the way, with the
 ///   bytes copied so far; the `Array` helpers count only each operation's last result.
@@ -144,8 +153,17 @@ public func directorySync(
     ignore: Ignore? = nil,
     matchPrecision: Double = 1.0,
     sizeTolerance: Double = 0.0,
-    concurrentReads: Int = defaultConcurrentReads
+    concurrentReads: Int = defaultConcurrentReads,
+    patterns: PathPatterns = PathPatterns()
 ) async -> AsyncStream<OperationResult> {
+    if case .twoWay = mode, !patterns.isEmpty {
+        let error = DirectorySyncError.patternsInTwoWaySync
+        return .fastFail(
+            on: FileOperation.compareOperation(
+                leftPath: leftPath, rightPath: rightPath, error: error.localizedDescription),
+            with: error)
+    }
+
     let rightMode: IncludeOnlyInRight =
         switch mode {
             case .oneWay:
@@ -172,7 +190,8 @@ public func directorySync(
         ignore: ignore,
         matchPrecision: matchPrecision,
         sizeTolerance: sizeTolerance,
-        concurrentReads: concurrentReads
+        concurrentReads: concurrentReads,
+        patterns: patterns
     )
 
     if Task.isCancelled {
@@ -231,12 +250,12 @@ public func directorySync(
     }
 
     // Items that are neither files nor folders, such as symbolic links and named pipes,
-    // are left alone on both sides
+    // are left alone on both sides, and so are files with no path of their own
     operations += diff.skipped.map {
         FileOperation(
             type: .skip, relativePath: $0, left: joinPath(leftBase, $0),
-            right: joinPath(rightBase, $0),
-            reason: "not a file or folder, such as a symbolic link")
+            right: joinPath(rightBase, diff.rightPath(for: $0)),
+            reason: diff.skipReason(for: $0).description, newPath: diff.newPaths[$0])
     }
 
     if rightMode == .leafFoldersOnly {
@@ -324,20 +343,59 @@ private func planOneWaySync(
     rightPath: String,
     deletions: Bool
 ) -> [FileOperation] {
+    // The copy of a file whose new path is unknown looks like a file that only the right has
+    let unknown = diff.skipReasons.values.filter(\.isPathUnknown).count
+    guard !deletions || unknown == 0 else {
+        let kept = diff.onlyInRight.count
+        let operations = planOneWaySync(
+            diff: diff, leftPath: leftPath, rightPath: rightPath, deletions: false)
+        guard kept > 0 else {
+            return operations
+        }
+        return operations + [
+            FileOperation(
+                type: .skip, relativePath: ".", left: nil, right: rightPath,
+                reason: "nothing is deleted, because the new path of \(unknown) skipped"
+                    + " file(s) is unknown: \(kept) file(s) only in the destination stay")
+        ]
+    }
+
+    // A file with a new path never updates what is there: a different file took the name
+    let named = diff.newPaths
+    let taken = diff.modified.filter { named[$0] != nil }
+    let takenOps = taken.map { path in
+        let rightName = diff.rightPath(for: path)
+        return FileOperation(
+            type: .skip, relativePath: path, left: joinPath(leftPath, path),
+            right: joinPath(rightPath, rightName),
+            reason: "its new path \(rightName) is taken by a different file",
+            newPath: named[path])
+    }
+
     // A mirror makes the right match the left exactly, so it gives the right the left's
     // names: the right file of a pair whose names differ, by fuzzy matching or because the
     // volume takes them as one name, such as `A` for the right's `a` on a case-insensitive
     // volume, is deleted, and the left's file is copied by the left's name. Names that
     // differ only in Unicode form are one name, so that file is updated where it is.
-    let renamed = deletions ? diff.matches.filter { $0.key != $0.value } : [:]
+    // A pattern's name for a file is the right's own already, and so is the spelling of a
+    // folder that such files keep in place.
+    let kept = foldersOfNamedFiles(diff)
+    let renamed =
+        deletions
+        ? diff.matches.filter { left, right in
+            left != right && named[left] == nil
+                && !(caseFolded(left) == caseFolded(right)
+                    && folders(of: right).contains { kept.contains(caseFolded($0)) })
+        } : [:]
 
     // Copy files only in left
     let copyOps = diff.onlyInLeft.union(renamed.keys).map {
-        createFileOperation(
+        FileOperation(
             type: .copy,
             relativePath: $0,
-            leftBasePath: leftPath,
-            rightBasePath: rightPath
+            left: joinPath(leftPath, $0),
+            right: joinPath(rightPath, named[$0] ?? $0),
+            newPath: named[$0]
         )
     }
 
@@ -356,7 +414,8 @@ private func planOneWaySync(
     // Update modified files. A file the volume names another way is updated where it is,
     // by the right's name, so a volume that tells the names apart never makes a second
     // file. A fuzzy pair is written by the left's name: the right's file stays as it is.
-    let updateOps = diff.modified.subtracting(renamed.keys).map { relativePath in
+    let updateOps = diff.modified.subtracting(renamed.keys).subtracting(taken).map {
+        relativePath in
         let rightName = diff.rightPath(for: relativePath)
         let inPlace =
             rightName == relativePath
@@ -376,7 +435,7 @@ private func planOneWaySync(
     // left is a copy of `A` and a deletion of `a`, and both name the same file on the right:
     // deleting after the copy would delete the copy.
     let byPath: (FileOperation, FileOperation) -> Bool = { $0.relativePath < $1.relativePath }
-    return deleteOps.sorted(by: byPath) + (copyOps + updateOps).sorted(by: byPath)
+    return deleteOps.sorted(by: byPath) + (copyOps + updateOps + takenOps).sorted(by: byPath)
 }
 
 /// Plans two-way sync operations with conflict resolution
@@ -622,6 +681,16 @@ private func copyOperation(
             { continuation.success(operation: operation, bytesTransferred: $0) },
             { continuation.failure(operation: operation, error: $0) }
         )
+}
+
+/// The right's folders that hold a file which a pattern names, case-folded. A mirror can't give
+/// such a folder the left's spelling: the folder stays as long as the file does.
+private func foldersOfNamedFiles(_ diff: DirectoryDifference) -> Set<String> {
+    Set(diff.newPaths.keys.flatMap { folders(of: diff.rightPath(for: $0)) }.map(caseFolded))
+}
+
+private func caseFolded(_ path: String) -> String {
+    path.folding(options: .caseInsensitive, locale: nil)
 }
 
 /// Copies next to the destination first and moves the copy into place, so a failed or

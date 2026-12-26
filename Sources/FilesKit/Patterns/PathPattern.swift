@@ -16,6 +16,25 @@ public struct PathPattern: Sendable, Equatable, CustomStringConvertible {
     /// The folders from the outermost in, then the file's name without its extension
     let names: [[Part]]
 
+    private var tags: [PathTag] {
+        names.flatMap(\.self).flatMap { part -> [PathTag] in
+            switch part {
+                case .text: []
+                case .tags(let tags, _): tags
+            }
+        }
+    }
+
+    /// Whether the path depends on when a file was last changed
+    var needsModificationDate: Bool {
+        tags.contains { [.modifiedYear, .modifiedMonth, .modifiedDay].contains($0) }
+    }
+
+    /// Whether the path depends on what is in a file, and not only on its name and date
+    var needsTags: Bool {
+        tags.contains { ![.file, .modifiedYear, .modifiedMonth, .modifiedDay].contains($0) }
+    }
+
     /// The path of a file's copy in the destination. The file's extension goes at its end as it
     /// is. The path depends on nothing but the pattern and the file, so a second run finds the
     /// copies of the first.

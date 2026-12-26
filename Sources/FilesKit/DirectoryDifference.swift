@@ -25,21 +25,39 @@ public struct DirectoryDifference: Sendable, Codable {
     /// takes as the same name, so a sync neither copies over them nor deletes what faces them.
     /// A comparison that doesn't scan the whole right lists a right item it meets by the
     /// left's name for it.
+    ///
+    /// Also files that patterns name but that got no path of their own, for a reason in
+    /// `skipReasons`.
     public let skipped: Set<String>
+
+    /// Why an item in `skipped` was left out. One that is not here is neither a file nor a
+    /// folder.
+    public let skipReasons: [String: SkipReason]
+
+    /// Left files that a pattern gives a path on the right: left relative path to that path.
+    /// Such a file is compared with the right file at its new path, and with no other.
+    public let newPaths: [String: String]
 
     /// Returns true if there are any differences between the directories
     public var hasDifferences: Bool {
         !onlyInLeft.isEmpty || !onlyInRight.isEmpty || !modified.isEmpty
     }
 
-    /// Right relative path for a left file in `common` or `modified`
+    /// Right relative path for a left file: that of its pair in `common` or `modified`, or
+    /// where a copy of it goes
     public func rightPath(for leftPath: String) -> String {
-        matches[leftPath] ?? leftPath
+        matches[leftPath] ?? newPaths[leftPath] ?? leftPath
+    }
+
+    /// Why an item in `skipped` was left out
+    public func skipReason(for path: String) -> SkipReason {
+        skipReasons[path] ?? .notFileOrFolder
     }
 
     // Custom coding keys to maintain JSON compatibility
     private enum CodingKeys: String, CodingKey {
-        case onlyInLeft, onlyInRight, common, modified, matches, skipped, summary
+        case onlyInLeft, onlyInRight, common, modified, matches, skipped, skipReasons, newPaths
+        case summary
     }
 
     // Helper struct for JSON encoding/decoding summary
@@ -70,6 +88,13 @@ public struct DirectoryDifference: Sendable, Codable {
             try container.decodeIfPresent([String: String].self, forKey: .matches) ?? [:]
         self.skipped = Set(try container.decodeIfPresent([String].self, forKey: .skipped) ?? [])
 
+        // Snapshots written before patterns have neither
+        self.skipReasons =
+            try container.decodeIfPresent([String: String].self, forKey: .skipReasons)?
+            .mapValues(SkipReason.recorded) ?? [:]
+        self.newPaths =
+            try container.decodeIfPresent([String: String].self, forKey: .newPaths) ?? [:]
+
         // Summary is optional and we don't need to store it
         _ = try? container.decodeIfPresent(Summary.self, forKey: .summary)
     }
@@ -84,6 +109,8 @@ public struct DirectoryDifference: Sendable, Codable {
         try container.encode(Array(modified).sorted(), forKey: .modified)
         try container.encode(matches, forKey: .matches)
         try container.encode(Array(skipped).sorted(), forKey: .skipped)
+        try container.encode(skipReasons.mapValues(\.description), forKey: .skipReasons)
+        try container.encode(newPaths, forKey: .newPaths)
 
         // Add summary for better readability
         let summary = Summary(
@@ -98,7 +125,8 @@ public struct DirectoryDifference: Sendable, Codable {
 
     public init(
         onlyInLeft: Set<String>, onlyInRight: Set<String>, common: Set<String>,
-        modified: Set<String>, matches: [String: String] = [:], skipped: Set<String> = []
+        modified: Set<String>, matches: [String: String] = [:], skipped: Set<String> = [],
+        skipReasons: [String: SkipReason] = [:], newPaths: [String: String] = [:]
     ) {
         self.onlyInLeft = onlyInLeft
         self.onlyInRight = onlyInRight
@@ -106,13 +134,28 @@ public struct DirectoryDifference: Sendable, Codable {
         self.modified = modified
         self.matches = matches
         self.skipped = skipped
+        self.skipReasons = skipReasons
+        self.newPaths = newPaths
+    }
+
+    /// Both differences in one. No file is in both.
+    fileprivate func merging(_ other: DirectoryDifference) -> DirectoryDifference {
+        DirectoryDifference(
+            onlyInLeft: onlyInLeft.union(other.onlyInLeft),
+            onlyInRight: onlyInRight.union(other.onlyInRight),
+            common: common.union(other.common), modified: modified.union(other.modified),
+            matches: matches.merging(other.matches) { own, _ in own },
+            skipped: skipped.union(other.skipped),
+            skipReasons: skipReasons.merging(other.skipReasons) { own, _ in own },
+            newPaths: newPaths.merging(other.newPaths) { own, _ in own })
     }
 
     /// The same difference, with these items skipped
     fileprivate func skipping(_ items: Set<String>) -> DirectoryDifference {
         DirectoryDifference(
             onlyInLeft: onlyInLeft, onlyInRight: onlyInRight, common: common, modified: modified,
-            matches: matches, skipped: skipped.union(items))
+            matches: matches, skipped: skipped.union(items), skipReasons: skipReasons,
+            newPaths: newPaths)
     }
 }
 
@@ -161,6 +204,9 @@ public enum IncludeOnlyInRight: Sendable {
 ///   - concurrentReads: How many pairs of files are read and compared at once; below 1 counts
 ///                      as 1 (default: `defaultConcurrentReads`). Raise it for volumes where
 ///                      each read waits on the network.
+///   - patterns: Where the left's images, music and videos are on the right, by their tags
+///               (default: none, so every file is at its own path). A file that a pattern
+///               names is compared by its exact new path, never by a fuzzy match.
 /// - Returns: A `Result` containing either the `DirectoryDifference` or a `DirectoryDifferenceError`
 public func directoryDifference(
     left leftPath: String,
@@ -170,7 +216,8 @@ public func directoryDifference(
     ignore: Ignore? = nil,
     matchPrecision: Double = 1.0,
     sizeTolerance: Double = 0.0,
-    concurrentReads: Int = defaultConcurrentReads
+    concurrentReads: Int = defaultConcurrentReads,
+    patterns pathPatterns: PathPatterns = PathPatterns()
 ) async -> Result<DirectoryDifference, DirectoryDifferenceError> {
     // A concurrent traverse needs at least one transform in flight
     let concurrentReads = max(1, concurrentReads)
@@ -187,11 +234,21 @@ public func directoryDifference(
 
     // Scan left directory and choose comparison strategy
     do {
-        let left = try await scanDirectory(
+        let scanned = try await scanDirectory(
             at: leftPath,
             recursive: recursive,
             ignore: patterns
         )
+
+        // Files that a pattern names are found on the right by their new paths, and then only
+        // the others are left to compare by their own
+        let newPaths = await pathPatterns.newPaths(
+            of: scanned.files, in: absolutePath(leftPath),
+            ignoring: { isIgnored($0, by: patterns) }, concurrentReads: concurrentReads)
+        let named = try await namedComparison(
+            leftPath: leftPath, rightPath: rightPath, newPaths: newPaths, leftSizes: scanned.sizes,
+            ignore: patterns, concurrentReads: concurrentReads)
+        let left = scanned.without(named)
 
         // Choose the appropriate comparison strategy based on includeOnlyInRight mode
         let diff =
@@ -201,6 +258,7 @@ public func directoryDifference(
                         leftPath: leftPath,
                         rightPath: rightPath,
                         left: left,
+                        named: named,
                         recursive: recursive,
                         ignore: patterns,
                         matchPrecision: matchPrecision,
@@ -212,6 +270,7 @@ public func directoryDifference(
                         leftPath: leftPath,
                         rightPath: rightPath,
                         left: left,
+                        named: named,
                         recursive: recursive,
                         ignore: patterns,
                         matchPrecision: matchPrecision,
@@ -223,18 +282,116 @@ public func directoryDifference(
                         leftPath: leftPath,
                         rightPath: rightPath,
                         left: left,
+                        named: named,
                         ignore: patterns,
                         matchPrecision: matchPrecision,
                         sizeTolerance: sizeTolerance,
                         concurrentReads: concurrentReads
                     )
             }
-        return .success(diff)
+        return .success(
+            named.newPaths.isEmpty && named.skipped.isEmpty ? diff : diff.merging(named))
     } catch let error as DirectoryDifferenceError {
         return .failure(error)
     } catch {
         return .failure(.accessDenied(error.localizedDescription))
     }
+}
+
+/// Compares the files that patterns name with the right files at their new paths. Each path is
+/// looked up on the right, so this costs the same in every mode.
+///
+/// Two left files can get one path. If the right has a file there, each is compared with it.
+/// If not, the first by its own path gets it, and the others are skipped: they would replace
+/// the first, or are the same as it.
+@concurrent
+private func namedComparison(
+    leftPath: String,
+    rightPath: String,
+    newPaths: NewPaths,
+    leftSizes: [String: Int64],
+    ignore: Ignore,
+    concurrentReads: Int
+) async throws -> DirectoryDifference {
+    guard !newPaths.paths.isEmpty else {
+        return DirectoryDifference(
+            onlyInLeft: [], onlyInRight: [], common: [], modified: [],
+            skipped: Set(newPaths.skipped.keys), skipReasons: newPaths.skipped)
+    }
+    let leftBase = absolutePath(leftPath)
+    let rightBase = absolutePath(rightPath)
+    let ignoresCase = volumeIgnoresCase(at: rightBase)
+    // The left files that get one name on the right's volume, the first one first
+    let groups = Dictionary(grouping: newPaths.paths.keys) { path in
+        let newPath = newPaths.paths[path] ?? path
+        return ignoresCase ? newPath.folding(options: .caseInsensitive, locale: nil) : newPath
+    }
+    .values.map { $0.sorted() }
+    let owners = Dictionary(
+        groups.compactMap { group in
+            group.first.flatMap { first in newPaths.paths[first].map { ($0, first) } }
+        }, uniquingKeysWith: { first, _ in first })
+    let found = try await checkLeftFilesInRight(
+        leftFiles: Set(owners.keys), leftNames: owners, leftPath: leftPath, rightPath: rightPath,
+        ignore: ignore,
+        leftSizes: owners.compactMapValues { leftSizes[$0] }, concurrentReads: concurrentReads)
+
+    // What the files after the first of each group are compared with: the right file that has
+    // the path, or else the first, which gets it
+    let others = groups.flatMap { group -> [(path: String, other: String, size: Int64?)] in
+        guard let first = group.first, let newPath = newPaths.paths[first] else {
+            return []
+        }
+        let other =
+            found.common.contains(newPath) || found.modified.contains(newPath)
+            ? (joinPath(rightBase, found.pairs[newPath] ?? newPath), nil)
+            : (joinPath(leftBase, first), leftSizes[first])
+        return group.dropFirst().map { ($0, other.0, other.1) }
+    }
+    let different = Set(
+        try await others.traverseAsync(concurrency: concurrentReads) {
+            path, other, size -> Result<String?, FileSystemError> in
+            filesAreDifferent(joinPath(leftBase, path), other, sizes: (leftSizes[path], size))
+                .map { $0 ? path : nil }
+        }
+        .get().compactMap(\.self))
+
+    var onlyInLeft = Set<String>()
+    var common = Set<String>()
+    var modified = Set<String>()
+    var matches: [String: String] = [:]
+    var skipped = Set(newPaths.skipped.keys)
+    var skipReasons = newPaths.skipped
+    for group in groups {
+        guard let first = group.first, let newPath = newPaths.paths[first] else {
+            continue
+        }
+        if found.common.contains(newPath) || found.modified.contains(newPath) {
+            let rightName = found.pairs[newPath] ?? newPath
+            // Also a file that has the right's name already, if its new path is another
+            // spelling of it: without the pair, the right file looks like one of its own
+            for path in group where path != rightName || newPaths.paths[path] != rightName {
+                matches[path] = rightName
+            }
+            let same = found.common.contains(newPath) ? group : Array(group.dropFirst())
+            common.formUnion(same.filter { !different.contains($0) })
+            modified.formUnion(group.filter { !common.contains($0) })
+        } else if Set([newPath]).excluding(found.skipped).isEmpty {
+            // A link or another such item is in the way, on the right
+            skipped.formUnion(group)
+        } else {
+            onlyInLeft.insert(first)
+            for path in group.dropFirst() {
+                skipped.insert(path)
+                skipReasons[path] =
+                    different.contains(path)
+                    ? .pathTaken(newPath, by: first) : .sameContent(newPath, as: first)
+            }
+        }
+    }
+    return DirectoryDifference(
+        onlyInLeft: onlyInLeft, onlyInRight: [], common: common, modified: modified,
+        matches: matches, skipped: skipped, skipReasons: skipReasons, newPaths: newPaths.paths)
 }
 
 /// Validates that both paths are valid directories
@@ -256,6 +413,7 @@ private func fullComparison(
     leftPath: String,
     rightPath: String,
     left: Scan,
+    named: DirectoryDifference,
     recursive: Bool,
     ignore: Ignore,
     matchPrecision: Double,
@@ -265,7 +423,8 @@ private func fullComparison(
     let right = try await scanDirectory(
         at: rightPath, recursive: recursive, ignore: ignore)
     let filesLeft = left.files.clear(of: right.skipped, on: rightPath)
-    let filesRight = right.files.clear(of: left.skipped, on: leftPath)
+    let filesRight = right.files.subtracting(named.rightFiles)
+        .clear(of: left.skipped, on: leftPath)
 
     let diff =
         if matchPrecision >= 1.0 {
@@ -513,6 +672,7 @@ private func optimizedComparison(
     leftPath: String,
     rightPath: String,
     left: Scan,
+    named: DirectoryDifference,
     recursive: Bool,
     ignore: Ignore,
     matchPrecision: Double,
@@ -548,7 +708,8 @@ private func optimizedComparison(
         leftPath: leftPath,
         rightPath: rightPath,
         filesLeft: left.files.clear(of: right.skipped, on: rightPath),
-        filesRight: right.files.clear(of: left.skipped, on: leftPath),
+        filesRight: right.files.subtracting(named.rightFiles)
+            .clear(of: left.skipped, on: leftPath),
         matchPrecision: matchPrecision,
         sizeTolerance: sizeTolerance,
         sizes: FileSizes(left: left.sizes, right: right.sizes),
@@ -571,13 +732,14 @@ private func leafFoldersComparison(
     leftPath: String,
     rightPath: String,
     left: Scan,
+    named: DirectoryDifference,
     ignore: Ignore,
     matchPrecision: Double,
     sizeTolerance: Double,
     concurrentReads: Int
 ) async throws -> DirectoryDifference {
     // Derive leaf directories from the files we already scanned
-    let leftLeafDirs = findLeafDirectoriesFromFiles(left.files)
+    let leftLeafDirs = findLeafDirectoriesFromFiles(left.files.union(named.newPaths.values))
     let rightLeaves = try await scanLeafDirectories(
         at: rightPath,
         leafDirs: leftLeafDirs,
@@ -585,7 +747,8 @@ private func leafFoldersComparison(
     )
     // The lookup of each left file on the right finds the items the left's files face
     let filesLeft = left.files.excluding(rightLeaves.skipped)
-    let filesInRightLeaves = rightLeaves.files.clear(of: left.skipped, on: leftPath)
+    let filesInRightLeaves = rightLeaves.files.subtracting(named.rightFiles)
+        .clear(of: left.skipped, on: leftPath)
 
     // Every left file is looked for on the right first, since the leaf folders scanned hold
     // only some of them
@@ -654,9 +817,11 @@ private func leafFoldersComparison(
 /// Checks which files from left exist in right and which are modified, and which face an
 /// item on the right that is neither a file nor a folder, such as a symbolic link
 /// This is an optimization that avoids scanning the entire right directory
+/// - Parameter leftNames: The left's own path for each of `leftFiles` that has another one
 @concurrent
 private func checkLeftFilesInRight(
     leftFiles: Set<String>,
+    leftNames: [String: String] = [:],
     leftPath: String,
     rightPath: String,
     ignore: Ignore,
@@ -709,7 +874,8 @@ private func checkLeftFilesInRight(
         }
 
         return filesAreDifferent(
-            joinPath(leftBase, relativePath), joinPath(rightBase, rightName ?? relativePath),
+            joinPath(leftBase, leftNames[relativePath] ?? relativePath),
+            joinPath(rightBase, rightName ?? relativePath),
             sizes: (leftSizes[relativePath], listedItem?.size)
         )
         .map { isDifferent in (relativePath, isDifferent ? .modified : .same, rightName) }
@@ -949,7 +1115,7 @@ private enum FileStatus {
 }
 
 /// The folders a relative path is in, outermost first
-private func folders(of path: String) -> [String] {
+func folders(of path: String) -> [String] {
     var folders: [String] = []
     var index = path.startIndex
     while let slash = path[index...].firstIndex(of: "/") {
@@ -971,6 +1137,23 @@ private struct Scan {
     var skipped = Set<String>()
     /// The files' sizes as the scan read them, so comparing a pair needs no lstat
     var sizes: [String: Int64] = [:]
+
+    /// The scan without the files that a comparison by pattern settled
+    func without(_ named: DirectoryDifference) -> Scan {
+        guard !named.newPaths.isEmpty || !named.skipped.isEmpty else {
+            return self
+        }
+        var scan = self
+        scan.files = files.filter { named.newPaths[$0] == nil && !named.skipped.contains($0) }
+        return scan
+    }
+}
+
+extension DirectoryDifference {
+    /// The right files that are paired with a left one
+    fileprivate var rightFiles: [String] {
+        common.union(modified).map(rightPath(for:))
+    }
 }
 
 /// Sizes of the left's and the right's files that a scan read, each by its side's own
