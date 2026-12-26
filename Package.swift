@@ -127,8 +127,8 @@ let package = Package(
         .target(
             name: "MediaSamples",
             path: "Tests/MediaSamples",
-            exclude: ["expected.sh"],
-            resources: [.copy("exiftool"), .copy("tagged"), .copy("expected")],
+            exclude: ["expected.sh", "headers.py"],
+            resources: [.copy("exiftool"), .copy("tagged"), .copy("pixls"), .copy("expected")],
             swiftSettings: tagSettings
         ),
     ]

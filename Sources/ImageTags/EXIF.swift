@@ -23,10 +23,17 @@ enum EXIF {
         flatten(
             // Some raw files have the date beside the camera's name
             captured(in: [details, image].compact()), image?.text(make) ?? .success(nil),
-            image?.text(model) ?? .success(nil), details?.text(lens) ?? .success(nil)
+            image?.text(model) ?? .success(nil), lens(in: details)
         )
         .map { captured, make, camera, lens in
             ImageTags(captured: captured, make: make, camera: camera, lens: lens)
+        }
+    }
+
+    /// Sony cameras write dashes if the lens does not say what it is
+    private static func lens(in details: TIFFDirectory?) -> Result<String?, MediaTagsError> {
+        (details?.text(lens) ?? .success(nil)).map { lens in
+            lens.flatMap { $0.allSatisfy { $0 == "-" } ? nil : $0 }
         }
     }
 

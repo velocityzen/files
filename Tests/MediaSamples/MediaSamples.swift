@@ -15,6 +15,8 @@ package enum MediaSamples {
         case exiftool
         /// Files with tags that were added for the tests
         case tagged
+        /// The headers of raw files from raw.pixls.us
+        case pixls
     }
 
     /// The path of one sample, such as `Canon.jpg` of the images

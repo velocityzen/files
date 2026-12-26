@@ -46,7 +46,7 @@ struct ImageTagsProperties {
         try property(
             reaching: [
                 "no block", "all tags", "original date", "digitized date", "no date", "tiff",
-                "jpeg", "png", "webP", "heif", "orf", "rw2", "raf", "cr3",
+                "jpeg", "png", "webP", "heif", "orf", "rw2", "raf", "cr3", "dashes for a lens",
             ]
         ) { tc in
             let format = try tc.draw(
@@ -74,9 +74,11 @@ struct ImageTagsProperties {
                 try add(0x0110, model, to: &image)
                 expected.camera = value(model)
             }
-            if let lens = try tc.draw(.optional(Self.text), named: "lens") {
+            let anyLens = Gen<String>.oneOf(Self.text, .element(of: ["----", "-"]))
+            if let lens = try tc.draw(.optional(anyLens), named: "lens") {
                 try add(0xA434, lens, to: &details)
-                expected.lens = value(lens)
+                expected.lens = value(lens).flatMap { Set($0) == ["-"] ? nil : $0 }
+                if lens == "----" { try tc.event("dashes for a lens") }
             }
             // The date of the last change, which is never the answer
             try add(0x0132, "1970:01:01 00:00:00", to: &image)

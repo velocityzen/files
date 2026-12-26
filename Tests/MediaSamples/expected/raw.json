@@ -42,10 +42,31 @@
   "Model": "DMC-LX3"
 },
 {
-  "SourceFile": "tagged/raw/Olympus.orf",
-  "DateTimeOriginal": "2026:12:26 01:02:03",
-  "CreateDate": "2025:01:02 03:04:05",
-  "Make": "Maker",
-  "Model": "Camera 5",
-  "LensModel": "Lens 24-70mm"
+  "SourceFile": "pixls/raw/Olympus.orf",
+  "DateTimeOriginal": "2017:02:08 18:45:22",
+  "CreateDate": "2017:02:08 18:45:22",
+  "Make": "OLYMPUS IMAGING CORP.",
+  "Model": "E-PM1"
+},
+{
+  "SourceFile": "pixls/raw/OlympusE10.orf",
+  "DateTimeOriginal": "2003:07:19 13:30:49",
+  "CreateDate": "2003:07:19 13:30:49",
+  "Make": "OLYMPUS OPTICAL CO.,LTD",
+  "Model": "E-10"
+},
+{
+  "SourceFile": "pixls/raw/Pentax.pef",
+  "DateTimeOriginal": "2014:08:13 13:01:27",
+  "CreateDate": "2014:08:13 13:01:27",
+  "Make": "PENTAX Corporation",
+  "Model": "PENTAX K10D"
+},
+{
+  "SourceFile": "pixls/raw/Sony.arw",
+  "DateTimeOriginal": "2016:02:07 15:44:01",
+  "CreateDate": "2016:02:07 15:44:01",
+  "Make": "SONY",
+  "Model": "ILCE-7SM2",
+  "LensModel": "50mm F1.8 II"
 }]

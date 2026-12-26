@@ -56,7 +56,8 @@ struct ImageSampleTests {
     func everyRawFormat() throws {
         let raw = try MediaSamples.expected(.raw)
         let extensions = Set(raw.map { URL(filePath: $0.file).pathExtension })
-        #expect(extensions == ["cr2", "cr3", "dng", "nef", "orf", "raf", "rw2"])
+        #expect(
+            extensions == ["arw", "cr2", "cr3", "dng", "nef", "orf", "pef", "raf", "rw2"])
         #expect(raw.allSatisfy { $0.values["DateTimeOriginal"] != nil })
     }
 

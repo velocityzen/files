@@ -13,10 +13,6 @@ exiftool -o tagged/image/PNG.png \
   -EXIF:LensModel='Lens 24-70mm' exiftool/image/PNG.png
 ```
 
-## Raw
-
-`Olympus.orf` is `ExifTool.tif` from the images, with the first four bytes of a raw file from Olympus. It is not from a camera.
-
 ## Music
 
 ffmpeg 9.1 made these files from silence, so no license applies to them. This command made each one:
