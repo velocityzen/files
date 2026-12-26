@@ -46,12 +46,4 @@ package struct MovieValue: Sendable, Equatable {
             case .oldText: bytes.text(.utf8) ?? bytes.text(.macRoman)
         }
     }
-
-    /// A whole number of one to eight bytes
-    package var number: Int? {
-        guard (1...8).contains(bytes.count) else {
-            return nil
-        }
-        return Int(exactly: bytes.reduce(UInt64(0)) { $0 << 8 | UInt64($1) })
-    }
 }

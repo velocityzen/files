@@ -27,7 +27,7 @@ public struct VideoTags: Sendable, Equatable {
         self.camera = camera
     }
 
-    static let formats: [TagFormat<VideoTags>] = [.mp4]
+    static let formats: [TagFormat<VideoTags>] = [.mp4, .matroska, .avi]
 
     /// The extensions of the files this reads, in lower case and without the dot
     public static let fileExtensions = MediaBytes.fileExtensions(of: formats)

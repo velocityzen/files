@@ -93,22 +93,4 @@ struct ID3v1Tag: Sendable {
 /// The start of MP3 sound
 let sound: [UInt8] = [0xFF, 0xFB, 0x90, 0x64, 0, 1, 2, 3]
 
-/// The chunks of WAV and AIFF
-enum ChunkFile {
-    static func chunk(_ name: String, _ content: [UInt8], isBig: Bool = false) -> [UInt8] {
-        Array(name.utf8) + (isBig ? big(content.count, 4) : little(content.count, 4)) + content
-            + [UInt8](repeating: 0, count: content.count % 2)
-    }
-
-    static func wav(_ chunks: [(String, [UInt8])]) -> [UInt8] {
-        chunk("RIFF", Array("WAVE".utf8) + chunks.flatMap { chunk($0, $1) })
-    }
-
-    static func aiff(_ chunks: [(String, [UInt8])]) -> [UInt8] {
-        chunk(
-            "FORM", Array("AIFF".utf8) + chunks.flatMap { chunk($0, $1, isBig: true) },
-            isBig: true)
-    }
-}
-
 #endif

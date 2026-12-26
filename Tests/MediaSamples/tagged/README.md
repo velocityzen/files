@@ -50,5 +50,10 @@ ffmpeg -f lavfi -i color=black:s=16x16:r=5 -t 0.2 -c:v mjpeg -fflags +bitexact \
 |------|------|
 | `MP4.mp4` | `-metadata title='Título 日本' -metadata show='The Show' -metadata season_number=2 -metadata episode_sort=7 -metadata creation_time=2026-12-26T01:02:03Z` |
 | `M4V.m4v` | The same, with `-c:v mpeg4 -movflags +faststart` |
+| `Matroska.mkv` | The same |
+| `WebM.webm` | The same, with `-c:v libvpx` |
+| `AVI.avi` | `-metadata title='Título 日本' -metadata date='2026-12-26 01:02:03'` |
 | `Keys.mov` | `-metadata com.apple.quicktime.make=Maker -metadata com.apple.quicktime.model='Camera 5' -metadata com.apple.quicktime.creationdate=2025-06-07T23:58:59+0900 -metadata com.apple.quicktime.title='Título 日本' -metadata creation_time=2025-06-07T14:58:59Z -movflags use_metadata_tags` |
 | `UserData.mov` | `-metadata make=Maker -metadata model='Camera 5' -metadata title='Título 日本' -metadata creation_time=2026-12-26T01:02:03Z` |
+
+`Levels.mkv` was made by hand from `Matroska.mkv`. It has its tags after the video, at the levels of the show, the season and the episode, and a title of one track before them.

@@ -11,6 +11,8 @@ let benchmarks: @Sendable () -> Void = {
     let samples = [
         ("MP4", "tagged/video/MP4.mp4"), ("MOV with keys", "tagged/video/Keys.mov"),
         ("MOV of a camera", "exiftool/video/QuickTime.mov"),
+        ("MKV", "tagged/video/Matroska.mkv"), ("MKV, tags at the end", "tagged/video/Levels.mkv"),
+        ("WebM", "tagged/video/WebM.webm"), ("AVI", "tagged/video/AVI.avi"),
     ]
     .map { format, name in (format, MediaFixture.sample(name)) }
 

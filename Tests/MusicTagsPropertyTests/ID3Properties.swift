@@ -76,7 +76,8 @@ struct ID3Properties {
             switch self {
                 case .mp3: tag + sound
                 case .flac: tag + FLACFile(blocks: []).bytes
-                case .wav: ChunkFile.wav([("fmt ", [1]), ("data", [1, 2]), ("id3 ", tag)])
+                case .wav:
+                    ChunkFile.riff("WAVE", [("fmt ", [1]), ("data", [1, 2]), ("id3 ", tag)])
                 case .aiff: ChunkFile.aiff([("COMM", [1, 2, 3]), ("ID3 ", tag)])
             }
         }

@@ -11,4 +11,14 @@ extension TagFormat<VideoTags> {
             } == true
         },
         read: MP4.tags(in:))
+
+    static let matroska = TagFormat(
+        fileExtensions: ["mkv", "webm"],
+        recognizes: { $0.starts(with: Matroska.marker) },
+        read: Matroska.tags(in:))
+
+    static let avi = TagFormat(
+        fileExtensions: ["avi"],
+        recognizes: { $0.name(at: 0) == "RIFF" && $0.name(at: 8) == "AVI " },
+        read: AVI.tags(in:))
 }

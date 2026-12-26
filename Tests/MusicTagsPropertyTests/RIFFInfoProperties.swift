@@ -3,6 +3,7 @@
 
 import HegelTesting
 import MediaBytes
+import MediaFuzzing
 import Testing
 
 @testable import MusicTags
@@ -36,7 +37,7 @@ struct RIFFInfoProperties {
                 ("LIST", Array("INFO".utf8) + info), ("data", [1]),
             ]
             let isLast = try tc.draw(.bool(), named: "is last")
-            let file = ChunkFile.wav(isLast ? chunks.reversed() : chunks)
+            let file = ChunkFile.riff("WAVE", isLast ? chunks.reversed() : chunks)
             #expect(MusicTags.read(file) == .success(MusicTags(values)))
             try tc.event(isLatin1 ? "Latin-1" : "UTF-8")
         }

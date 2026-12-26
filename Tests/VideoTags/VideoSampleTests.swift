@@ -12,21 +12,33 @@ struct VideoSampleTests {
     /// What ExifTool prints, under the names it has for the tags
     private static func tags(_ values: [String: String]) -> VideoTags {
         VideoTags(
-            title: values["Title"], show: values["TVShow"],
-            season: values["TVSeason"].flatMap { Int($0) },
-            episode: values["TVEpisode"].flatMap { Int($0) },
-            captured: (values["CreationDate"] ?? values["CreateDate"]).flatMap(CaptureDate.init),
+            title: values["Title"], show: values["TVShow"] ?? values["Show"],
+            season: (values["TVSeason"] ?? values["SeasonNumber"]).flatMap { Int($0) },
+            episode: (values["TVEpisode"] ?? values["EpisodeSort"]).flatMap { Int($0) },
+            captured: ["CreationDate", "CreateDate", "DateTimeOriginal", "DateCreated"]
+                .lazy.compactMap { values[$0] }.first.flatMap(CaptureDate.init),
             make: values["Make"], camera: values["Model"])
     }
 
     @Test("The tags are the ones that ExifTool reads", arguments: try samples.get())
     func matchExifTool(sample: MediaSamples.Expected) throws {
-        #expect(try VideoTags.read(from: sample.path).get() == Self.tags(sample.values))
+        var expected = Self.tags(sample.values)
+        switch sample.file {
+            // ExifTool leaves the seconds out of a date with slashes
+            case "exiftool/video/Pentax.avi": expected.captured = CaptureDate("2009:10:27 12:14:34")
+            // ExifTool prints the title and the number of each level under one name
+            case "tagged/video/Levels.mkv":
+                expected.title = "Título 日本"
+                expected.show = "The Show"
+                (expected.season, expected.episode) = (2, 7)
+            default: break
+        }
+        #expect(try VideoTags.read(from: sample.path).get() == expected)
     }
 
     @Test("The extensions are those of the formats, and each has a sample")
     func extensions() throws {
-        #expect(VideoTags.fileExtensions == ["mp4", "m4v", "mov"])
+        #expect(VideoTags.fileExtensions == ["mp4", "m4v", "mov", "mkv", "webm", "avi"])
         let sampled = try Self.samples.get().map { URL(filePath: $0.file).pathExtension }
         #expect(Set(sampled) == VideoTags.fileExtensions)
     }

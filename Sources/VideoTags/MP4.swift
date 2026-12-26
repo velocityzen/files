@@ -48,8 +48,8 @@ enum MP4 {
         return VideoTags(
             title: text(Item.title) ?? userText(UserText.title),
             show: text(Item.show),
-            season: values(Item.season).first?.number,
-            episode: values(Item.episode).first?.number,
+            season: values(Item.season).first?.bytes.number,
+            episode: values(Item.episode).first?.bytes.number,
             // The first two have the time where the camera was
             captured: text(Item.captured).flatMap(CaptureDate.init)
                 ?? userText(UserText.captured).flatMap(CaptureDate.init) ?? created,

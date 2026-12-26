@@ -1,6 +1,23 @@
 [{
+  "SourceFile": "exiftool/video/Matroska.mkv",
+  "DateTimeOriginal": "2010:02:03 21:17:48Z"
+},
+{
+  "SourceFile": "exiftool/video/Pentax.avi",
+  "DateTimeOriginal": "2009:10:27 12:14:00"
+},
+{
   "SourceFile": "exiftool/video/QuickTime.mov",
   "CreateDate": "2005:08:11 14:03:54"
+},
+{
+  "SourceFile": "exiftool/video/RIFF.avi",
+  "DateTimeOriginal": "2003:03:10 15:04:43"
+},
+{
+  "SourceFile": "tagged/video/AVI.avi",
+  "Title": "Título 日本",
+  "DateCreated": "2026:12:26 01:02:03"
 },
 {
   "SourceFile": "tagged/video/Keys.mov",
@@ -9,6 +26,11 @@
   "Model": "Camera 5",
   "CreationDate": "2025:06:07 23:58:59+09:00",
   "CreateDate": "2025:06:07 14:58:59"
+},
+{
+  "SourceFile": "tagged/video/Levels.mkv",
+  "Title": "Of a track",
+  "DateTimeOriginal": "2026:12:26 01:02:03Z"
 },
 {
   "SourceFile": "tagged/video/M4V.m4v",
@@ -27,9 +49,25 @@
   "CreateDate": "2026:12:26 01:02:03"
 },
 {
+  "SourceFile": "tagged/video/Matroska.mkv",
+  "Title": "Título 日本",
+  "Show": "The Show",
+  "SeasonNumber": 2,
+  "EpisodeSort": 7,
+  "DateTimeOriginal": "2026:12:26 01:02:03Z"
+},
+{
   "SourceFile": "tagged/video/UserData.mov",
   "Title": "Título 日本",
   "Make": "Maker",
   "Model": "Camera 5",
   "CreateDate": "2026:12:26 01:02:03"
+},
+{
+  "SourceFile": "tagged/video/WebM.webm",
+  "Title": "Título 日本",
+  "Show": "The Show",
+  "SeasonNumber": 2,
+  "EpisodeSort": 7,
+  "DateTimeOriginal": "2026:12:26 01:02:03Z"
 }]

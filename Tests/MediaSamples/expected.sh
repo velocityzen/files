@@ -13,6 +13,7 @@ exiftool=${1:-exiftool}
     -ContentCreateDate -Date -Genre -Composer exiftool/music/* tagged/music/* \
     > expected/music.json
 
-"$exiftool" -q -json -Title -TVShow -TVSeason -TVEpisode -Keys:Make -Keys:Model \
-    -UserData:Make -UserData:Model -Keys:CreationDate -QuickTime:CreateDate \
-    exiftool/video/*.mov tagged/video/* > expected/video.json
+"$exiftool" -q -json -charset riff=utf8 -Title -TVShow -TVSeason -TVEpisode -Matroska:Show \
+    -SeasonNumber -EpisodeSort -Keys:Make -Keys:Model -UserData:Make -UserData:Model \
+    -Keys:CreationDate -QuickTime:CreateDate -Info:DateTimeOriginal -RIFF:DateTimeOriginal \
+    -DateCreated exiftool/video/* tagged/video/* > expected/video.json

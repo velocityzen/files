@@ -39,6 +39,15 @@ extension Data {
         }
     }
 
+    /// All the bytes as one whole number, the most significant first. Nil for no bytes, and for
+    /// a number that takes more than 63 bits.
+    package var number: Int? {
+        guard (1...8).contains(count) else {
+            return nil
+        }
+        return Int(exactly: reduce(UInt64(0)) { $0 << 8 | UInt64($1) })
+    }
+
     /// The bytes as text up to the first NUL, which fields of a fixed size are filled up with,
     /// without spaces and line breaks around it. Text that is empty then, or that is not valid
     /// in its encoding, is nil.
