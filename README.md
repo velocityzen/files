@@ -819,3 +819,5 @@ ln -s $(pwd)/.build/release/files /usr/local/bin/files
 ```
 
 LICENSE: MIT
+
+The test samples in [Tests/MediaSamples/exiftool](Tests/MediaSamples/exiftool/README.md) come from ExifTool and have its license. The libraries and the `files` command do not contain them.
