@@ -33,7 +33,7 @@ enum FileName {
 
     /// The characters `CharacterSet.controlCharacters` holds, general categories Cc and Cf,
     /// checked natively: that property builds a new bridged set on every access
-    private static func isControl(_ scalar: Unicode.Scalar) -> Bool {
+    static func isControl(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.properties.generalCategory {
             case .control, .format: true
             default: false

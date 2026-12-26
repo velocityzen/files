@@ -47,8 +47,7 @@ public struct PathPattern: Sendable, Equatable, CustomStringConvertible {
             return .failure(MissingTags(tags: missing.uniqued()))
         }
         let texts = filled.map { $0.compactMap { try? $0.get() }.joined() }
-        let pathExtension = (file.name as NSString).pathExtension
-        let suffix = pathExtension.isEmpty ? "" : ".\(pathExtension)"
+        let suffix = FileName.split(file.name).pathExtension.map { ".\($0)" } ?? ""
         let folders = texts.dropLast().map { Self.name($0, maxBytes: FileName.maxBytes) }
         let name = texts.last.map {
             Self.name($0, maxBytes: max(1, FileName.maxBytes - suffix.utf8.count)) + suffix

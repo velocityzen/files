@@ -46,7 +46,7 @@ public struct MediaFile: Sendable, Equatable {
     /// The text for a tag, or nil if the file has no value for it
     func value(_ tag: PathTag) -> String? {
         switch tag {
-            case .file: (name as NSString).deletingPathExtension
+            case .file: FileName.split(name).stem
             case .modifiedYear: modifiedDay.map { Self.number($0.year, digits: 4) }
             case .modifiedMonth: modifiedDay.map { Self.number($0.month) }
             case .modifiedDay: modifiedDay.map { Self.number($0.day) }

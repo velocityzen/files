@@ -127,6 +127,7 @@ struct PathPatternTests {
     @Test("The kind comes from the extension in any case")
     func kinds() {
         #expect(MediaKind(fileName: "IMG_1.JPG") == .image)
+        #expect(MediaKind(fileName: "\u{0D4E}.jpg") == .image)
         #expect(MediaKind(fileName: "jpg") == nil)
         #expect(MediaKind(fileName: "notes.txt") == nil)
     }

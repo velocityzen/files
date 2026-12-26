@@ -11,8 +11,8 @@ public enum MediaKind: String, CaseIterable, Sendable {
 
     /// The kind that a file's name says it is, by its extension, or nil if it is none of them
     public init?(fileName: String) {
-        let pathExtension = (fileName as NSString).pathExtension.lowercased()
-        guard let kind = Self.allCases.first(where: { $0.fileExtensions.contains(pathExtension) })
+        guard let pathExtension = FileName.split(fileName).pathExtension?.lowercased(),
+            let kind = Self.allCases.first(where: { $0.fileExtensions.contains(pathExtension) })
         else {
             return nil
         }
