@@ -46,6 +46,12 @@ extension Result where Failure == SettingErrors {
                     let lines = OutputFormatter.lines(error, "Error: \(error.localizedDescription)")
                     OutputFormatter.printDiagnostic(lines.joined(separator: "\n"))
                 }
+                if let error = errors.all.first(where: \.isUnreadable) {
+                    OutputFormatter.printDiagnostic(
+                        error.isAboutIgnore
+                            ? "Use --no-ignore to run without a .filesignore"
+                            : "Use --no-config to run without a .files")
+                }
                 Status.failed(errors.all.first?.localizedDescription ?? "")
                 throw ExitCode(2)
         }

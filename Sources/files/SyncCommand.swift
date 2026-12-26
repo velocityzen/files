@@ -61,12 +61,12 @@ extension Files {
 
         @Flag(
             name: .long, inversion: .prefixedNo,
-            help: "Preview changes without applying them")
+            help: "List the changes, with the new path of each file, and apply none")
         var dryRun: Bool?
 
         @Flag(
             name: [.short, .long], inversion: .prefixedNo,
-            help: "Show detailed output with all operations")
+            help: "Show detailed output with all operations. A dry run lists them by default")
         var verbose: Bool?
 
         @Option(name: .long, help: "Output format: text (default), json")
@@ -134,6 +134,8 @@ extension Files {
             let deletions = deletions ?? config.deletions ?? false
             let showMoreRight = showMoreRight ?? config.showMoreRight ?? false
             let dryRun = dryRun ?? config.dryRun ?? false
+            // A preview is about the files, so it lists them unless a user turned that off
+            let listsFiles = verbose ?? config.verbose ?? dryRun
             let verbose = verbose ?? config.verbose ?? false
             let format =
                 format ?? config.format.flatMap { OutputFormat(rawValue: $0) } ?? .text
@@ -146,7 +148,8 @@ extension Files {
             let ignore =
                 noIgnore
                 ? Ignore(patterns: [])
-                : await Ignore.load(leftPath: sourcePath, rightPath: destinationPath)
+                : try await Ignore.load(leftPath: sourcePath, rightPath: destinationPath).complete
+                    .orExit()
 
             OutputFormatter.printConfig(config, ignore: ignore, verbose: verbose)
             let patterns = try patternOptions.patterns(config, twoWay: twoWay).orExit()
@@ -205,7 +208,7 @@ extension Files {
             OutputFormatter.printResults(
                 format: format,
                 results: results,
-                verbose: verbose,
+                verbose: listsFiles,
                 dryRun: dryRun
             )
 

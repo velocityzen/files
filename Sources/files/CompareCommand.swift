@@ -105,7 +105,7 @@ extension Files {
             let ignore =
                 noIgnore
                 ? Ignore(patterns: [])
-                : await Ignore.load(leftPath: leftPath, rightPath: rightPath)
+                : try await Ignore.load(leftPath: leftPath, rightPath: rightPath).complete.orExit()
 
             OutputFormatter.printConfig(config, ignore: ignore, verbose: verbose)
             let patterns = try patternOptions.patterns(config).orExit()

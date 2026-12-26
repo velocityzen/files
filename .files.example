@@ -36,10 +36,11 @@
 # One-way sync without deletions only
 # showMoreRight = false
 
-# Preview changes without applying them (true/false)
+# List the changes and apply none (true/false)
 # dryRun = false
 
 # Show detailed output with all operations (true/false)
+# false also leaves the list of files out of a dry run
 # verbose = false
 
 # Output format: text, json, summary

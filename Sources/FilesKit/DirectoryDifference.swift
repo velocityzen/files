@@ -151,11 +151,13 @@ public struct DirectoryDifference: Sendable, Codable {
     }
 
     /// The same difference, with these items skipped
-    fileprivate func skipping(_ items: Set<String>) -> DirectoryDifference {
+    fileprivate func skipping(
+        _ items: Set<String>, _ reasons: [String: SkipReason] = [:]
+    ) -> DirectoryDifference {
         DirectoryDifference(
             onlyInLeft: onlyInLeft, onlyInRight: onlyInRight, common: common, modified: modified,
-            matches: matches, skipped: skipped.union(items), skipReasons: skipReasons,
-            newPaths: newPaths)
+            matches: matches, skipped: skipped.union(items),
+            skipReasons: skipReasons.merging(reasons) { own, _ in own }, newPaths: newPaths)
     }
 }
 
@@ -233,6 +235,9 @@ public func directoryDifference(
         if let ignore { ignore } else {
             await Ignore.load(leftPath: leftPath, rightPath: rightPath)
         }
+    if let error = patterns.errors.first {
+        return .failure(.accessDenied(error.localizedDescription))
+    }
 
     // Scan left directory and choose comparison strategy
     do {
@@ -292,8 +297,12 @@ public func directoryDifference(
                         concurrentReads: concurrentReads
                     )
             }
+        let closed = scanned.closed.mapValues {
+            SkipReason.closedFolder($0, hasPatterns: !pathPatterns.isEmpty)
+        }
+        let whole = closed.isEmpty ? diff : diff.skipping([], closed)
         return .success(
-            named.newPaths.isEmpty && named.skipped.isEmpty ? diff : diff.merging(named))
+            named.newPaths.isEmpty && named.skipped.isEmpty ? whole : whole.merging(named))
     } catch let error as DirectoryDifferenceError {
         return .failure(error)
     } catch {
@@ -451,7 +460,7 @@ private func fullComparison(
                 concurrentReads: concurrentReads
             )
         }
-    return diff.skipping(left.skipped.union(right.skipped))
+    return diff.skipping(left.skipped.union(right.skipped), right.closedReasons)
 }
 
 /// Compares directories using exact filename matching
@@ -725,7 +734,8 @@ private func optimizedComparison(
         common: full.common,
         modified: full.modified,
         matches: full.matches,
-        skipped: left.skipped.union(right.skipped)
+        skipped: left.skipped.union(right.skipped),
+        skipReasons: right.closedReasons
     )
 }
 
@@ -1138,8 +1148,16 @@ private func otherItems(among paths: Set<String>, in base: String) -> Set<String
 private struct Scan {
     var files = Set<String>()
     var skipped = Set<String>()
+    /// Why a folder in `skipped` can't be listed. Such a folder is not an empty one: a mirror
+    /// that took it as empty would delete what the other side has there.
+    var closed: [String: String] = [:]
     /// The files' sizes as the scan read them, so comparing a pair needs no lstat
     var sizes: [String: Int64] = [:]
+
+    /// The reasons for the right side, where a closed folder hides no file that has a new path
+    var closedReasons: [String: SkipReason] {
+        closed.mapValues { .closedFolder($0, hasPatterns: false) }
+    }
 
     /// The scan without the files that a comparison by pattern settled
     func without(_ named: DirectoryDifference) -> Scan {
@@ -1185,9 +1203,14 @@ extension Set<String> {
         guard !candidates.isEmpty else {
             return paths
         }
-        let blocked = otherItems(
-            among: Set(candidates.flatMap { folders(of: $0) + [$0] }), in: absolutePath(otherSide))
-        return paths.excluding(blocked)
+        let base = absolutePath(otherSide)
+        let among = Set(candidates.flatMap { folders(of: $0) + [$0] })
+        // A folder that can't be listed is one of them too, by whatever name it is found
+        let items = Set<ItemIdentity>(skipped.compactMap { itemIdentity(at: joinPath(base, $0)) })
+        let named = among.filter { path in
+            itemIdentity(at: joinPath(base, path)).map(items.contains) ?? false
+        }
+        return paths.excluding(otherItems(among: among, in: base).union(named))
     }
 
     /// A path with its letters case-folded. Strings that differ only in Unicode form are
@@ -1317,10 +1340,12 @@ private func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
     let baseURL = URL(fileURLWithPath: path)
 
     return try await Task.detached {
+        var failures: [(url: URL, problem: String)] = []
         let enumerator = try directoryEnumerator(
             at: baseURL,
             includingPropertiesForKeys: Array(scannedKeys),
-            options: recursive ? [] : [.skipsSubdirectoryDescendants]
+            options: recursive ? [] : [.skipsSubdirectoryDescendants],
+            onError: { failures.append(($0, readingProblem($1))) }
         )
         .mapError { _ in DirectoryDifferenceError.accessDenied(path) }
         .get()
@@ -1349,6 +1374,19 @@ private func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
             }
         }
 
+        for (url, problem) in failures {
+            // A volume can go away while it is read
+            guard !root.isRoot(url) else {
+                throw DirectoryDifferenceError.accessDenied(
+                    "\(path) cannot be listed: \(problem)")
+            }
+            scan.closed[root.relativePath(of: url)] = problem
+        }
+        if !scan.closed.isEmpty {
+            // Part of a folder can be listed before the listing fails
+            scan.skipped.formUnion(scan.closed.keys)
+            scan.files = scan.files.excluding(Set(scan.closed.keys))
+        }
         return scan
     }.value
 }
@@ -1374,6 +1412,12 @@ private struct ScanRoot {
         self.prefixes = [canonicalPath(path), path].compactMap(\.self)
             .map { $0.hasSuffix("/") ? $0 : $0 + "/" }
         self.standardizedPath = FilesKit.standardizedPath(of: url)
+    }
+
+    func isRoot(_ url: URL) -> Bool {
+        let path = url.path(percentEncoded: false)
+        return prefixes.contains(path.hasSuffix("/") ? path : path + "/")
+            || FilesKit.standardizedPath(of: url) == standardizedPath
     }
 
     /// Path of an enumerated URL relative to the root. The root is cut off as text;

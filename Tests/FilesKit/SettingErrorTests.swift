@@ -27,7 +27,7 @@ struct SettingErrorTests {
                 false
             ),
             ("dryRun = ture", "`ture` is not a value for `dryRun`. Write true or false", false),
-            ("dryRun =", "`dryRun` has no value. Write true or false", false),
+            ("dryRun =", "`dryRun` has no value. After `dryRun =`, write true or false", false),
             (
                 "matchPrecision = 80%",
                 "`80%` is not a value for `matchPrecision`. Write a number from 0.0 to 1.0", false
@@ -42,7 +42,12 @@ struct SettingErrorTests {
             ),
             (
                 "verbose # yes",
-                "`verbose` sets nothing. Write `key = value`, or a `#` before a comment", false
+                "`verbose` has no value. After `verbose =`, write true or false", false
+            ),
+            (
+                "verbose: true",
+                "`verbose: true` sets nothing. Write `key = value`, or a `#` before a comment",
+                false
             ),
             (
                 "musicpath = {artist}", "unknown setting `musicpath`. Did you mean `musicPath`?",
@@ -164,7 +169,7 @@ struct SettingErrorTests {
                 let result = try run(["--no-patterns"])
                 #expect(result.status == status)
                 #expect(
-                    result.stderr.contains("the settings cannot be read: they are not UTF-8 text"))
+                    result.stderr.contains("the file cannot be read: it is not UTF-8 text"))
                 #expect(try run(["--no-config"]).status == 0)
             }
         }

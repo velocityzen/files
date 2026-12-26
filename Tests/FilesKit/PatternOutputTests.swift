@@ -53,6 +53,52 @@ struct PatternOutputTests {
         #expect(copy.stdout.contains("Summary: 2 succeeded, 0 failed"))
     }
 
+    @Test(
+        "A dry run lists each file and its new path, unless a user turned the list off",
+        arguments: ["cp", "sync"])
+    func dryRunLists(command: String) async throws {
+        let pattern = "imagePath = {year}/{file}\n"
+        let cases: [(settings: String, arguments: [String], isListed: Bool)] = [
+            ("", ["--dry-run"], true), ("dryRun = true\n", [], true),
+            ("verbose = true\n", ["--dry-run"], true), ("verbose\n", ["--dry-run"], true),
+            ("verbose = false\n", ["--dry-run"], false),
+            ("verbose = false\n", ["--dry-run", "--verbose"], true),
+            ("verbose = true\n", ["--dry-run", "--no-verbose"], false),
+            ("", ["--dry-run", "--no-verbose"], false),
+        ]
+        for (settings, arguments, isListed) in cases {
+            let right = Self.right.merging([".files": Data((settings + pattern).utf8)]) { $1 }
+            try await Sides.with(left: Self.left, right: right) { sides in
+                let result = try TestHelpers.runFiles(
+                    [command, sides.leftPath, sides.rightPath] + arguments, in: sides.left)
+                let output = String(decoding: result.stdout, as: UTF8.self)
+                let list = "Copy (2)\n + DCIM/a.jpg -> 2026/a.jpg\n + notes.txt\n"
+                #expect(output.contains(list) == isListed, "\(settings)\(arguments)")
+                #expect(output.contains("Copy (2)\n"))
+                // The list is all that a dry run adds: the settings are for --verbose
+                let isVerbose = settings.contains("true\n") && settings.contains("verbose")
+                #expect(
+                    result.stderr.contains("Config settings:")
+                        == (arguments.contains("--verbose")
+                            || isVerbose && !arguments.contains("--no-verbose")))
+                #expect(try TestHelpers.contents(of: sides.right).count == 2)
+            }
+        }
+    }
+
+    @Test("A copy lists its files at the end only with --verbose or verbose = true")
+    func copyLists() async throws {
+        for (settings, isListed) in [("", false), ("verbose = true\n", true)] {
+            let right = [".files": Data(settings.utf8)]
+            try await Sides.with(left: ["notes.txt": Data("notes".utf8)], right: right) { sides in
+                let result = try TestHelpers.runFiles(
+                    ["cp", sides.leftPath, sides.rightPath], in: sides.left)
+                let output = String(decoding: result.stdout, as: UTF8.self)
+                #expect(output.contains("Copy (1)\n + notes.txt\n") == isListed)
+            }
+        }
+    }
+
     @Test("The JSON of a sync holds the new path and the reason")
     func syncJSON() async throws {
         let result = try await Self.run("sync", "--format", "json", "--dry-run")

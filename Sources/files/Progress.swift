@@ -42,6 +42,8 @@ struct ProgressPrinter {
                     write("\r\u{001B}[K" + row)
                 }
 
+            // The comparison is no step of the copy. Its error is in the results.
+            case .failure(let failure) where failure.operation.type == .compare: return
             case .failure(let failure):
                 let full =
                     line(operation, bytes: 0) + " ❌ \(failure.error.localizedDescription)\n"

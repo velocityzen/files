@@ -2,18 +2,11 @@ import Foundation
 
 extension Config {
     /// Reads one `.files`, and nothing else. Each line that sets nothing is in `errors` or in
-    /// `warnings`. Nil if there is no file at the path. A directory is none: `.files` is also a
-    /// usual name for a folder of settings of other programs.
+    /// `warnings`. Nil if there is no file at the path.
     @concurrent
     public static func read(_ path: String) async -> Config? {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
-            !isDirectory.boolValue
-        else {
-            return nil
-        }
-        switch text(at: path) {
-            case .success(let text): return Config(text, from: path)
+        switch await settingsText(at: path) {
+            case .success(let text): return text.map { Config($0, from: path) }
             case .failure(let error):
                 var config = Config()
                 config.errors = [error]
@@ -21,25 +14,10 @@ extension Config {
         }
     }
 
-    private static func text(at path: String) -> Result<String, SettingError> {
-        let unreadable = { reason in
-            SettingError(
-                problem: .unreadable(reason), source: .file(path, line: nil), text: "")
-        }
-        return Result { try Data(contentsOf: URL(filePath: path)) }
-            .mapError { unreadable(FileSystemError.Reason($0).description) }
-            .flatMap { data in
-                String(data: data, encoding: .utf8).map(Result.success)
-                    ?? .failure(unreadable("they are not UTF-8 text"))
-            }
-    }
-
     private init(_ text: String, from path: String) {
         self.init()
         loadedFiles = [path]
-        // Foundation keeps a byte order mark on some platforms
-        let content = text.hasPrefix("\u{FEFF}") ? text.dropFirst() : text[...]
-        for (index, line) in Self.lines(of: content).enumerated() {
+        for (index, line) in Self.lines(of: text).enumerated() {
             let line = Self.withoutComment(line).trimmingCharacters(in: .whitespaces)
             let source = SettingSource.file(path, line: index + 1)
             guard !line.isEmpty, let problem = read(line, from: source) else {
@@ -51,7 +29,7 @@ extension Config {
     }
 
     /// `\r\n` is one end of a line, so the numbers of the lines are the ones of an editor
-    private static func lines(of content: Substring) -> [Substring] {
+    private static func lines(of content: String) -> [Substring] {
         content.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
     }
 
@@ -72,7 +50,7 @@ extension Config {
         let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces) }
         guard parts.count == 2 else {
-            return .noEqualsSign
+            return ConfigKey(rawValue: line).map { .wrongValue("", $0) } ?? .noEqualsSign
         }
         guard let key = ConfigKey(rawValue: parts[0]) else {
             return .unknownKey(parts[0])

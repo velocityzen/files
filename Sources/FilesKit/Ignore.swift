@@ -9,6 +9,15 @@ public struct Ignore: Sendable {
     /// Paths of .filesignore files that were successfully loaded
     public var loadedFiles: [String] = []
 
+    /// The .filesignore files that are there, but that nobody can read. Their patterns keep files
+    /// from a mirror, so a run without them could delete those files.
+    public var errors: [SettingError] = []
+
+    /// This, or the errors if a file can't be read
+    public var complete: Result<Ignore, SettingErrors> {
+        errors.isEmpty ? .success(self) : .failure(SettingErrors(errors))
+    }
+
     /// Whether any ignore patterns were loaded from files
     public var hasLoadedFiles: Bool { !loadedFiles.isEmpty }
 
@@ -235,47 +244,30 @@ public struct Ignore: Sendable {
         )
 
         // Load all files in parallel
-        let allPatternArrays = await withTaskGroup(of: (Int, String, [String]?).self) { group in
+        let texts = await withTaskGroup(of: (Int, Result<String?, SettingError>).self) { group in
             for (index, path) in filePaths.enumerated() {
-                group.addTask {
-                    let patterns = await loadPatternsFromFile(path)
-                    return (index, path, patterns)
-                }
+                group.addTask { (index, await settingsText(at: path)) }
             }
-
-            var results: [(Int, String, [String]?)] = []
-            for await result in group {
-                results.append(result)
-            }
-            return results
+            return await group.reduce(into: []) { $0.append($1) }
         }
 
-        let sortedResults = allPatternArrays.sorted { $0.0 < $1.0 }
-        let allPatterns = sortedResults.compactMap(\.2).flatMap { $0 }
-
-        var ignore = Ignore(patterns: allPatterns)
-        for (_, path, patterns) in sortedResults {
-            if patterns != nil {
-                ignore.loadedFiles.append(path)
+        var patterns: [String] = []
+        var loadedFiles: [String] = []
+        var errors: [SettingError] = []
+        for (index, text) in texts.sorted(by: { $0.0 < $1.0 }) {
+            switch text {
+                case .success(let text?):
+                    patterns += text.components(separatedBy: .newlines)
+                    loadedFiles.append(filePaths[index])
+                case .success(nil): break
+                case .failure(let error): errors.append(error)
             }
         }
 
+        var ignore = Ignore(patterns: patterns)
+        ignore.loadedFiles = loadedFiles
+        ignore.errors = errors
         return ignore
-    }
-
-    /// Loads patterns from a .filesignore file asynchronously
-    @concurrent
-    private static func loadPatternsFromFile(_ path: String) async -> [String]? {
-        await Task.detached {
-            guard var content = try? String(contentsOfFile: path, encoding: .utf8) else {
-                return nil
-            }
-            // Foundation keeps a byte order mark on some platforms
-            if content.hasPrefix("\u{FEFF}") {
-                content.removeFirst()
-            }
-            return content.components(separatedBy: .newlines)
-        }.value
     }
 
     fileprivate static func asciiLowercased(_ byte: UInt8) -> UInt8 {

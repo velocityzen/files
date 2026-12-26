@@ -24,6 +24,7 @@ A fast and efficient command-line tool for comparing and synchronizing directori
 - **Names the volume treats as one** - On a case-insensitive volume, `photo.jpg` and `Photo.jpg` are one file. Sync updates it under its existing name. A mirror (`--deletions`) gives it the source's name: it deletes the file and copies it again
 - **Unicode forms** - A name such as `café` can be written with `é` as one character or as `e` and an accent. Sync and compare take the two forms as one name. They read and write each side's file by that side's own spelling, so a volume that keeps the forms apart, as Linux volumes usually do, gets no second file when each path uses one form throughout. A mirror keeps the destination's spelling
 - **Links and pipes left alone** - Symbolic links, named pipes and other items that are not files or folders are skipped on both sides, with everything at their paths on the other side, also under another spelling that the volume takes as the same name. Sync and compare list each one as skipped. A copy never follows or replaces a link, also a link to nothing
+- **Closed folders are not empty folders** - If a folder cannot be listed, for example because you have no right to read it, sync and compare list it as skipped. A mirror deletes nothing at its path in the destination. If the source or the destination itself cannot be listed, the command stops with an error
 
 ### Folders from Tags
 - **Photos and videos by date** - A pattern such as `{year}/{month}/{file}` puts each file in a folder by the date that the camera wrote in it
@@ -125,6 +126,8 @@ files sync source dest --no-ignore
 
 The default ignored files stay ignored with `--no-ignore`.
 
+If a `.filesignore` cannot be read, the command stops with exit code 2. Without its patterns, a mirror could delete files that you want to keep.
+
 ## Configuration with .files
 
 Instead of passing options via CLI flags every time, you can create a `.files` configuration file in either the left or right directory. This is especially useful for directories that always need the same settings.
@@ -160,7 +163,7 @@ These problems in the destination `.files` stop the command with exit code 2, be
 
 - `imagePath`, `musicPath` or `videoPath` has a wrong pattern.
 - A line has an unknown key or no `=`, but it contains a `{`. It is probably a pattern, such as `musicpath = {artist}/{title}`.
-- The file cannot be read, or it is not UTF-8 text.
+- The file cannot be read, or it is not UTF-8 text. This is also the case if Files cannot open its folder. On macOS, the message tells you when the privacy settings are the cause, and not the rights of the file.
 
 To find all problems before you copy, use the [Check Command](#check-command).
 
@@ -184,8 +187,8 @@ deletions = false
 | `recursive` | `true/false` | Scan subdirectories recursively |
 | `deletions` | `true/false` | Delete files not in source (one-way sync) |
 | `showMoreRight` | `true/false` | Show additional right-side diff info |
-| `dryRun` | `true/false` | Preview changes without applying |
-| `verbose` | `true/false` | Show detailed output |
+| `dryRun` | `true/false` | List the changes and apply none |
+| `verbose` | `true/false` | Show detailed output. `false` also leaves the list of files out of a dry run |
 | `format` | `text/json/summary` | Output format |
 | `twoWay` | `true/false` | Enable two-way sync |
 | `conflictResolution` | `newest/source/destination/left/right/skip` | Conflict resolution strategy |
@@ -218,7 +221,7 @@ Cameras name photos `IMG_0001.JPG`, but each photo holds its date and its camera
 This command shows what a pattern does, and copies nothing:
 
 ```bash
-files cp /Volumes/CARD ~/Photos --image-path '{year}/{year}-{month}-{day}/{file}' --dry-run --verbose
+files cp /Volumes/CARD ~/Photos --image-path '{year}/{year}-{month}-{day}/{file}' --dry-run
 ```
 
 ```
@@ -343,7 +346,7 @@ New files can change the paths of an album too. If you add the first file of a s
 
 ### Patterns with --deletions
 
-A mirror deletes each file in the destination that no source file maps to. If the new path of one file is unknown, Files deletes nothing in that run and says so. The copy of that file can be in the destination under a name that Files cannot work out.
+A mirror deletes each file in the destination that no source file maps to. If the new path of one file is unknown, Files deletes nothing in that run and says so. The copy of that file can be in the destination under a name that Files cannot work out. This is also the case for the files in a source folder that cannot be listed. To leave such a folder out, for example `.Trashes` on a memory card, add it to a `.filesignore`.
 
 ### Invalid Patterns
 
@@ -427,7 +430,7 @@ This is a convenience command equivalent to `files sync --no-deletions` with one
 - `--match-precision THRESHOLD` - Fuzzy filename matching threshold from 0.0 to 1.0 (default: 1.0 for exact matching)
 - `--size-tolerance TOLERANCE` - File size difference tolerance for fuzzy matches from 0.0 to 1.0 (default: 0.0 for exact comparison)
 - `--concurrent-reads N` - How many files to read and compare at once, at least 1 (default: 4). Raise it for network volumes; see [Comparing on network volumes](#comparing-on-network-volumes)
-- `--dry-run` - Preview changes without applying them
+- `--dry-run` - List the changes, with the new path of each file, and apply none. `--no-verbose` leaves out the list and shows only the counts
 - `--verbose`, `-v` - Show detailed output with all operations
 - `--format FORMAT` - Output format: `text` (default), `json`, `summary`
 - `--no-ignore` - Disable .filesignore pattern matching
@@ -441,7 +444,7 @@ This is a convenience command equivalent to `files sync --no-deletions` with one
 
 ```bash
 # Preview what would be copied
-files cp /source /backup --dry-run --verbose
+files cp /source /backup --dry-run
 
 # Copy new and modified files
 files cp /source /backup --verbose
@@ -465,7 +468,7 @@ files sync <source-directory> <destination-directory> [options]
 - `--match-precision THRESHOLD` - Fuzzy filename matching threshold from 0.0 to 1.0 (default: 1.0 for exact matching). Lower values enable matching files with similar names using Levenshtein distance
 - `--size-tolerance TOLERANCE` - File size difference tolerance for fuzzy matches from 0.0 to 1.0 (default: 0.0 for exact comparison)
 - `--concurrent-reads N` - How many files to read and compare at once, at least 1 (default: 4). Raise it for network volumes; see [Comparing on network volumes](#comparing-on-network-volumes)
-- `--dry-run` - Preview changes without applying them
+- `--dry-run` - List the changes, with the new path of each file, and apply none. `--no-verbose` leaves out the list and shows only the counts
 - `--verbose`, `-v` - Show detailed output with all operations
 - `--format FORMAT` - Output format: `text` (default), `json`, `summary`
 - `--no-ignore` - Disable .filesignore pattern matching
@@ -849,7 +852,7 @@ fi
 Copy and update files from source to destination (extra files in destination are kept):
 
 ```bash
-files sync /source/dir /backup/dir --dry-run --verbose
+files sync /source/dir /backup/dir --dry-run
 ```
 
 Output:
@@ -858,13 +861,13 @@ Output:
 
 Would perform 4 operation(s)
 
-Copy (3):
-  would copy new-file.txt
-  would copy docs/guide.md
-  would copy src/main.swift
+Copy (3)
+ + docs/guide.md
+ + new-file.txt
+ + src/main.swift
 
-Update (1):
-  would update config.yaml
+Update (1)
+ ^ config.yaml
 ```
 
 Execute the sync:
@@ -877,15 +880,15 @@ Output:
 ```
 Performed 4 operation(s)
 
-Copy (3):
-  copied new-file.txt
-  copied docs/guide.md
-  copied src/main.swift
+Copy (3)
+ + docs/guide.md
+ + new-file.txt
+ + src/main.swift
 
-Update (1):
-  updated config.yaml
+Update (1)
+ ^ config.yaml
 
-Summary: 4 succeeded, 0 failed, 0 skipped
+Summary: 4 succeeded, 0 failed
 ```
 
 #### One-way sync with deletions
@@ -893,7 +896,7 @@ Summary: 4 succeeded, 0 failed, 0 skipped
 Mirror source to destination exactly (deletes extra files in destination):
 
 ```bash
-files sync /source/dir /backup/dir --deletions --dry-run --verbose
+files sync /source/dir /backup/dir --deletions --dry-run
 ```
 
 Output:
@@ -902,16 +905,16 @@ Output:
 
 Would perform 5 operation(s)
 
-Copy (3):
-  would copy new-file.txt
-  would copy docs/guide.md
-  would copy src/main.swift
+Copy (3)
+ + docs/guide.md
+ + new-file.txt
+ + src/main.swift
 
-Update (1):
-  would update config.yaml
+Update (1)
+ ^ config.yaml
 
-Delete (1):
-  would delete old-file.txt
+Delete (1)
+ - old-file.txt
 ```
 
 Execute the sync:
@@ -924,18 +927,18 @@ Output:
 ```
 Performed 5 operation(s)
 
-Copy (3):
-  copied new-file.txt
-  copied docs/guide.md
-  copied src/main.swift
+Copy (3)
+ + docs/guide.md
+ + new-file.txt
+ + src/main.swift
 
-Update (1):
-  updated config.yaml
+Update (1)
+ ^ config.yaml
 
-Delete (1):
-  deleted old-file.txt
+Delete (1)
+ - old-file.txt
 
-Summary: 5 succeeded, 0 failed, 0 skipped
+Summary: 5 succeeded, 0 failed
 ```
 
 #### Two-way sync with newest conflict resolution
@@ -958,7 +961,7 @@ Copy (3):
 Update (1):
   updated conflicting-file.txt
 
-Summary: 4 succeeded, 0 failed, 0 skipped
+Summary: 4 succeeded, 0 failed
 ```
 
 #### Two-way sync preferring source

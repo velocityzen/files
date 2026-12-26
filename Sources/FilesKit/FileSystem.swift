@@ -400,11 +400,16 @@ func closeFileDescriptor(_ file: OpenFile) -> Result<Void, FileSystemError> {
 func directoryEnumerator(
     at url: URL,
     includingPropertiesForKeys keys: [URLResourceKey],
-    options: FileManager.DirectoryEnumerationOptions = []
+    options: FileManager.DirectoryEnumerationOptions = [],
+    onError: ((URL, any Error) -> Void)? = nil
 ) -> Result<FileManager.DirectoryEnumerator, FileSystemError> {
     guard
         let enumerator = FileManager.default.enumerator(
-            at: url, includingPropertiesForKeys: keys, options: options)
+            at: url, includingPropertiesForKeys: keys, options: options,
+            errorHandler: { url, error in
+                onError?(url, error)
+                return true
+            })
     else {
         return .failure(
             FileSystemError(

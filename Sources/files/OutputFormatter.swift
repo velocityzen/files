@@ -142,7 +142,10 @@ enum OutputFormatter {
             print("❌ Failed Operations (\(failedOperations.count)):")
             for (operation, error) in failedOperations {
                 print("  ✗ \(operation.pathDescription)")
-                print("    Error: \(error)")
+                // The comparison is of no one file, and has its error in the place of a path
+                if operation.type != .compare {
+                    print("    Error: \(error.localizedDescription)")
+                }
             }
         }
     }

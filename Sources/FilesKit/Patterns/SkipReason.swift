@@ -4,6 +4,9 @@ import MusicTags
 public enum SkipReason: Sendable, Equatable, CustomStringConvertible {
     /// It is a symbolic link, a named pipe or another item that holds no content to compare
     case notFileOrFolder
+    /// The folder can't be listed, for this reason, so nobody knows what is in it. With
+    /// patterns, a file in it can have its copy anywhere on the right.
+    case closedFolder(String, hasPatterns: Bool)
     /// The file has no value for tags that its pattern needs
     case noValue(MissingTags)
     /// The tags of the file can't be read
@@ -22,6 +25,7 @@ public enum SkipReason: Sendable, Equatable, CustomStringConvertible {
     var isPathUnknown: Bool {
         switch self {
             case .noValue, .unreadable: true
+            case .closedFolder(_, let hasPatterns): hasPatterns
             case .notFileOrFolder, .ignoredPath, .pathTaken, .sameContent, .recorded: false
         }
     }
@@ -29,6 +33,7 @@ public enum SkipReason: Sendable, Equatable, CustomStringConvertible {
     public var description: String {
         switch self {
             case .notFileOrFolder: "not a file or folder, such as a symbolic link"
+            case .closedFolder(let reason, _): "the folder cannot be listed: \(reason)"
             case .noValue(let missing): missing.localizedDescription
             case .unreadable(let error): error.localizedDescription
             case .ignoredPath(let path): "an ignore pattern matches its new path \(path)"

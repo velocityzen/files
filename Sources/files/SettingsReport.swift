@@ -19,7 +19,7 @@ struct SettingsReport {
         guard let config = await Config.read(isThere ? file : path) else {
             return SettingsReport(missing: isThere ? file : path)
         }
-        return SettingsReport(path: file, config)
+        return SettingsReport(path: isThere ? file : path, config)
     }
 
     private init(missing path: String) {

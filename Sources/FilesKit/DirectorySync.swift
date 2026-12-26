@@ -234,7 +234,7 @@ public func directorySync(
             let operation = FileOperation.compareOperation(
                 leftPath: leftPath,
                 rightPath: rightPath,
-                error: "\(error)"
+                error: error.localizedDescription
             )
 
             return .fastFail(
@@ -264,7 +264,7 @@ public func directorySync(
             let operation = FileOperation.compareOperation(
                 leftPath: leftPath,
                 rightPath: rightPath,
-                error: "Planning failed: \(planError)"
+                error: "Planning failed: \(planError.localizedDescription)"
             )
 
             return .fastFail(
@@ -380,7 +380,7 @@ private func planOneWaySync(
             FileOperation(
                 type: .skip, relativePath: ".", left: nil, right: rightPath,
                 reason: "nothing is deleted, because the new path of \(unknown) skipped"
-                    + " file(s) is unknown: \(kept) file(s) only in the destination stay")
+                    + " item(s) is unknown: \(kept) file(s) only in the destination stay")
         ]
     }
 

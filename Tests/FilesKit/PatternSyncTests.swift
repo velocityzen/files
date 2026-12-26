@@ -232,7 +232,7 @@ struct PatternSyncTests {
             #expect(kept.operations.allSatisfy { $0.type == .skip })
             #expect(
                 kept.operations.first { $0.relativePath == "." }?.reason
-                    == "nothing is deleted, because the new path of 1 skipped file(s) is unknown: "
+                    == "nothing is deleted, because the new path of 1 skipped item(s) is unknown: "
                     + "1 file(s) only in the destination stay")
             #expect(try TestHelpers.contents(of: sides.right) == right)
 

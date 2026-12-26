@@ -49,7 +49,17 @@ public struct SettingError: Error, Sendable, Equatable, LocalizedError {
 
     /// Whether it is of no interest to a run without patterns
     public var isAboutPattern: Bool {
-        if case .unreadable = problem { false } else { stops }
+        !isUnreadable && stops
+    }
+
+    /// Whether nobody knows what the file has in it
+    public var isUnreadable: Bool {
+        if case .unreadable = problem { true } else { false }
+    }
+
+    /// Whether the file is a `.filesignore`, and not a `.files`
+    public var isAboutIgnore: Bool {
+        if case .file(let path, _) = source { path.hasSuffix(".filesignore") } else { false }
     }
 
     /// "/Photos/.files, line 3: unknown setting `deletons`. Did you mean `deletions`?"
@@ -72,12 +82,12 @@ public struct SettingError: Error, Sendable, Equatable, LocalizedError {
             case .unknownKey(let name):
                 "unknown setting `\(name)`. " + Self.hint(for: name)
             case .wrongValue("", let key):
-                "`\(key.rawValue)` has no value. Write \(key.allowed)"
+                "`\(key.rawValue)` has no value. After `\(key.rawValue) =`, write \(key.allowed)"
             case .wrongValue(let value, let key):
                 "`\(value)` is not a value for `\(key.rawValue)`. Write \(key.allowed)"
             case .noEqualsSign:
                 "`\(text)` sets nothing. Write `key = value`, or a `#` before a comment"
-            case .unreadable(let reason): "the settings cannot be read: \(reason)"
+            case .unreadable(let reason): "the file cannot be read: \(reason)"
         }
     }
 
