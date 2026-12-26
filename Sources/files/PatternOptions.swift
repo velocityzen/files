@@ -17,6 +17,13 @@ struct PatternOptions: ParsableArguments {
             valueName: "pattern"))
     var musicPath: String?
 
+    @Option(
+        name: .long,
+        help: ArgumentHelp(
+            "Where videos go in the destination, such as '{year}/{month}/{file}'",
+            valueName: "pattern"))
+    var videoPath: String?
+
     @Flag(name: .customLong("no-patterns"), help: "Turn off the patterns in .files")
     var noPatterns: Bool = false
 
@@ -25,7 +32,9 @@ struct PatternOptions: ParsableArguments {
     func patterns(_ config: Config, twoWay: Bool = false) -> Result<
         PathPatterns, PatternSettingError
     > {
-        let flags = [MediaKind.image: imagePath, .music: musicPath].compactMapValues {
+        let flags = [
+            MediaKind.image: imagePath, .music: musicPath, .video: videoPath,
+        ].compactMapValues {
             $0.map { PatternSetting($0, from: .commandLine) }
         }
         let settings = noPatterns ? [:] : config.patterns

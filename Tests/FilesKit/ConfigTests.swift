@@ -399,7 +399,7 @@ struct ConfigProperties {
             .name(["newest", "source", "destination", "skip", "left", "right"]), true
         ),
         ("noIgnore", .flag, true), ("imagePath", .pattern, true),
-        ("musicPath", .pattern, true),
+        ("musicPath", .pattern, true), ("videoPath", .pattern, true),
     ]
 
     /// Each setting's value as text, unset ones left out
@@ -419,6 +419,7 @@ struct ConfigProperties {
             "noIgnore": config.noIgnore.map { "\($0)" },
             "imagePath": config.patterns[.image]?.text,
             "musicPath": config.patterns[.music]?.text,
+            "videoPath": config.patterns[.video]?.text,
         ]
         return values.compactMapValues { $0 }
     }

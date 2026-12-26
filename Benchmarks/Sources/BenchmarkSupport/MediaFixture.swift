@@ -29,6 +29,15 @@ public enum MediaFixture {
             + Data(count: 20_000_000)
     }
 
+    /// An MP4 file with 20 MB of pictures before the box that describes it
+    public static func largeVideo() throws -> Data {
+        let sample = try Data(contentsOf: URL(filePath: sample("tagged/video/MP4.mp4")))
+        // The type of the file is a box of 28 bytes or more, with its length at its start
+        let type = sample.prefix(4).reduce(0) { $0 << 8 | Int($1) }
+        return sample.prefix(type) + big(20_000_008) + Data("mdat".utf8) + Data(count: 20_000_000)
+            + sample.dropFirst(type)
+    }
+
     /// The size of a cover in a file with a large one
     private static let cover = Data(repeating: 1, count: 3_000_000)
 

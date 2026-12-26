@@ -26,7 +26,7 @@ A fast and efficient command-line tool for comparing and synchronizing directori
 - **Links and pipes left alone** - Symbolic links, named pipes and other items that are not files or folders are skipped on both sides, with everything at their paths on the other side, also under another spelling that the volume takes as the same name. Sync and compare list each one as skipped. A copy never follows or replaces a link, also a link to nothing
 
 ### Folders from Tags
-- **Photos by date** - A pattern such as `{year}/{month}/{file}` puts each photo in a folder by the date in its EXIF
+- **Photos and videos by date** - A pattern such as `{year}/{month}/{file}` puts each file in a folder by the date that the camera wrote in it
 - **Music by artist and album** - A pattern such as `{artist}/{album}/{track} {title}` does the same with the tags of a music file. See [Naming Files by Their Tags](#naming-files-by-their-tags)
 
 ### Cue Sheet Splitting
@@ -150,11 +150,11 @@ For `sync` and `cp`, the settings that can delete or overwrite files are read on
 
 If the source `.files` contains any of them, they are ignored and a warning naming the file is printed to stderr. This keeps a `.files` inside a folder you sync *from* (a download, a USB drive, a shared folder) from deleting or overwriting files in your destination. `compare` changes no files, so it reads these settings from both directories.
 
-Every command reads `imagePath` and `musicPath` only from the destination/right `.files`. A folder that you copy from cannot choose where the files go.
+Every command reads `imagePath`, `musicPath` and `videoPath` only from the destination/right `.files`. A folder that you copy from cannot choose where the files go.
 
 ### Format
 
-Simple `key = value` format, one per line. A comment starts with `#`, on its own line or after a value. If a key appears more than once, its last valid value wins. A value that is not valid for its key sets nothing, so a misspelled `dryRun = ture` after `dryRun = true` keeps the preview. A wrong `imagePath` or `musicPath` is different: it stops the command.
+Simple `key = value` format, one per line. A comment starts with `#`, on its own line or after a value. If a key appears more than once, its last valid value wins. A value that is not valid for its key sets nothing, so a misspelled `dryRun = ture` after `dryRun = true` keeps the preview. A wrong `imagePath`, `musicPath` or `videoPath` is different: it stops the command.
 
 ```
 # Fuzzy matching settings
@@ -184,6 +184,7 @@ deletions = false
 | `noIgnore` | `true/false` | Disable .filesignore loading |
 | `imagePath` | pattern | Where images go in the destination. See [Naming Files by Their Tags](#naming-files-by-their-tags) |
 | `musicPath` | pattern | Where music files go in the destination. See [Naming Files by Their Tags](#naming-files-by-their-tags) |
+| `videoPath` | pattern | Where videos go in the destination. See [Naming Files by Their Tags](#naming-files-by-their-tags) |
 
 Boolean values accept: `true`/`false`, `yes`/`no`, `1`/`0`.
 
@@ -204,7 +205,7 @@ Like `.filesignore`, the `.files` configuration file is automatically excluded f
 
 ## Naming Files by Their Tags
 
-Cameras name photos `IMG_0001.JPG`, but each photo holds its date and its camera in tags. Music files hold their artist, album and title in the same way. A pattern uses these tags to give each file a folder and a name in the destination.
+Cameras name photos `IMG_0001.JPG`, but each photo holds its date and its camera in tags. Music files hold their artist, album and title in the same way, and videos hold a date or the title of a show. A pattern uses these tags to give each file a folder and a name in the destination.
 
 This command shows what a pattern does, and copies nothing:
 
@@ -223,9 +224,10 @@ If the names are right, run the command again without `--dry-run`. To use a patt
 ```
 imagePath = {year}/{year}-{month}-{day}/{file}
 musicPath = {album_artist|artist}/{album}/{track} {title}
+videoPath = {year}/{year}-{month}-{day}/{file}
 ```
 
-A pattern works in `cp`, `compare` and one-way `sync`. Images and music files each have a pattern of their own. All other files keep their paths, and so does a kind without a pattern.
+A pattern works in `cp`, `compare` and one-way `sync`. Images, music files and videos each have a pattern of their own. All other files keep their paths, and so does a kind without a pattern.
 
 ### Pattern Parts
 
@@ -267,12 +269,24 @@ Music files have these:
 | `disc` | The number of the disc: `1` |
 | `year` | When the music was recorded or released |
 
+Videos have these:
+
+| Tag | Value |
+|-----|-------|
+| `title`, `show` | The title, and the name of the show |
+| `season`, `episode` | Their numbers, with two digits or more: `02` |
+| `year`, `month`, `day`, `hour`, `minute`, `second` | When the video was taken |
+| `make`, `camera` | The maker of the camera and its model |
+
+Phones write the date of a video in the time of the place. Many cameras write only a date in UTC, and Files uses it as it is. A video from a late evening can then get the date of the next day. A film from a shop has the date when its file was made.
+
 Files uses the extension of a file to find its kind, and its content to find the format:
 
 | Kind | Formats | Extensions |
 |------|---------|------------|
 | Images | JPEG, HEIC, AVIF, TIFF, PNG, WebP | `jpg`, `jpeg`, `jpe`, `heic`, `heif`, `hif`, `avif`, `tif`, `tiff`, `png`, `webp` |
 | Music | FLAC, MP3, AAC and ALAC in M4A, Ogg Vorbis, Opus, WAV, AIFF, Monkey's Audio, WavPack, WMA | `flac`, `mp3`, `m4a`, `m4b`, `ogg`, `oga`, `opus`, `wav`, `aif`, `aiff`, `aifc`, `ape`, `wv`, `wma` |
+| Videos | MP4, QuickTime | `mp4`, `m4v`, `mov` |
 
 A tag never makes a folder or a hidden file. If a tag holds a character that a file name cannot hold, such as `/`, the name gets a `_` in its place.
 
@@ -282,7 +296,7 @@ Files never guesses a name and never replaces a file with a different one. It sk
 
 - A tag in the pattern has no value. Use `|` with a second tag or a text to give the file a name.
 - The tags are damaged, or the content is of another kind than the extension says.
-- A different file has the new path, in the destination or from the same copy. Add more tags to the pattern to make the names different, such as `{hour}{minute}{second}` for photos and `{disc}` for music.
+- A different file has the new path, in the destination or from the same copy. Add more tags to the pattern to make the names different, such as `{hour}{minute}{second}` for photos and videos, and `{disc}` for music.
 - Another file with the same content has the new path. One copy is enough.
 - A `.filesignore` pattern matches the new path.
 
@@ -342,6 +356,7 @@ files <left-directory> <right-directory> [options]
 - `--no-ignore` - Disable .filesignore pattern matching
 - `--image-path PATTERN` - Where images go in the destination, by their tags. See [Naming files by their tags](#naming-files-by-their-tags)
 - `--music-path PATTERN` - The same for music files
+- `--video-path PATTERN` - The same for videos
 - `--no-patterns` - Turn off the patterns in .files
 - `--no-config` - Disable .files configuration loading
 - `--help`, `-h` - Show help message
@@ -375,6 +390,7 @@ This is a convenience command equivalent to `files sync --no-deletions` with one
 - `--no-ignore` - Disable .filesignore pattern matching
 - `--image-path PATTERN` - Where images go in the destination, by their tags. See [Naming files by their tags](#naming-files-by-their-tags)
 - `--music-path PATTERN` - The same for music files
+- `--video-path PATTERN` - The same for videos
 - `--no-patterns` - Turn off the patterns in .files
 - `--no-config` - Disable .files configuration loading
 
@@ -412,6 +428,7 @@ files sync <source-directory> <destination-directory> [options]
 - `--no-ignore` - Disable .filesignore pattern matching
 - `--image-path PATTERN` - Where images go in the destination, by their tags. See [Naming files by their tags](#naming-files-by-their-tags)
 - `--music-path PATTERN` - The same for music files
+- `--video-path PATTERN` - The same for videos
 - `--no-patterns` - Turn off the patterns in .files
 - `--no-config` - Disable .files configuration loading
 

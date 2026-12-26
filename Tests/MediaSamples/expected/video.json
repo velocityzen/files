@@ -1,0 +1,35 @@
+[{
+  "SourceFile": "exiftool/video/QuickTime.mov",
+  "CreateDate": "2005:08:11 14:03:54"
+},
+{
+  "SourceFile": "tagged/video/Keys.mov",
+  "Title": "Título 日本",
+  "Make": "Maker",
+  "Model": "Camera 5",
+  "CreationDate": "2025:06:07 23:58:59+09:00",
+  "CreateDate": "2025:06:07 14:58:59"
+},
+{
+  "SourceFile": "tagged/video/M4V.m4v",
+  "Title": "Título 日本",
+  "TVShow": "The Show",
+  "TVSeason": 2,
+  "TVEpisode": 7,
+  "CreateDate": "2026:12:26 01:02:03"
+},
+{
+  "SourceFile": "tagged/video/MP4.mp4",
+  "Title": "Título 日本",
+  "TVShow": "The Show",
+  "TVSeason": 2,
+  "TVEpisode": 7,
+  "CreateDate": "2026:12:26 01:02:03"
+},
+{
+  "SourceFile": "tagged/video/UserData.mov",
+  "Title": "Título 日本",
+  "Make": "Maker",
+  "Model": "Camera 5",
+  "CreateDate": "2026:12:26 01:02:03"
+}]

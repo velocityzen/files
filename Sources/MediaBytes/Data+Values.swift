@@ -8,6 +8,8 @@ package enum ByteOrder: Sendable {
 package enum TextEncoding: Sendable, Equatable {
     case utf8
     case latin1
+    /// Of old QuickTime files
+    case macRoman
     case utf16(ByteOrder)
 }
 
@@ -46,6 +48,7 @@ extension Data {
                 case .utf8: String(validating: upToNUL(width: 1), as: UTF8.self)
                 case .latin1:
                     String(String.UnicodeScalarView(upToNUL(width: 1).map(Unicode.Scalar.init)))
+                case .macRoman: String(data: upToNUL(width: 1), encoding: .macOSRoman)
                 case .utf16(let order):
                     upToNUL(width: 2).utf16Units(order).flatMap {
                         String(validating: $0, as: UTF16.self)

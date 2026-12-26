@@ -85,7 +85,10 @@ let package = Package(
         ),
         .target(
             name: "VideoTags",
-            dependencies: ["MediaBytes"],
+            dependencies: [
+                "MediaBytes",
+                .product(name: "FP", package: "fp-swift"),
+            ],
             swiftSettings: tagSettings
         ),
         .executableTarget(
@@ -152,22 +155,17 @@ func tested(_ library: String) -> [Target.Dependency] {
 }
 
 for library in ["MediaBytes", "ImageTags", "MusicTags", "VideoTags"] {
-    package.targets.append(
+    package.targets += [
         .testTarget(
             name: "\(library)Tests",
             dependencies: tested(library) + ["MediaSamples"],
             path: "Tests/\(library)",
             swiftSettings: tagSettings
-        )
-    )
-}
-
-for library in ["MediaBytes", "ImageTags", "MusicTags"] {
-    package.targets.append(
+        ),
         .testTarget(
             name: "\(library)PropertyTests",
             dependencies: tested(library) + ["MediaFuzzing", "MediaSamples", hegel],
             swiftSettings: tagSettings
-        )
-    )
+        ),
+    ]
 }

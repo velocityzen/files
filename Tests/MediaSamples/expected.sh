@@ -12,3 +12,7 @@ exiftool=${1:-exiftool}
     -Author -AlbumTitle -Track -TrackNumber -Disc -DiscNumber -DiskNumber -PartOfSet -Year -RecordingTime -DateCreated \
     -ContentCreateDate -Date -Genre -Composer exiftool/music/* tagged/music/* \
     > expected/music.json
+
+"$exiftool" -q -json -Title -TVShow -TVSeason -TVEpisode -Keys:Make -Keys:Model \
+    -UserData:Make -UserData:Model -Keys:CreationDate -QuickTime:CreateDate \
+    exiftool/video/*.mov tagged/video/* > expected/video.json

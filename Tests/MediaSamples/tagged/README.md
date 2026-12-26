@@ -36,3 +36,19 @@ Some files need more options:
 | `Vorbis.ogg` | `-c:a vorbis -strict -2 -ac 2` |
 
 `ID3v1.mp3` is the sound of `ID3v24.mp3` without its tag. The 128 bytes of an ID3v1 tag were added at its end by hand.
+
+## Video
+
+ffmpeg 9.1 made these files from one black picture, so no license applies to them. This command made each one, with the tags of its row in place of `TAGS`:
+
+```bash
+ffmpeg -f lavfi -i color=black:s=16x16:r=5 -t 0.2 -c:v mjpeg -fflags +bitexact \
+  -flags:v +bitexact TAGS MP4.mp4
+```
+
+| File | Tags |
+|------|------|
+| `MP4.mp4` | `-metadata title='Título 日本' -metadata show='The Show' -metadata season_number=2 -metadata episode_sort=7 -metadata creation_time=2026-12-26T01:02:03Z` |
+| `M4V.m4v` | The same, with `-c:v mpeg4 -movflags +faststart` |
+| `Keys.mov` | `-metadata com.apple.quicktime.make=Maker -metadata com.apple.quicktime.model='Camera 5' -metadata com.apple.quicktime.creationdate=2025-06-07T23:58:59+0900 -metadata com.apple.quicktime.title='Título 日本' -metadata creation_time=2025-06-07T14:58:59Z -movflags use_metadata_tags` |
+| `UserData.mov` | `-metadata make=Maker -metadata model='Camera 5' -metadata title='Título 日本' -metadata creation_time=2026-12-26T01:02:03Z` |

@@ -67,13 +67,14 @@ struct DataValuesProperties {
     }
 
     static let encodings: Gen<TextEncoding> = .element(of: [
-        .utf8, .latin1, .utf16(.big), .utf16(.little),
+        .utf8, .latin1, .macRoman, .utf16(.big), .utf16(.little),
     ])
 
     static func encode(_ text: String, _ encoding: TextEncoding) -> [UInt8] {
         switch encoding {
             case .utf8: Array(text.utf8)
             case .latin1: text.unicodeScalars.map { UInt8($0.value) }
+            case .macRoman: text.data(using: .macOSRoman).map(Array.init) ?? []
             case .utf16(let order):
                 text.utf16.flatMap { unit in
                     let bytes = [UInt8(unit >> 8), UInt8(unit & 0xFF)]
@@ -90,9 +91,9 @@ struct DataValuesProperties {
         try property(reaching: ["ends at a NUL", "ends at the end", "zeros of two characters"]) {
             tc in
             let encoding = try tc.draw(Self.encodings, named: "encoding")
-            // Latin-1 holds only the first two. None is a space, so what is read back is the
+            // Latin-1 and the Mac encoding hold only the first two. None is a space, so what is read back is the
             // whole word.
-            let alphabet = encoding == .latin1 ? "Aé" : "AéĀ日😀"
+            let alphabet = [.latin1, .macRoman].contains(encoding) ? "Aé" : "AéĀ日😀"
             let word = try tc.draw(
                 .string(of: .characters(alphabet), count: 1...12), named: "word")
             let before = try tc.draw(.string(of: .characters(" \n"), count: 0...3), named: "before")

@@ -11,6 +11,8 @@ package struct MovieFile: Sendable {
     package var hasLongSizes = false
     /// As MP4 writes the box with the lists. QuickTime puts no version in it.
     package var hasVersion = true
+    /// The box with the date and the length, which are zeros in most tests
+    package var header = [UInt8](repeating: 0, count: 100)
     /// Sound and pictures
     package var contents: [UInt8] = [1, 2, 3]
 
@@ -28,7 +30,7 @@ package struct MovieFile: Sendable {
     /// The whole file, with boxes in the one that describes it
     package func bytes(brand: String, _ boxes: [UInt8]) -> [UInt8] {
         let movie = box(
-            "moov", box("mvhd", [UInt8](repeating: 0, count: 100)) + boxes, isLong: hasLongSizes)
+            "moov", box("mvhd", header) + boxes, isLong: hasLongSizes)
         let contents = box("free", [0, 0]) + box("mdat", contents, isLong: hasLongSizes)
         return box("ftyp", Array(brand.utf8) + [0, 0, 0, 0] + Array("isom".utf8))
             + (isMovieFirst ? movie + contents : contents + movie)
