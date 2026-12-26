@@ -119,7 +119,8 @@ extension Files {
             status.started()
 
             // Setup progress display for text format
-            let progress = getPrintProgress(format != .text || dryRun)
+            let isMute = format != .text || dryRun
+            var progress = ProgressPrinter()
             let reportFile = status.fileReporter(dryRun: dryRun)
 
             let progressStream = await directorySync(
@@ -144,9 +145,13 @@ extension Files {
                         case .failure(let failure): failure.operation
                     }
                 latestResults[operation] = result
-                progress(result)
+                if !isMute {
+                    progress.print(result)
+                }
                 reportFile(result)
             }
+
+            progress.finish()
 
             let results = Array(latestResults.values)
 
