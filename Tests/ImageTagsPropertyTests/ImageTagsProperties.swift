@@ -1,6 +1,10 @@
+// Hegel runs on macOS and Linux only
+#if os(macOS) || os(Linux)
+
 import Foundation
 import HegelTesting
 import MediaBytes
+import MediaFuzzing
 import MediaSamples
 import Testing
 
@@ -114,51 +118,16 @@ struct ImageTagsProperties {
         }
     }
 
-    static let damage: Gen<Damage> = Gen { tc in
-        let position = try tc.draw(.oneOf(.int(in: 0...300), .int(in: 0...10_000)))
-        switch try tc.draw(.int(in: 0...3)) {
-            case 0:
-                return .overwrite(
-                    at: position,
-                    with: try tc.draw(
-                        .oneOf(
-                            .bytes(count: 1...4),
-                            .element(of: [
-                                [0, 0, 0, 0], [0, 0, 0, 1], [1, 0, 0, 0], [0, 0, 0, 8],
-                                [8, 0, 0, 0], [255, 255, 255, 255], [127, 255, 255, 255],
-                                [255, 255, 255, 127],
-                            ]))))
-            case 1: return .insert(try tc.draw(.bytes(count: 1...9)), at: position)
-            case 2: return .remove(at: position, count: try tc.draw(.int(in: 1...20)))
-            default: return .cut(at: position)
-        }
-    }
+    static let samples = Result { try MediaSamples.contents(.image) }
 
-    static let samples = Result {
-        try MediaSamples.Origin.allCases.flatMap { origin in
-            try MediaSamples.names(.image, origin).map { name in
-                try Data(contentsOf: URL(filePath: MediaSamples.path(name, .image, origin)))
-            }
-        }
-    }
-
-    /// A sample with any damage gives tags or a reason, never a crash, and never costs more
-    /// than a few reads for each of its bytes.
+    /// Samples with any damage give tags or a reason, and never a crash.
     @Test(.hegel(testCases: 3_000))
     func damagedSamplesEnd() throws {
         let samples = try Self.samples.get()
-        try property(reaching: ["tags", "no tags", "damaged", "wrong kind"]) { tc in
-            let sample = try tc.draw(.int(in: 0...(samples.count - 1)), named: "sample")
-            let damage = try tc.draw(.array(of: Self.damage, count: 1...4), named: "damage")
-            let file = damage.reduce(samples[sample]) { $1.apply(to: $0) }
-
-            let reader = ByteReader(file, limit: 512 * (file.count + 1_000) * 4)
-            switch readTags(from: reader, in: ImageTags.formats) {
-                case .success(let tags): try tc.event(tags == ImageTags() ? "no tags" : "tags")
-                case .failure(.damaged): try tc.event("damaged")
-                case .failure(.wrongKind): try tc.event("wrong kind")
-                case .failure(let error): Issue.record("\(error)")
-            }
+        try property(reaching: Fuzzing.outcomes) { tc in
+            try Fuzzing.read(samples, in: ImageTags.formats, empty: ImageTags(), tc)
         }
     }
 }
+
+#endif

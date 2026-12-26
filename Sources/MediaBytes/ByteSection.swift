@@ -1,3 +1,4 @@
+import FP
 import Foundation
 
 /// A part of a file, such as one chunk. Its offsets count from its own start, and nothing
@@ -31,6 +32,14 @@ package struct ByteSection {
     /// Every byte
     package func readAll() -> Result<Data, MediaTagsError> {
         read(at: 0, count: size)
+    }
+
+    /// One integer. Several that are side by side cost less as one read.
+    package func integer<Value: FixedWidthInteger & UnsignedInteger>(
+        _ type: Value.Type, at offset: Int, _ order: ByteOrder
+    ) -> Result<Value, MediaTagsError> {
+        read(at: offset, count: Value.bitWidth / 8)
+            .flatMap { .fromOptional($0.integer(type, at: 0, order), error: .damaged) }
     }
 
     package func section(at offset: Int, count: Int) -> Result<ByteSection, MediaTagsError> {

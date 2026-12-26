@@ -1,0 +1,92 @@
+import FP
+import Foundation
+import MediaBytes
+
+/// The `iloc` box of a HEIF file: for each item, where its pieces are. How wide the numbers in
+/// it are is part of what it says.
+struct ItemLocations {
+    struct Location {
+        let item: Int
+        let method: Int
+        /// The number of the file that has the bytes, or 0 for this one
+        let otherFile: Int
+        let pieces: [ItemExtents.Piece]
+    }
+
+    /// In bytes. A number of no bytes is 0.
+    private struct Widths {
+        let item: Int
+        let method: Int
+        let base: Int
+        let index: Int
+        let offset: Int
+        let length: Int
+    }
+
+    private let widths: Widths
+    let count: Int
+    /// From the first item on
+    let fields: BigEndianFields
+
+    static func read(_ bytes: Data) -> ItemLocations? {
+        var fields = BigEndianFields(bytes)
+        guard let version = fields.next(bytes: 1), version <= 2, fields.next(bytes: 3) != nil,
+            let widths = fields.next(bytes: 2), let count = fields.next(bytes: version < 2 ? 2 : 4)
+        else {
+            return nil
+        }
+        return ItemLocations(
+            widths: Widths(
+                item: version < 2 ? 2 : 4, method: version == 0 ? 0 : 2, base: widths >> 4 & 0xF,
+                index: version == 0 ? 0 : widths & 0xF, offset: widths >> 12 & 0xF,
+                length: widths >> 8 & 0xF),
+            count: count, fields: fields)
+    }
+
+    /// The location that starts at `fields`, and what is after it
+    func next(in fields: BigEndianFields) -> Result<(Location, BigEndianFields), MediaTagsError> {
+        var fields = fields
+        guard let item = fields.next(bytes: widths.item),
+            let method = fields.next(bytes: widths.method),
+            let otherFile = fields.next(bytes: 2), let base = fields.next(bytes: widths.base),
+            let count = fields.next(bytes: 2),
+            // Pieces that take no bytes could be any number of them, and would cost nothing
+            count <= 1 || widths.index + widths.offset + widths.length > 0,
+            let pieces = (0..<count).map({ _ in piece(&fields, base: base) }).sequence()
+        else {
+            return .failure(.damaged)
+        }
+        return .success(
+            (Location(item: item, method: method, otherFile: otherFile, pieces: pieces), fields))
+    }
+
+    private func piece(_ fields: inout BigEndianFields, base: Int) -> ItemExtents.Piece? {
+        guard fields.next(bytes: widths.index) != nil,
+            let offset = fields.next(bytes: widths.offset),
+            let length = fields.next(bytes: widths.length)
+        else {
+            return nil
+        }
+        let (start, overflow) = base.addingReportingOverflow(offset)
+        return overflow ? nil : ItemExtents.Piece(offset: start, length: length)
+    }
+}
+
+/// Big-endian numbers of different widths, one after another
+struct BigEndianFields {
+    private var rest: Data
+
+    init(_ bytes: Data) {
+        rest = bytes
+    }
+
+    /// The next number, 0 for one of no bytes, or nil if it is not all there or has no place in
+    /// an `Int`
+    mutating func next(bytes width: Int) -> Int? {
+        guard width <= 8, let bytes = rest.bytes(at: 0, count: width) else {
+            return nil
+        }
+        rest = rest.dropFirst(width)
+        return Int(exactly: bytes.reduce(UInt64(0)) { $0 << 8 | UInt64($1) })
+    }
+}

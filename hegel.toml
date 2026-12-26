@@ -1,4 +1,5 @@
-# Hegel settings for the property tests in Tests/FilesKit.
+# Hegel settings for the property tests: the suites named Properties in Tests/FilesKit, and
+# the PropertyTests target of each tag library, which also fuzz it with damaged files.
 #
 # On a CI server the shipped `ci` profile is derandomized: every push and pull
 # request sees the same inputs. Select `nightly` for a scheduled or deep run,

@@ -1,3 +1,4 @@
+import FP
 import MediaBytes
 
 /// The tags of an EXIF block, which has the structure of a TIFF file
@@ -10,20 +11,17 @@ enum EXIF {
     private static let lens: UInt16 = 0xA434
 
     static func tags(in block: ByteSection) -> Result<ImageTags, MediaTagsError> {
-        TIFFDirectory.first(in: block).flatMap { image in
-            image.directory(details).flatMap { details in
-                // Some raw files have the date beside the camera's name
-                captured(in: [details, image].compactMap(\.self)).flatMap { captured in
-                    image.text(make).flatMap { make in
-                        image.text(model).flatMap { model in
-                            (details?.text(lens) ?? .success(nil)).map { lens in
-                                ImageTags(captured: captured, make: make, camera: model, lens: lens)
-                            }
-                        }
-                    }
-                }
+        TIFFDirectory.first(in: block)
+            .bind { image in image.directory(details) }
+            .flatMap { image, details in
+                flatten(
+                    // Some raw files have the date beside the camera's name
+                    captured(in: [details, image].compact()), image.text(make),
+                    image.text(model), details?.text(lens) ?? .success(nil))
             }
-        }
+            .map { captured, make, camera, lens in
+                ImageTags(captured: captured, make: make, camera: camera, lens: lens)
+            }
     }
 
     /// When the photo was taken, or else when it was scanned. `DateTime` is left out, because
@@ -31,15 +29,10 @@ enum EXIF {
     private static func captured(in directories: [TIFFDirectory]) -> Result<
         CaptureDate?, MediaTagsError
     > {
-        for tag in [original, digitized] {
-            for directory in directories {
-                switch directory.text(tag) {
-                    case .failure(let error): return .failure(error)
-                    case .success(let text):
-                        if let date = text.flatMap(CaptureDate.init) { return .success(date) }
-                }
+        [original, digitized]
+            .flatMap { tag in directories.map { (tag, $0) } }
+            .firstValue { tag, directory in
+                directory.text(tag).map { $0.flatMap(CaptureDate.init) }
             }
-        }
-        return .success(nil)
     }
 }

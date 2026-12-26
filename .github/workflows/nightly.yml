@@ -2,7 +2,8 @@ name: Nightly
 
 # Deeper runs than every push can afford: the property tests with hegel.toml's
 # nightly profile, so each run tries new inputs, and ten times their usual
-# number of test cases.
+# number of test cases. This is also what fuzzes the tag libraries: their
+# property tests read samples with any damage.
 on:
   schedule:
     - cron: "47 3 * * *"

@@ -1,6 +1,13 @@
 // swift-tools-version: 6.4
 import PackageDescription
 
+/// For the tag libraries and their tests. Async functions run on the caller's actor, as in the
+/// fp packages.
+let tagSettings: [SwiftSetting] = [
+    .swiftLanguageMode(.v6),
+    .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+]
+
 let package = Package(
     name: "Files",
     platforms: [
@@ -54,30 +61,29 @@ let package = Package(
         // What the tag libraries share: reading bytes that a damaged file can't lead astray
         .target(
             name: "MediaBytes",
-            swiftSettings: [
-                .swiftLanguageMode(.v6)
-            ]
+            dependencies: [
+                .product(name: "FP", package: "fp-swift"),
+                .product(name: "FPBracket", package: "fp-swift-bracket"),
+            ],
+            swiftSettings: tagSettings
         ),
         .target(
             name: "ImageTags",
-            dependencies: ["MediaBytes"],
-            swiftSettings: [
-                .swiftLanguageMode(.v6)
-            ]
+            dependencies: [
+                "MediaBytes",
+                .product(name: "FP", package: "fp-swift"),
+            ],
+            swiftSettings: tagSettings
         ),
         .target(
             name: "MusicTags",
             dependencies: ["MediaBytes"],
-            swiftSettings: [
-                .swiftLanguageMode(.v6)
-            ]
+            swiftSettings: tagSettings
         ),
         .target(
             name: "VideoTags",
             dependencies: ["MediaBytes"],
-            swiftSettings: [
-                .swiftLanguageMode(.v6)
-            ]
+            swiftSettings: tagSettings
         ),
         .executableTarget(
             name: "files",
@@ -116,26 +122,45 @@ let package = Package(
             path: "Tests/MediaSamples",
             exclude: ["expected.sh"],
             resources: [.copy("exiftool"), .copy("tagged"), .copy("expected")],
-            swiftSettings: [
-                .swiftLanguageMode(.v6)
-            ]
+            swiftSettings: tagSettings
         ),
     ]
+)
+
+// Each tag library has example tests in one target and property tests in another, as fp-swift
+// has. Hegel's engine builds only on macOS and Linux.
+let hegel: Target.Dependency = .product(
+    name: "HegelTesting", package: "hegel-swift", condition: .when(platforms: [.macOS, .linux]))
+
+// Damaged files for the property tests of every tag library
+package.targets.append(
+    .target(
+        name: "MediaFuzzing",
+        dependencies: ["MediaBytes", hegel],
+        path: "Tests/MediaFuzzing",
+        swiftSettings: tagSettings
+    )
 )
 
 for library in ["MediaBytes", "ImageTags", "MusicTags", "VideoTags"] {
     package.targets.append(
         .testTarget(
             name: "\(library)Tests",
-            dependencies: [
-                .target(name: library),
-                "MediaSamples",
-                .product(name: "HegelTesting", package: "hegel-swift"),
-            ],
+            dependencies: [.target(name: library), "MediaBytes", "MediaSamples"],
             path: "Tests/\(library)",
-            swiftSettings: [
-                .swiftLanguageMode(.v6)
-            ]
+            swiftSettings: tagSettings
+        )
+    )
+}
+
+for library in ["MediaBytes", "ImageTags"] {
+    package.targets.append(
+        .testTarget(
+            name: "\(library)PropertyTests",
+            dependencies: [
+                .target(name: library), "MediaBytes", "MediaFuzzing", "MediaSamples", hegel,
+            ],
+            swiftSettings: tagSettings
         )
     )
 }

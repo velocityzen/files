@@ -29,6 +29,14 @@ package enum MediaSamples {
             .sorted()
     }
 
+    /// The bytes of all samples of a kind, from every origin that has some
+    package static func contents(_ kind: Kind) throws -> [Data] {
+        try Origin.allCases
+            .filter { FileManager.default.fileExists(atPath: path("", kind, $0)) }
+            .flatMap { origin in try names(kind, origin).map { path($0, kind, origin) } }
+            .map { try Data(contentsOf: URL(filePath: $0)) }
+    }
+
     /// What another program reads from one sample
     package struct Expected: Sendable, CustomStringConvertible {
         /// As `exiftool/image/Canon.jpg`

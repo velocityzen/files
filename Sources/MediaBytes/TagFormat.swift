@@ -1,3 +1,4 @@
+import FP
 import Foundation
 
 /// A file format that tags are read from. The file extension says which kind of file it is,
@@ -32,7 +33,8 @@ package func fileExtensions<Tags>(of formats: [TagFormat<Tags>]) -> Set<String> 
 package func readTags<Tags>(
     at path: String, in formats: [TagFormat<Tags>], limit: Int = ByteReader.defaultLimit
 ) -> Result<Tags, MediaTagsError> {
-    ByteReader.withFile(at: path, limit: limit) { readTags(from: $0, in: formats) }
+    let withFile = ByteReader.file(at: path, limit: limit)
+    return withFile { readTags(from: $0, in: formats) }
 }
 
 /// Reads the tags of a file that is open, or in memory
@@ -40,7 +42,8 @@ package func readTags<Tags>(
     from reader: ByteReader, in formats: [TagFormat<Tags>]
 ) -> Result<Tags, MediaTagsError> {
     let file = ByteSection(reader)
-    return file.read(at: 0, upTo: TagFormat<Tags>.startLength).flatMap { start in
-        formats.first { $0.recognizes(start) }.map { $0.read(file) } ?? .failure(.wrongKind)
-    }
+    return file.read(at: 0, upTo: TagFormat<Tags>.startLength)
+        .map { start in formats.first { $0.recognizes(start) } }
+        .flatMap { .fromOptional($0, error: .wrongKind) }
+        .flatMap { $0.read(file) }
 }

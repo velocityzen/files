@@ -18,8 +18,9 @@ package final class ByteReader {
     /// Fills the buffer from an offset, and returns how many bytes it got
     private let fill: (UnsafeMutableRawBufferPointer, Int) -> Result<Int, MediaTagsError>
 
-    private init(
-        size: Int, limit: Int,
+    /// - Parameter limit: No limit for a reader of parts of other files, which have their own
+    init(
+        size: Int, limit: Int = .max,
         fill: @escaping (UnsafeMutableRawBufferPointer, Int) -> Result<Int, MediaTagsError>
     ) {
         self.size = size
@@ -33,31 +34,6 @@ package final class ByteReader {
             let start = data.startIndex + offset
             return .success(data[start..<start + buffer.count].copyBytes(to: buffer))
         }
-    }
-
-    /// Opens a file, following symbolic links, and closes it when `body` ends
-    package static func withFile<Value>(
-        at path: String, limit: Int = defaultLimit,
-        _ body: (ByteReader) -> Result<Value, MediaTagsError>
-    ) -> Result<Value, MediaTagsError> {
-        // Without O_NONBLOCK, opening a named pipe waits for someone to write to it
-        let descriptor = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
-        guard descriptor >= 0 else {
-            return .failure(unreadable(errno))
-        }
-        defer { _ = close(descriptor) }
-
-        var info = stat()
-        guard fstat(descriptor, &info) == 0 else {
-            return .failure(unreadable(errno))
-        }
-        guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
-            return .failure(.unreadable("it is not a file"))
-        }
-        return body(
-            ByteReader(size: Int(info.st_size), limit: limit) { buffer, offset in
-                read(from: descriptor, at: offset, into: buffer)
-            })
     }
 
     /// Exactly `count` bytes from `offset`
@@ -76,38 +52,6 @@ package final class ByteReader {
         return data.withUnsafeMutableBytes { fill($0, offset) }.flatMap { filled in
             filled == count
                 ? .success(data) : .failure(.unreadable("it got shorter while it was read"))
-        }
-    }
-
-    /// Fills the buffer from an offset of an open file, less only where the file ends
-    private static func read(
-        from descriptor: Int32, at offset: Int, into buffer: UnsafeMutableRawBufferPointer
-    ) -> Result<Int, MediaTagsError> {
-        guard let start = buffer.baseAddress else {
-            return .success(0)
-        }
-        var filled = 0
-        while filled < buffer.count {
-            let count = pread(
-                descriptor, start + filled, buffer.count - filled, off_t(offset + filled))
-            if count > 0 {
-                filled += count
-            } else if count == 0 {
-                break
-            } else if errno != EINTR {
-                return .failure(unreadable(errno))
-            }
-        }
-        return .success(filled)
-    }
-
-    private static func unreadable(_ code: Int32) -> MediaTagsError {
-        switch code {
-            case ENOENT: .unreadable("no such file or directory")
-            case EACCES, EPERM: .unreadable("permission denied")
-            default:
-                .unreadable(
-                    POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO).localizedDescription)
         }
     }
 }

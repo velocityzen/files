@@ -1,3 +1,4 @@
+import FP
 import Foundation
 
 /// A named part of a file: a box, a chunk or an atom, as its format calls it
@@ -10,7 +11,8 @@ package struct Chunk {
 package enum ChunkLayout: Sendable {
     /// MP4, MOV and HEIC: the length, which counts the header too, then the name
     case iso
-    /// WAV, AVI and WebP: the name, then the length. An odd length has a byte after it.
+    /// WAV, AVI and WebP: the name, then the length. An odd length has a byte after it. The
+    /// last chunk of a recording that was stopped can claim more than there is.
     case riff
     /// AIFF: as RIFF, with a big-endian length
     case iff
@@ -25,19 +27,11 @@ extension ByteSection {
         _ layout: ChunkLayout, from offset: Int = 0,
         until isLast: (Chunk) -> Bool = { _ in false }
     ) -> Result<[Chunk], MediaTagsError> {
-        var chunks: [Chunk] = []
-        var offset = offset
-        // Fewer bytes than a header takes are filling, or the zeros that end a QuickTime list
-        while size - offset >= 8 {
-            switch chunk(layout, at: offset) {
-                case .failure(let error): return .failure(error)
-                case .success(let (chunk, next)):
-                    chunks.append(chunk)
-                    if isLast(chunk) { return .success(chunks) }
-                    offset = next
-            }
+        unfold(from: offset, until: isLast) { offset in
+            // Fewer bytes than a header takes are filling, or the zeros that end a QuickTime
+            // list
+            size - offset >= 8 ? chunk(layout, at: offset).map(Optional.some) : .success(nil)
         }
-        return .success(chunks)
     }
 
     /// The content of the first chunk with this name, or nil if there is none
@@ -45,25 +39,29 @@ extension ByteSection {
         ByteSection?, MediaTagsError
     > {
         chunks(layout, from: offset) { $0.name == name }
-            .map { chunks in chunks.last.flatMap { $0.name == name ? $0.content : nil } }
+            .map { $0.last { $0.name == name }?.content }
+    }
+
+    /// The chunks of a RIFF or IFF file, after its first header and the four letters that name
+    /// its format. The length in that header is not used. Some cameras write a wrong one, and
+    /// a program that writes to a pipe, or that is stopped, never gets to write the right one.
+    package func form() -> Result<ByteSection, MediaTagsError> {
+        section(from: 12)
     }
 
     /// The chunk at `offset`, and where the next one starts, which is always further on
     private func chunk(_ layout: ChunkLayout, at offset: Int) -> Result<
-        (Chunk, next: Int), MediaTagsError
+        (value: Chunk, next: Int), MediaTagsError
     > {
-        read(at: offset, upTo: 16).flatMap { header in
-            guard let extent = ChunkExtent(header, layout, available: size - offset) else {
-                return .failure(.damaged)
+        read(at: offset, upTo: 16)
+            .map { header in ChunkExtent(header, layout, available: size - offset) }
+            .flatMap { .fromOptional($0, error: .damaged) }
+            .bind { extent in section(at: offset + extent.header, count: extent.content) }
+            .map { extent, content in
+                // A file can end without the last filling or checksum
+                let end = offset + extent.header + extent.content + extent.trailer
+                return (Chunk(name: extent.name, content: content), end)
             }
-            return section(at: offset + extent.header, count: extent.content).map { content in
-                (
-                    Chunk(name: extent.name, content: content),
-                    // A file can end without the last filling or checksum
-                    next: offset + extent.header + extent.content + extent.trailer
-                )
-            }
-        }
     }
 }
 
@@ -96,6 +94,9 @@ private struct ChunkExtent {
 
         var header = 8
         var content = Int(length)
+        if layout == .riff || layout == .iff {
+            content = min(content, max(0, available - header))
+        }
         if layout == .iso {
             switch length {
                 // Up to the end
