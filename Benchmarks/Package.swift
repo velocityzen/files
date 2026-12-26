@@ -31,6 +31,7 @@ let suites = [
     ("DirectoryBenchmarks", "FilesKit"),
     ("CueBenchmarks", "FilesKit"),
     ("ImageTagsBenchmarks", "ImageTags"),
+    ("MusicTagsBenchmarks", "MusicTags"),
 ]
 
 for (suite, product) in suites {

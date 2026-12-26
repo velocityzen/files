@@ -1,5 +1,7 @@
 # Samples with tags added
 
+## Images
+
 These are samples from [exiftool](../exiftool/README.md) that had no tags for the tests to read. ExifTool 13.71 wrote the tags into them, so they have the same license.
 
 This command made each image:
@@ -10,3 +12,26 @@ exiftool -o tagged/image/PNG.png \
   -EXIF:ModifyDate='2024:01:01 00:00:00' -EXIF:Make=Maker -EXIF:Model='Camera 5' \
   -EXIF:LensModel='Lens 24-70mm' exiftool/image/PNG.png
 ```
+
+## Music
+
+ffmpeg 9.1 made these files from silence, so no license applies to them. This command made each one:
+
+```bash
+ffmpeg -f lavfi -i anullsrc=r=8000:cl=mono -t 0.05 -fflags +bitexact -flags:a +bitexact \
+  -metadata title='Título 日本' -metadata artist='The Artist' -metadata album='An Album' \
+  -metadata album_artist='Album Artist' -metadata track=3/12 -metadata disc=2/2 \
+  -metadata date=2026-12-26 -metadata genre=Jazz -metadata composer='A Composer' FLAC.flac
+```
+
+Some files need more options:
+
+| File | Options |
+|------|---------|
+| `AIFF.aiff` | `-write_id3v2 1` |
+| `FLAC.ogg` | `-c:a flac` |
+| `ID3v23.mp3`, `ID3v24.mp3` | `-id3v2_version 3`, `-id3v2_version 4` |
+| `Opus.opus` | `-c:a libopus -ar 48000` |
+| `Vorbis.ogg` | `-c:a vorbis -strict -2 -ac 2` |
+
+`ID3v1.mp3` is the sound of `ID3v24.mp3` without its tag. The 128 bytes of an ID3v1 tag were added at its end by hand.

@@ -379,7 +379,13 @@ struct ConfigTests {
 @Suite("Config properties", .hegel)
 struct ConfigProperties {
     /// A name kind takes one of its names, as written, and a pattern takes any text
-    enum Kind: Sendable { case fraction, count, flag, name(Set<String>), pattern }
+    enum Kind: Sendable {
+        case fraction, count, flag, name(Set<String>), pattern
+
+        var isPattern: Bool {
+            if case .pattern = self { true } else { false }
+        }
+    }
 
     /// Every setting, in the order the dropped ones are reported in
     static let keys: [(name: String, kind: Kind, destructive: Bool)] = [
@@ -393,6 +399,7 @@ struct ConfigProperties {
             .name(["newest", "source", "destination", "skip", "left", "right"]), true
         ),
         ("noIgnore", .flag, true), ("imagePath", .pattern, true),
+        ("musicPath", .pattern, true),
     ]
 
     /// Each setting's value as text, unset ones left out
@@ -411,6 +418,7 @@ struct ConfigProperties {
             "conflictResolution": config.conflictResolution,
             "noIgnore": config.noIgnore.map { "\($0)" },
             "imagePath": config.patterns[.image]?.text,
+            "musicPath": config.patterns[.music]?.text,
         ]
         return values.compactMapValues { $0 }
     }
@@ -658,7 +666,7 @@ struct ConfigProperties {
                 loaded.append(path)
                 if index == 0 {
                     for key in Self.keys
-                    where key.name == "imagePath" || key.destructive && !trustLeft {
+                    where key.kind.isPattern || key.destructive && !trustLeft {
                         if let value = settings[key.name] ?? nil {
                             ignored.append("\(path): \(key.name) = \(value)")
                         }

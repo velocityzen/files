@@ -1,0 +1,143 @@
+// Hegel runs on macOS and Linux only
+#if os(macOS) || os(Linux)
+
+import Foundation
+import HegelTesting
+import MediaBytes
+import MediaFuzzing
+import Testing
+
+@testable import MusicTags
+
+@Suite("ID3 properties", .hegel)
+struct ID3Properties {
+    /// In version 2.2, and in 2.3 and 2.4
+    private static let names: [Value.Field: (short: String, long: String)] = [
+        .title: ("TT2", "TIT2"), .artist: ("TP1", "TPE1"), .album: ("TAL", "TALB"),
+        .albumArtist: ("TP2", "TPE2"), .track: ("TRK", "TRCK"), .disc: ("TPA", "TPOS"),
+        .genre: ("TCO", "TCON"), .composer: ("TCM", "TCOM"),
+    ]
+
+    private static func name(_ field: Value.Field, version: Int) -> String {
+        guard let name = names[field] else {
+            return [2: "TYE", 3: "TYER"][version] ?? "TDRC"
+        }
+        return version == 2 ? name.short : name.long
+    }
+
+    /// The text in one of the four encodings that can hold it, with what programs write after
+    /// it: nothing, a zero, or a second text
+    private static func encoded(_ text: String, _ tc: TestCase) throws -> [UInt8] {
+        let units = { (order: (Int, Int) -> [UInt8]) in text.utf16.flatMap { order(Int($0), 2) } }
+        let latin1 = text.unicodeScalars.compactMap { UInt8(exactly: $0.value) }
+        let isLatin1 = latin1.count == text.unicodeScalars.count
+        let encodings: [[UInt8]] =
+            [
+                [1, 0xFF, 0xFE] + units(little), [1, 0xFE, 0xFF] + units(big), [2] + units(big),
+                [3] + Array(text.utf8),
+            ] + (isLatin1 ? [[0] + latin1] : [])
+        let bytes = try tc.draw(.element(of: encodings), named: "encoded")
+        let zero = [UInt8](repeating: 0, count: bytes[0] == 1 || bytes[0] == 2 ? 2 : 1)
+        return bytes
+            + (try tc.draw(.element(of: [[], zero, zero + bytes.dropFirst() + zero]), named: "end"))
+    }
+
+    private static func tag(_ values: [Value], _ tc: TestCase) throws -> ID3Tag {
+        let version = try tc.draw(.int(in: 2...4), named: "version")
+        let isPlain = try tc.draw(.bool(probability: 0.2), named: "has plain sizes")
+        let hasPlainSizes = version == 4 && isPlain
+        // Sizes in two ways are told apart by what follows a frame. A picture could look like
+        // that, but text can't.
+        let picture = hasPlainSizes ? .just([UInt8](repeating: 120, count: 300)) : anyBytes
+        let frames = try values.flatMap { value in
+            let hasPicture = try tc.draw(.bool(probability: 0.3), named: "has a picture")
+            let before = try hasPicture ? [tc.draw(picture, named: "picture")] : []
+            return before.map { ID3Tag.Frame(name: version == 2 ? "PIC" : "APIC", content: $0) } + [
+                ID3Tag.Frame(
+                    name: name(value.field, version: version),
+                    content: try encoded(value.written, tc),
+                    isGrouped: try tc.draw(.bool(probability: 0.2), named: "is grouped"),
+                    hasLength: try tc.draw(.bool(probability: 0.2), named: "has length"))
+            ]
+        }
+        let isUnsynchronised = try tc.draw(.bool(), named: "is unsynchronised")
+        return ID3Tag(
+            version: version, frames: frames,
+            isUnsynchronised: isUnsynchronised && !hasPlainSizes,
+            hasExtendedHeader: try tc.draw(.bool(probability: 0.3), named: "has extended header"),
+            hasFooter: try tc.draw(.bool(probability: 0.3), named: "has footer"),
+            hasPlainSizes: hasPlainSizes, padding: try tc.draw(.int(in: 0...30), named: "padding"))
+    }
+
+    private enum Container: CaseIterable, Sendable {
+        case mp3, flac, wav, aiff
+
+        func file(_ tag: [UInt8]) -> [UInt8] {
+            switch self {
+                case .mp3: tag + sound
+                case .flac: tag + FLACFile(blocks: []).bytes
+                case .wav: ChunkFile.wav([("fmt ", [1]), ("data", [1, 2]), ("id3 ", tag)])
+                case .aiff: ChunkFile.aiff([("COMM", [1, 2, 3]), ("ID3 ", tag)])
+            }
+        }
+    }
+
+    /// ID3 of any version and in any encoding reads back as it was, from the start of an MP3 or
+    /// a FLAC file and from a chunk of WAV and AIFF.
+    @Test(.hegel(testCases: 3_000))
+    func tagReadsBack() throws {
+        try property(
+            reaching: [
+                "version 2", "version 3", "version 4", "plain sizes", "unsynchronised", "mp3",
+                "flac", "wav", "aiff",
+            ]
+        ) { tc in
+            // A genre in digits is a number, which has examples of its own
+            let values = try tc.draw(Value.list, named: "values").filter { value in
+                value.field != .genre || !value.written.contains("7")
+            }
+            let tag = try Self.tag(values, tc)
+            let container = try tc.draw(.element(of: Container.allCases), named: "container")
+            #expect(MusicTags.read(container.file(tag.bytes)) == .success(MusicTags(values)))
+            // The comments of a FLAC file come before a tag in front of it
+            let block = VorbisBlock(comments: ["TITLE=FLAC"]).bytes
+            #expect(
+                MusicTags.read(tag.bytes + FLACFile(blocks: [(4, block)]).bytes)
+                    == .success(MusicTags(title: "FLAC")))
+
+            try tc.event("\(container)")
+            try tc.event("version \(tag.version)")
+            if tag.isUnsynchronised { try tc.event("unsynchronised") }
+            if tag.hasPlainSizes { try tc.event("plain sizes") }
+        }
+    }
+
+    /// The tag at the end of an MP3 file counts only if the one at its start says nothing.
+    @Test(.hegel(testCases: 500))
+    func tagAtTheEndReadsBack() throws {
+        try property(reaching: ["none", "empty", "title"]) { tc in
+            let title = try tc.draw(.string(of: .characters("aé 7"), count: 0...40), named: "title")
+            let year = try tc.draw(.element(of: ["", "2005", "0000", "x"]), named: "year")
+            let end = ID3v1Tag(
+                title: title.unicodeScalars.map { UInt8($0.value) }, year: year,
+                track: try tc.draw(.integer(in: 0...255), named: "track"),
+                genre: try tc.draw(.integer(in: 0...255), named: "genre"))
+            let start = try tc.draw(.element(of: ["none", "empty", "title"]), named: "start")
+            let frame = ID3Tag.Frame(name: start == "title" ? "TIT2" : "TSSE", content: [0, 120])
+            let tag = start == "none" ? [] : ID3Tag(version: 3, frames: [frame]).bytes
+
+            let trimmed = String(title.prefix(30)).trimmingCharacters(in: .whitespaces)
+            let expected =
+                start == "title"
+                ? MusicTags(title: "x")
+                : MusicTags(
+                    title: trimmed.isEmpty ? nil : trimmed,
+                    track: end.track == 0 ? nil : Int(end.track),
+                    year: year == "2005" ? 2005 : nil, genre: ID3Genre.name(at: Int(end.genre)))
+            #expect(MusicTags.read(tag + sound + end.bytes) == .success(expected))
+            try tc.event(start)
+        }
+    }
+}
+
+#endif

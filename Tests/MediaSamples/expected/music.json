@@ -1,0 +1,170 @@
+[{
+  "SourceFile": "exiftool/music/AIFF.aif",
+  "Artist": "the artist",
+  "Album": "the album",
+  "Track": 1,
+  "PartOfSet": "1/1",
+  "Year": 2006,
+  "Genre": "Techno",
+  "Composer": "Composer"
+},
+{
+  "SourceFile": "exiftool/music/APE.ape",
+  "Title": "Men Machine Live",
+  "Artist": "Kraftwerk",
+  "Album": "Cover Art Test",
+  "Track": 4,
+  "Year": 2005,
+  "Genre": "Electronic"
+},
+{
+  "SourceFile": "exiftool/music/ASF.wmv",
+  "Genre": "Photo Story"
+},
+{
+  "SourceFile": "exiftool/music/FLAC.flac",
+  "Title": "ExifTool test"
+},
+{
+  "SourceFile": "exiftool/music/FLAC.ogg"
+},
+{
+  "SourceFile": "exiftool/music/MP3.mp3",
+  "Title": "ExifTool Test",
+  "Artist": "Phil Harvey",
+  "Album": "Phil's Greatest Hits",
+  "Track": "1/5",
+  "PartOfSet": "1/2",
+  "Year": 2005,
+  "Genre": "Testing",
+  "Composer": "A Composer"
+},
+{
+  "SourceFile": "exiftool/music/Opus.opus"
+},
+{
+  "SourceFile": "exiftool/music/QuickTime.m4a",
+  "Title": "Sample",
+  "Artist": "Phil Harvey",
+  "Album": "album",
+  "AlbumArtist": "album artist",
+  "TrackNumber": "1 of 2",
+  "ContentCreateDate": 2006,
+  "Genre": "Children’s Music",
+  "Composer": "Composer"
+},
+{
+  "SourceFile": "exiftool/music/RIFF.wav",
+  "DateCreated": "2005:08:08"
+},
+{
+  "SourceFile": "exiftool/music/Vorbis.ogg",
+  "Title": "A 4s sample for testing embedded cover art",
+  "Artist": "Who Knows",
+  "Album": "The Test Album",
+  "TrackNumber": 1,
+  "Date": 2006,
+  "Genre": "Funk"
+},
+{
+  "SourceFile": "tagged/music/AIFF.aiff",
+  "Title": "Título 日本",
+  "Artist": "The Artist",
+  "Album": "An Album",
+  "Band": "Album Artist",
+  "Track": "3/12",
+  "PartOfSet": "2/2",
+  "RecordingTime": "2026:12:26",
+  "Genre": "Jazz",
+  "Composer": "A Composer"
+},
+{
+  "SourceFile": "tagged/music/FLAC.flac",
+  "Title": "Título 日本",
+  "Artist": "The Artist",
+  "Album": "An Album",
+  "Albumartist": "Album Artist",
+  "TrackNumber": "3/12",
+  "Discnumber": "2/2",
+  "Date": "2026-12-26",
+  "Genre": "Jazz",
+  "Composer": "A Composer"
+},
+{
+  "SourceFile": "tagged/music/FLAC.ogg",
+  "Title": "Título 日本",
+  "Artist": "The Artist",
+  "Album": "An Album",
+  "Albumartist": "Album Artist",
+  "TrackNumber": "3/12",
+  "Discnumber": "2/2",
+  "Date": "2026-12-26",
+  "Genre": "Jazz",
+  "Composer": "A Composer"
+},
+{
+  "SourceFile": "tagged/music/ID3v1.mp3",
+  "Title": "Título",
+  "Artist": "The Artist",
+  "Album": "An Album",
+  "Track": 3,
+  "Year": 2026,
+  "Genre": "Jazz"
+},
+{
+  "SourceFile": "tagged/music/ID3v23.mp3",
+  "Title": "Título 日本",
+  "Artist": "The Artist",
+  "Album": "An Album",
+  "Band": "Album Artist",
+  "Track": "3/12",
+  "PartOfSet": "2/2",
+  "Year": 2026,
+  "Date": 2612,
+  "Genre": "Jazz",
+  "Composer": "A Composer"
+},
+{
+  "SourceFile": "tagged/music/ID3v24.mp3",
+  "Title": "Título 日本",
+  "Artist": "The Artist",
+  "Album": "An Album",
+  "Band": "Album Artist",
+  "Track": "3/12",
+  "PartOfSet": "2/2",
+  "RecordingTime": "2026:12:26",
+  "Genre": "Jazz",
+  "Composer": "A Composer"
+},
+{
+  "SourceFile": "tagged/music/Opus.opus",
+  "Title": "Título 日本",
+  "Artist": "The Artist",
+  "Album": "An Album",
+  "Albumartist": "Album Artist",
+  "TrackNumber": "3/12",
+  "Discnumber": "2/2",
+  "Date": "2026-12-26",
+  "Genre": "Jazz",
+  "Composer": "A Composer"
+},
+{
+  "SourceFile": "tagged/music/RIFF.wav",
+  "Title": "Título 日本",
+  "Artist": "The Artist",
+  "Product": "An Album",
+  "DateCreated": "2026:12:26",
+  "Genre": "Jazz"
+},
+{
+  "SourceFile": "tagged/music/Vorbis.ogg",
+  "Title": "Título 日本",
+  "Artist": "The Artist",
+  "Album": "An Album",
+  "Albumartist": "Album Artist",
+  "TrackNumber": "3/12",
+  "Discnumber": "2/2",
+  "Date": "2026-12-26",
+  "Genre": "Jazz",
+  "Composer": "A Composer"
+}]

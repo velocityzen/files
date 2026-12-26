@@ -77,7 +77,10 @@ let package = Package(
         ),
         .target(
             name: "MusicTags",
-            dependencies: ["MediaBytes"],
+            dependencies: [
+                "MediaBytes",
+                .product(name: "FP", package: "fp-swift"),
+            ],
             swiftSettings: tagSettings
         ),
         .target(
@@ -104,6 +107,7 @@ let package = Package(
                 "ImageTags",
                 "MusicTags",
                 "VideoTags",
+                "MediaSamples",
                 "files",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "FP", package: "fp-swift"),
@@ -153,7 +157,7 @@ for library in ["MediaBytes", "ImageTags", "MusicTags", "VideoTags"] {
     )
 }
 
-for library in ["MediaBytes", "ImageTags"] {
+for library in ["MediaBytes", "ImageTags", "MusicTags"] {
     package.targets.append(
         .testTarget(
             name: "\(library)PropertyTests",

@@ -11,10 +11,11 @@ Every benchmark records wall clock and CPU time, instructions, malloc count and 
 | `DirectoryBenchmarks` | `directoryDifference` exact and fuzzy (`matchPrecision: 0.8`), fuzzy again where every name differs, a one-way `directorySync` dry run, and `Ignore.shouldIgnore` with the README's example patterns |
 | `CueBenchmarks` | `CueSheet.parse` and `CueSheet.plan` at 12 and 99 tracks, and `cutTracks` of 30 seconds of WAV and FLAC in 10 tracks |
 | `ImageTagsBenchmarks` | `ImageTags.read` on a sample of each format, and on a JPEG with 20 MB of pixels |
+| `MusicTagsBenchmarks` | `MusicTags.read` on a sample of each format, on an MP3 and a FLAC file with a cover of 3 MB before the title, and on FLAC files with 16 and 1024 other comments |
 
 The directory benchmarks run at `n: 100` and `n: 1000` files on two real trees of 4 KB files, ten per folder. 80% of the files are the same on both sides, so their contents are read and compared. 10% differ only in their last byte, and 10% are renamed on the right with two letters swapped, so fuzzy matching has pairs to find. In the benchmark where every name differs, no right file has its left file's name: half are renamed with two letters swapped and half have unrelated names, so fuzzy matching compares every left name with every right name. The files sit in the disk cache after warmup, so the numbers are FilesKit's scanning, matching and the reads it asks for. Every call gets an explicit `Ignore()`, so a `~/.filesignore` on the machine can't change the results.
 
-The tag benchmarks read the samples in [Tests/MediaSamples](../Tests/MediaSamples). The large photo shows that a reader skips what it does not need: its numbers must be close to those of the small JPEG. The entry marked `(baseline)` is the hand-written floor: it opens a file, reads its first 64 bytes and closes it. The gap between the baseline and a reader is what an optimization can win back.
+The tag benchmarks read the samples in [Tests/MediaSamples](../Tests/MediaSamples). The large photo and the files with a large cover show that the readers skip what they do not need: their numbers must be close to those of the small samples. The entry marked `(baseline)` is the hand-written floor: it opens a file, reads its first 64 bytes and closes it. The gap between the baseline and a reader is what an optimization can win back.
 
 Fixtures are created in each benchmark's setup, in the temporary directory, and removed in its teardown.
 
