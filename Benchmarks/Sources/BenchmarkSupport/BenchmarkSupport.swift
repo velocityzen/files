@@ -28,12 +28,19 @@ public let checkedMetrics: [BenchmarkMetric] = [
 /// How far, in percent, a checked metric's median may move before `baseline check` reports it
 public let checkedTolerance = 5.0
 
-func filesThresholds(tolerance: Double) -> [BenchmarkMetric: BenchmarkThresholds] {
+/// The metrics that can depend on the random seed that Swift hashes with, which is another one in
+/// each process
+private let seededMetrics: [BenchmarkMetric] = [.retainCount, .releaseCount]
+
+func filesThresholds(tolerance: Double, arcTolerance: Double)
+    -> [BenchmarkMetric: BenchmarkThresholds]
+{
     Dictionary(
         uniqueKeysWithValues: filesMetrics.map { metric in
             let thresholds =
                 checkedMetrics.contains(metric)
-                ? BenchmarkThresholds(relative: [.p50: tolerance])
+                ? BenchmarkThresholds(
+                    relative: [.p50: seededMetrics.contains(metric) ? arcTolerance : tolerance])
                 : BenchmarkThresholds()
             return (metric, thresholds)
         }
@@ -47,10 +54,14 @@ extension Benchmark.Configuration {
     /// metrics are divided back to a single call. Use `.kilo` for calls in the micro- or
     /// nanosecond range, so timer and sampling overhead stays out of the numbers, and `.one`
     /// for calls that already take a millisecond or so, which is most calls that touch disk.
+    ///
+    /// Give an `arcTolerance` only to a benchmark whose retain and release counts move by more
+    /// than `checkedTolerance` between runs of the same code.
     public static func files(
         _ tags: [String: String] = [:],
         scaling: BenchmarkScalingFactor = .one,
-        tolerance: Double = checkedTolerance
+        tolerance: Double = checkedTolerance,
+        arcTolerance: Double = checkedTolerance
     ) -> Self {
         .init(
             metrics: filesMetrics,
@@ -59,7 +70,7 @@ extension Benchmark.Configuration {
             scalingFactor: scaling,
             maxDuration: .seconds(1),
             maxIterations: 10_000,
-            thresholds: filesThresholds(tolerance: tolerance)
+            thresholds: filesThresholds(tolerance: tolerance, arcTolerance: arcTolerance)
         )
     }
 }

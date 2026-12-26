@@ -68,9 +68,9 @@ swift package benchmark baseline compare main
 
 Baselines are saved in `.benchmarkBaselines/`, which is not committed: they are only comparable on the machine that recorded them.
 
-Malloc, object-allocation and ARC counts are stable from run to run, even where comparison runs a task per file, so they are the numbers to watch first. Times move with the machine's load and the disk; close other work before comparing them.
+Malloc, object-allocation and ARC counts are stable from run to run, even where comparison runs a task per file, so they are the numbers to watch first. The exception is the benchmark where every name differs: its retain and release counts depend on the random seed that Swift hashes with, which is another one in each run, and at 100 files they move by up to 13 percent. Times move with the machine's load and the disk; close other work before comparing them.
 
-`baseline check` fails only when one of those four counts gets worse; times and the other metrics are reported by `compare` but never fail a check. The tolerance is `checkedTolerance` in [BenchmarkSupport.swift](Sources/BenchmarkSupport/BenchmarkSupport.swift).
+`baseline check` fails only when one of those four counts gets worse; times and the other metrics are reported by `compare` but never fail a check. The tolerance is `checkedTolerance` in [BenchmarkSupport.swift](Sources/BenchmarkSupport/BenchmarkSupport.swift), and 15 percent for the retain and release counts where every name differs.
 
 ```bash
 swift package benchmark baseline check main

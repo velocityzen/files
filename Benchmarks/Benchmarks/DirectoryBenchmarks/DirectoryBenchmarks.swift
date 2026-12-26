@@ -62,7 +62,12 @@ func onDirectories<Result>(
     _ body: @escaping (DirectoryFixture) async -> Result
 ) {
     let fixture = DirectoryFixture(count: count, everyNameDiffers: everyNameDiffers)
-    Benchmark(name, configuration: .files(["n": "\(count)"])) { benchmark in
+    // These counts depend on the random seed that Swift hashes with, which is another one in each
+    // process. At 100 files, the same code gave from 17,306 to 19,514 retains, and always 17,822
+    // with SWIFT_DETERMINISTIC_HASHING=1.
+    let arcTolerance = everyNameDiffers ? 15 : checkedTolerance
+    Benchmark(name, configuration: .files(["n": "\(count)"], arcTolerance: arcTolerance)) {
+        benchmark in
         for _ in benchmark.scaledIterations {
             blackHole(await body(fixture))
         }
