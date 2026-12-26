@@ -4,23 +4,20 @@ extension MusicTags {
     /// The tags that the texts of a file give. If it has several for one name, the first
     /// counts.
     init(_ texts: [TagText], _ names: TagNames) {
-        let texts = Dictionary(
-            texts.map { ($0.name, $0.text) }, uniquingKeysWith: { first, _ in first })
-        let found = { (names: [String]) in names.lazy.compactMap { texts[$0] } }
         self.init(
-            title: found(names.title).first,
-            artist: found(names.artist).first,
-            album: found(names.album).first,
-            albumArtist: found(names.albumArtist).first,
-            track: found(names.track).compactMap(Self.number).first,
-            trackTotal: found(names.track).compactMap(Self.total).first
-                ?? found(names.trackTotal).compactMap(Self.number).first,
-            disc: found(names.disc).compactMap(Self.number).first,
-            discTotal: found(names.disc).compactMap(Self.total).first
-                ?? found(names.discTotal).compactMap(Self.number).first,
-            year: found(names.date).compactMap(Self.year).first,
-            genre: found(names.genre).first,
-            composer: found(names.composer).first
+            title: texts.first(names.title),
+            artist: texts.first(names.artist),
+            album: texts.first(names.album),
+            albumArtist: texts.first(names.albumArtist),
+            track: texts.first(names.track, Self.number),
+            trackTotal: texts.first(names.track, Self.total)
+                ?? texts.first(names.trackTotal, Self.number),
+            disc: texts.first(names.disc, Self.number),
+            discTotal: texts.first(names.disc, Self.total)
+                ?? texts.first(names.discTotal, Self.number),
+            year: texts.first(names.date, Self.year),
+            genre: texts.first(names.genre),
+            composer: texts.first(names.composer)
         )
     }
 
@@ -46,6 +43,23 @@ extension MusicTags {
 
     private static func positive(_ number: Int) -> Int? {
         number > 0 ? number : nil
+    }
+}
+
+extension [TagText] {
+    /// The value of the best name whose text gives one. Searched in order for each name, since
+    /// a file has so few texts that a dictionary of them costs more than it saves.
+    fileprivate func first<Value>(_ names: [String], _ value: (String) -> Value?) -> Value? {
+        for name in names {
+            if let found = first(where: { $0.name == name }).flatMap({ value($0.text) }) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    fileprivate func first(_ names: [String]) -> String? {
+        first(names) { $0 }
     }
 }
 
