@@ -10,12 +10,12 @@ package struct TagFormat<Tags: Sendable>: Sendable {
     /// In lower case, without the dot
     package let fileExtensions: Set<String>
     package let recognizes: @Sendable (_ start: Data) -> Bool
-    package let read: @Sendable (ByteReader) -> Result<Tags, MediaTagsError>
+    package let read: @Sendable (ByteSection) -> Result<Tags, MediaTagsError>
 
     package init(
         fileExtensions: Set<String>,
         recognizes: @escaping @Sendable (_ start: Data) -> Bool,
-        read: @escaping @Sendable (ByteReader) -> Result<Tags, MediaTagsError>
+        read: @escaping @Sendable (ByteSection) -> Result<Tags, MediaTagsError>
     ) {
         self.fileExtensions = fileExtensions
         self.recognizes = recognizes
@@ -32,10 +32,15 @@ package func fileExtensions<Tags>(of formats: [TagFormat<Tags>]) -> Set<String> 
 package func readTags<Tags>(
     at path: String, in formats: [TagFormat<Tags>], limit: Int = ByteReader.defaultLimit
 ) -> Result<Tags, MediaTagsError> {
-    ByteReader.withFile(at: path, limit: limit) { reader in
-        reader.read(at: 0, count: min(reader.size, TagFormat<Tags>.startLength)).flatMap { start in
-            formats.first { $0.recognizes(start) }.map { $0.read(reader) }
-                ?? .failure(.wrongKind)
-        }
+    ByteReader.withFile(at: path, limit: limit) { readTags(from: $0, in: formats) }
+}
+
+/// Reads the tags of a file that is open, or in memory
+package func readTags<Tags>(
+    from reader: ByteReader, in formats: [TagFormat<Tags>]
+) -> Result<Tags, MediaTagsError> {
+    let file = ByteSection(reader)
+    return file.read(at: 0, upTo: TagFormat<Tags>.startLength).flatMap { start in
+        formats.first { $0.recognizes(start) }.map { $0.read(file) } ?? .failure(.wrongKind)
     }
 }

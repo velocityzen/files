@@ -1,0 +1,324 @@
+[{
+  "SourceFile": "exiftool/image/AFCP.jpg"
+},
+{
+  "SourceFile": "exiftool/image/Apple.jpg",
+  "DateTimeOriginal": "2016:09:28 18:18:05",
+  "CreateDate": "2016:09:28 18:18:05",
+  "Make": "Apple",
+  "Model": "iPhone 7",
+  "LensModel": "iPhone 7 back camera 3.99mm f/1.8"
+},
+{
+  "SourceFile": "exiftool/image/Canon.jpg",
+  "DateTimeOriginal": "2003:12:04 06:46:52",
+  "CreateDate": "2003:12:04 06:46:52",
+  "Make": "Canon",
+  "Model": "Canon EOS DIGITAL REBEL"
+},
+{
+  "SourceFile": "exiftool/image/Canon1DmkIII.jpg",
+  "DateTimeOriginal": "2007:02:22 17:02:42",
+  "CreateDate": "2007:02:22 17:02:42",
+  "Make": "Canon",
+  "Model": "Canon EOS-1D Mark III"
+},
+{
+  "SourceFile": "exiftool/image/Casio.jpg",
+  "DateTimeOriginal": "2000:03:31 10:44:15",
+  "CreateDate": "2000:03:31 10:44:15",
+  "Make": "CASIO",
+  "Model": "QV-3000EX"
+},
+{
+  "SourceFile": "exiftool/image/Casio2.jpg",
+  "DateTimeOriginal": "2003:06:18 16:54:37",
+  "CreateDate": "2003:06:18 16:54:37",
+  "Make": "CASIO COMPUTER CO.,LTD",
+  "Model": "EX-Z3"
+},
+{
+  "SourceFile": "exiftool/image/CasioQVCI.jpg"
+},
+{
+  "SourceFile": "exiftool/image/ExifTool.jpg",
+  "DateTimeOriginal": "2001:05:19 18:36:41",
+  "CreateDate": "2001:05:19 18:36:41",
+  "Make": "FUJIFILM",
+  "Model": "FinePix2400Zoom"
+},
+{
+  "SourceFile": "exiftool/image/ExifTool.tif",
+  "Make": "Canon",
+  "Model": "Canon EOS DIGITAL REBEL"
+},
+{
+  "SourceFile": "exiftool/image/ExtendedXMP.jpg"
+},
+{
+  "SourceFile": "exiftool/image/FLIR.jpg",
+  "DateTimeOriginal": "2012:02:11 14:17:08",
+  "CreateDate": "2012:02:11 14:17:08",
+  "Make": "FLIR Systems AB",
+  "Model": "FLIR_i7"
+},
+{
+  "SourceFile": "exiftool/image/FotoStation.jpg"
+},
+{
+  "SourceFile": "exiftool/image/FujiFilm.jpg",
+  "DateTimeOriginal": "2001:05:19 18:36:41",
+  "CreateDate": "2001:05:19 18:36:41",
+  "Make": "FUJIFILM",
+  "Model": "FinePix2400Zoom"
+},
+{
+  "SourceFile": "exiftool/image/GE.jpg",
+  "DateTimeOriginal": "2008:09:17 04:18:57",
+  "CreateDate": "2008:09:17 04:18:57",
+  "Make": "General Imaging Co.",
+  "Model": "E1035"
+},
+{
+  "SourceFile": "exiftool/image/GPS.jpg",
+  "DateTimeOriginal": "2002:07:13 15:58:28",
+  "CreateDate": "2002:07:13 15:58:28",
+  "Make": "FUJIFILM",
+  "Model": "FinePixS1Pro"
+},
+{
+  "SourceFile": "exiftool/image/GeoTiff.tif"
+},
+{
+  "SourceFile": "exiftool/image/GoPro.jpg",
+  "DateTimeOriginal": "2017:10:03 10:58:29",
+  "CreateDate": "2017:10:03 10:58:29",
+  "Make": "GoPro",
+  "Model": "HERO6 Black"
+},
+{
+  "SourceFile": "exiftool/image/Google.jpg",
+  "DateTimeOriginal": "2023:10:06 22:53:51",
+  "CreateDate": "2023:10:06 22:53:51",
+  "Make": "Google",
+  "Model": "Pixel 8 Pro",
+  "LensModel": "Pixel 8 Pro back camera 6.9mm f/1.68"
+},
+{
+  "SourceFile": "exiftool/image/Hasselblad.jpg",
+  "Make": "Hasselblad",
+  "Model": "X1D II 50C"
+},
+{
+  "SourceFile": "exiftool/image/IPTC.jpg"
+},
+{
+  "SourceFile": "exiftool/image/InfiRay.jpg",
+  "Make": "Infisense",
+  "Model": "P2_USB_IR"
+},
+{
+  "SourceFile": "exiftool/image/JVC.jpg",
+  "DateTimeOriginal": "2004:06:26 12:36:46",
+  "CreateDate": "2004:06:26 12:36:46",
+  "Make": "JVC",
+  "Model": "GR-DV500"
+},
+{
+  "SourceFile": "exiftool/image/JVC2.jpg",
+  "DateTimeOriginal": "2002:07:14 22:59:31",
+  "CreateDate": "2002:07:14 22:59:31",
+  "Make": "JVC",
+  "Model": "GC-X1E"
+},
+{
+  "SourceFile": "exiftool/image/Kodak.jpg",
+  "DateTimeOriginal": "2002:05:01 10:22:28",
+  "CreateDate": "2002:05:01 10:22:28",
+  "Make": "EASTMAN KODAK COMPANY",
+  "Model": "KODAK DX4900 ZOOM DIGITAL CAMERA"
+},
+{
+  "SourceFile": "exiftool/image/MWG.jpg",
+  "DateTimeOriginal": "2001:01:01 01:11:11"
+},
+{
+  "SourceFile": "exiftool/image/Mini.avif"
+},
+{
+  "SourceFile": "exiftool/image/Minolta.jpg",
+  "DateTimeOriginal": "2002:06:01 12:37:27",
+  "CreateDate": "2002:06:01 12:37:27",
+  "Make": "Minolta Co., Ltd.",
+  "Model": "DiMAGE 7i"
+},
+{
+  "SourceFile": "exiftool/image/Motorola.jpg",
+  "DateTimeOriginal": "2015:09:18 11:23:37",
+  "CreateDate": "2015:09:18 11:23:37",
+  "Make": "Motorola",
+  "Model": "XT1575"
+},
+{
+  "SourceFile": "exiftool/image/Nikon.jpg",
+  "DateTimeOriginal": "2001:08:01 12:57:23",
+  "CreateDate": "2001:08:01 12:57:23",
+  "Make": "NIKON",
+  "Model": "E775"
+},
+{
+  "SourceFile": "exiftool/image/NikonD2Hs.jpg",
+  "DateTimeOriginal": "2005:03:18 02:55:18",
+  "CreateDate": "2005:03:18 02:55:18",
+  "Make": "NIKON CORPORATION",
+  "Model": "NIKON D2Hs"
+},
+{
+  "SourceFile": "exiftool/image/NikonD70.jpg",
+  "DateTimeOriginal": "2005:01:14 08:57:59",
+  "CreateDate": "2005:01:14 08:57:59",
+  "Make": "NIKON CORPORATION",
+  "Model": "NIKON D70"
+},
+{
+  "SourceFile": "exiftool/image/Olympus.jpg",
+  "DateTimeOriginal": "1999:12:06 16:38:40",
+  "CreateDate": "1999:12:06 16:38:40",
+  "Make": "OLYMPUS OPTICAL CO.,LTD",
+  "Model": "C2000Z"
+},
+{
+  "SourceFile": "exiftool/image/Olympus2.jpg",
+  "DateTimeOriginal": "2007:02:16 15:09:13",
+  "CreateDate": "2007:02:16 15:09:13",
+  "Make": "OLYMPUS IMAGING CORP.",
+  "Model": "u760,S760"
+},
+{
+  "SourceFile": "exiftool/image/OlympusE1.jpg",
+  "DateTimeOriginal": "2005:01:05 10:53:41",
+  "CreateDate": "2005:01:05 10:53:41",
+  "Make": "OLYMPUS CORPORATION",
+  "Model": "E-1"
+},
+{
+  "SourceFile": "exiftool/image/PNG.png"
+},
+{
+  "SourceFile": "exiftool/image/Panasonic.jpg",
+  "DateTimeOriginal": "2004:08:28 15:55:46",
+  "CreateDate": "2004:08:28 15:55:46",
+  "Make": "Panasonic",
+  "Model": "DMC-FZ3"
+},
+{
+  "SourceFile": "exiftool/image/Pentax.jpg",
+  "DateTimeOriginal": "2008:03:02 12:01:23",
+  "CreateDate": "2008:03:02 12:01:23",
+  "Make": "PENTAX Corporation",
+  "Model": "PENTAX K10D"
+},
+{
+  "SourceFile": "exiftool/image/PhotoMechanic.jpg"
+},
+{
+  "SourceFile": "exiftool/image/QuickTime.avif"
+},
+{
+  "SourceFile": "exiftool/image/QuickTime.heic"
+},
+{
+  "SourceFile": "exiftool/image/RIFF.webp"
+},
+{
+  "SourceFile": "exiftool/image/Ricoh.jpg",
+  "DateTimeOriginal": "2001:11:07 13:08:41",
+  "CreateDate": "2001:11:07 13:08:41",
+  "Make": "RICOH",
+  "Model": "Caplio RR1"
+},
+{
+  "SourceFile": "exiftool/image/Ricoh2.jpg",
+  "DateTimeOriginal": "2006:05:26 11:48:48",
+  "CreateDate": "2006:05:26 11:48:48",
+  "Make": "RICOH",
+  "Model": "Caplio Pro G3"
+},
+{
+  "SourceFile": "exiftool/image/Sanyo.jpg",
+  "DateTimeOriginal": "2003:10:11 12:43:05",
+  "CreateDate": "2003:10:11 12:43:05",
+  "Make": "SANYO Electric Co.,Ltd.",
+  "Model": "VPC-MZ3"
+},
+{
+  "SourceFile": "exiftool/image/Sigma.jpg",
+  "DateTimeOriginal": "2003:11:27 10:31:34",
+  "CreateDate": "2004:03:19 17:48:51",
+  "Make": "SIGMA",
+  "Model": "SIGMA SD10"
+},
+{
+  "SourceFile": "exiftool/image/Sony.jpg",
+  "DateTimeOriginal": "2003:12:18 13:51:33",
+  "CreateDate": "2003:12:18 13:51:33",
+  "Make": "SONY",
+  "Model": "DSC-F828"
+},
+{
+  "SourceFile": "exiftool/image/Unknown.jpg",
+  "DateTimeOriginal": "2005:08:10 06:24:38",
+  "CreateDate": "2005:08:10 06:24:38",
+  "Make": "Rollei",
+  "Model": "dk4010"
+},
+{
+  "SourceFile": "exiftool/image/Writer.jpg"
+},
+{
+  "SourceFile": "exiftool/image/XMP.jpg",
+  "DateTimeOriginal": "2001:05:19 18:36:41",
+  "CreateDate": "2001:05:19 18:36:41",
+  "Make": "FUJIFILM",
+  "Model": "FinePix2400Zoom"
+},
+{
+  "SourceFile": "tagged/image/ExifTool.tif",
+  "DateTimeOriginal": "2026:12:26 01:02:03",
+  "CreateDate": "2025:01:02 03:04:05",
+  "Make": "Maker",
+  "Model": "Camera 5",
+  "LensModel": "Lens 24-70mm"
+},
+{
+  "SourceFile": "tagged/image/PNG.png",
+  "DateTimeOriginal": "2026:12:26 01:02:03",
+  "CreateDate": "2025:01:02 03:04:05",
+  "Make": "Maker",
+  "Model": "Camera 5",
+  "LensModel": "Lens 24-70mm"
+},
+{
+  "SourceFile": "tagged/image/QuickTime.avif",
+  "DateTimeOriginal": "2026:12:26 01:02:03",
+  "CreateDate": "2025:01:02 03:04:05",
+  "Make": "Maker",
+  "Model": "Camera 5",
+  "LensModel": "Lens 24-70mm"
+},
+{
+  "SourceFile": "tagged/image/QuickTime.heic",
+  "DateTimeOriginal": "2026:12:26 01:02:03",
+  "CreateDate": "2025:01:02 03:04:05",
+  "Make": "Maker",
+  "Model": "Camera 5",
+  "LensModel": "Lens 24-70mm"
+},
+{
+  "SourceFile": "tagged/image/RIFF.webp",
+  "DateTimeOriginal": "2026:12:26 01:02:03",
+  "CreateDate": "2025:01:02 03:04:05",
+  "Make": "Maker",
+  "Model": "Camera 5",
+  "LensModel": "Lens 24-70mm"
+}]

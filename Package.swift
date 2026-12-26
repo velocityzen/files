@@ -111,7 +111,8 @@ let package = Package(
         .target(
             name: "MediaSamples",
             path: "Tests/MediaSamples",
-            resources: [.copy("exiftool")],
+            exclude: ["expected.sh"],
+            resources: [.copy("exiftool"), .copy("tagged"), .copy("expected")],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

@@ -27,6 +27,19 @@ public struct CaptureDate: Sendable, Equatable, Hashable {
         self.second = second
     }
 
+    /// The date in text such as `2026:12:26 01:02:03`, as cameras write it, with any separators.
+    /// What follows the seconds, such as a time zone, is left out.
+    package init?(_ text: String) {
+        let numbers = text.split(maxSplits: 6) { !("0"..."9").contains($0) }.prefix(6)
+        let values = numbers.compactMap { Int($0) }
+        guard values.count == 6, numbers.first?.count == 4 else {
+            return nil
+        }
+        self.init(
+            year: values[0], month: values[1], day: values[2], hour: values[3],
+            minute: values[4], second: values[5])
+    }
+
     private static func days(in month: Int, of year: Int) -> Int {
         switch month {
             case 2: year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) ? 29 : 28

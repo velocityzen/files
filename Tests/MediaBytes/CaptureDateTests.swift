@@ -40,4 +40,24 @@ struct CaptureDateTests {
         #expect(date(2024, 1, 1, -1) == nil)
         #expect(date(2016, 12, 31, 23, 59, 60) != nil)
     }
+
+    @Test(
+        "A date in text has any separators, and what follows the seconds is left out",
+        arguments: [
+            "2026:12:26 01:02:03", "2026/12/26 1:2:3", "2026-12-26T01:02:03+05:00",
+            "2026:12:26 01:02:03.75",
+        ])
+    func text(text: String) {
+        #expect(CaptureDate(text) == date(2026, 12, 26, 1, 2, 3))
+    }
+
+    @Test(
+        "Text with no full date is no date",
+        arguments: [
+            "", "    :  :     :  :  ", "0000:00:00 00:00:00", "2026:12:26", "26:12:26 01:02:03",
+            "20261226010203", "2026:02:30 01:02:03", "99999999999999999999:1:1 1:1:1",
+        ])
+    func noText(text: String) {
+        #expect(CaptureDate(text) == nil)
+    }
 }

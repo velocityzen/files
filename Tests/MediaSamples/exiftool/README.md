@@ -17,3 +17,5 @@ exiftool -G1 -a -s image/Canon.jpg
 ```
 
 To add a sample, copy it from the same ExifTool version, or update all of them and the version above.
+
+`../expected.sh` writes what ExifTool reads from all samples to `../expected`. The tests compare with that. After you add a sample, run it again.
