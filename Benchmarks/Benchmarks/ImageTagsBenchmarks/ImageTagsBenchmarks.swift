@@ -11,6 +11,9 @@ let benchmarks: @Sendable () -> Void = {
         ("JPEG", "exiftool/image/Canon.jpg"), ("HEIC", "tagged/image/QuickTime.heic"),
         ("AVIF", "tagged/image/QuickTime.avif"), ("PNG", "tagged/image/PNG.png"),
         ("WebP", "tagged/image/RIFF.webp"), ("TIFF", "tagged/image/ExifTool.tif"),
+        ("CR2", "exiftool/raw/CanonRaw.cr2"), ("CR3", "exiftool/raw/CanonRaw.cr3"),
+        ("NEF", "exiftool/raw/Nikon.nef"), ("RAF", "exiftool/raw/FujiFilm.raf"),
+        ("RW2", "exiftool/raw/Panasonic.rw2"),
     ]
     .map { format, name in (format, MediaFixture.sample(name)) }
 

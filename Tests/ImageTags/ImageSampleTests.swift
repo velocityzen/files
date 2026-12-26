@@ -14,7 +14,9 @@ struct ImageSampleTests {
             date.minute, date.second)
     }
 
-    @Test("The tags are the ones that ExifTool reads", arguments: try MediaSamples.expected(.image))
+    @Test(
+        "The tags are the ones that ExifTool reads",
+        arguments: try MediaSamples.expected(.image) + MediaSamples.expected(.raw))
     func matchExifTool(sample: MediaSamples.Expected) throws {
         // This newer form of AVIF has no boxes to look in
         guard sample.file != "exiftool/image/Mini.avif" else {
@@ -46,13 +48,26 @@ struct ImageSampleTests {
         #expect(
             ImageTags.fileExtensions == [
                 "jpg", "jpeg", "jpe", "heic", "heif", "hif", "avif", "png", "webp", "tif", "tiff",
+                "dng", "cr2", "cr3", "nef", "arw", "pef", "orf", "rw2", "raf",
             ])
     }
 
+    @Test("Every raw format has a sample")
+    func everyRawFormat() throws {
+        let raw = try MediaSamples.expected(.raw)
+        let extensions = Set(raw.map { URL(filePath: $0.file).pathExtension })
+        #expect(extensions == ["cr2", "cr3", "dng", "nef", "orf", "raf", "rw2"])
+        #expect(raw.allSatisfy { $0.values["DateTimeOriginal"] != nil })
+    }
+
     @Test(
-        "Only the headers are read, a few bytes at a time", arguments: ["Canon.jpg", "Apple.jpg"])
-    func cost(name: String) throws {
-        let start = try Data(contentsOf: URL(filePath: MediaSamples.path(name, .image)))
+        "Only the headers are read, a few bytes at a time",
+        arguments: [
+            ("Canon.jpg", MediaSamples.Kind.image), ("Apple.jpg", .image), ("CanonRaw.cr2", .raw),
+            ("CanonRaw.cr3", .raw), ("FujiFilm.raf", .raw), ("Panasonic.rw2", .raw),
+        ])
+    func cost(name: String, kind: MediaSamples.Kind) throws {
+        let start = try Data(contentsOf: URL(filePath: MediaSamples.path(name, kind)))
         let photo = start + Data(count: 20_000_000)
         let reader = ByteReader(photo, limit: 20_000)
         #expect(try readTags(from: reader, in: ImageTags.formats).get().captured != nil)

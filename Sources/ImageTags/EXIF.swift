@@ -13,15 +13,21 @@ enum EXIF {
     static func tags(in block: ByteSection) -> Result<ImageTags, MediaTagsError> {
         TIFFDirectory.first(in: block)
             .bind { image in image.directory(details) }
-            .flatMap { image, details in
-                flatten(
-                    // Some raw files have the date beside the camera's name
-                    captured(in: [details, image].compact()), image.text(make),
-                    image.text(model), details?.text(lens) ?? .success(nil))
-            }
-            .map { captured, make, camera, lens in
-                ImageTags(captured: captured, make: make, camera: camera, lens: lens)
-            }
+            .flatMap { image, details in tags(image: image, details: details) }
+    }
+
+    /// The tags in the directory of the image and in the one with the details of the photo
+    static func tags(image: TIFFDirectory?, details: TIFFDirectory?) -> Result<
+        ImageTags, MediaTagsError
+    > {
+        flatten(
+            // Some raw files have the date beside the camera's name
+            captured(in: [details, image].compact()), image?.text(make) ?? .success(nil),
+            image?.text(model) ?? .success(nil), details?.text(lens) ?? .success(nil)
+        )
+        .map { captured, make, camera, lens in
+            ImageTags(captured: captured, make: make, camera: camera, lens: lens)
+        }
     }
 
     /// When the photo was taken, or else when it was scanned. `DateTime` is left out, because

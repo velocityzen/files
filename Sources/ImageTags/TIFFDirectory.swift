@@ -16,14 +16,20 @@ struct TIFFDirectory {
     private let order: ByteOrder
     private let entries: [UInt16: Entry]
 
-    /// The byte order that a TIFF header names, or nil if the bytes are not one
+    /// The byte order that a TIFF header names, or nil if the bytes are not one. The raw files
+    /// of Panasonic and Olympus have the structure of TIFF and headers of their own.
     static func order(of header: Data) -> ByteOrder? {
         switch Array(header.prefix(4)) {
-            case [0x49, 0x49, 42, 0]: .little
-            case [0x4D, 0x4D, 0, 42]: .big
+            case [0x49, 0x49, 42, 0], rw2, orf, orfOfSmallCameras: .little
+            case [0x4D, 0x4D, 0, 42], orfOfOldCameras: .big
             default: nil
         }
     }
+
+    private static let rw2: [UInt8] = [0x49, 0x49, 0x55, 0]
+    private static let orf = Array("IIRO".utf8)
+    private static let orfOfSmallCameras = Array("IIRS".utf8)
+    private static let orfOfOldCameras = Array("MMOR".utf8)
 
     /// The first directory of the structure that fills `block`
     static func first(in block: ByteSection) -> Result<TIFFDirectory, MediaTagsError> {

@@ -1,0 +1,51 @@
+[{
+  "SourceFile": "exiftool/raw/CanonRaw.cr2",
+  "DateTimeOriginal": "2005:08:03 18:59:18",
+  "CreateDate": "2005:08:03 18:59:18",
+  "Make": "Canon",
+  "Model": "Canon EOS 350D DIGITAL"
+},
+{
+  "SourceFile": "exiftool/raw/CanonRaw.cr3",
+  "DateTimeOriginal": "2018:02:21 12:08:56",
+  "CreateDate": "2018:02:21 12:08:56",
+  "Make": "Canon",
+  "Model": "Canon EOS M50",
+  "LensModel": "EF-M15-45mm f/3.5-6.3 IS STM"
+},
+{
+  "SourceFile": "exiftool/raw/DNG.dng",
+  "DateTimeOriginal": "2005:08:03 18:59:18",
+  "CreateDate": "2005:08:03 18:59:18",
+  "Make": "Canon",
+  "Model": "Canon EOS 350D DIGITAL"
+},
+{
+  "SourceFile": "exiftool/raw/FujiFilm.raf",
+  "DateTimeOriginal": "2007:05:22 13:58:30",
+  "CreateDate": "2007:05:22 13:58:30",
+  "Make": "FUJIFILM",
+  "Model": "FinePix S5Pro"
+},
+{
+  "SourceFile": "exiftool/raw/Nikon.nef",
+  "DateTimeOriginal": "2004:06:09 16:02:35",
+  "CreateDate": "2004:06:09 16:02:35",
+  "Make": "NIKON CORPORATION",
+  "Model": "NIKON D70"
+},
+{
+  "SourceFile": "exiftool/raw/Panasonic.rw2",
+  "DateTimeOriginal": "2008:08:06 15:21:56",
+  "CreateDate": "2008:08:06 15:21:56",
+  "Make": "Panasonic",
+  "Model": "DMC-LX3"
+},
+{
+  "SourceFile": "tagged/raw/Olympus.orf",
+  "DateTimeOriginal": "2026:12:26 01:02:03",
+  "CreateDate": "2025:01:02 03:04:05",
+  "Make": "Maker",
+  "Model": "Camera 5",
+  "LensModel": "Lens 24-70mm"
+}]

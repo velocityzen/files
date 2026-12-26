@@ -21,7 +21,9 @@ public struct ImageTags: Sendable, Equatable {
         self.lens = lens
     }
 
-    static let formats: [TagFormat<ImageTags>] = [.jpeg, .heif, .png, .webP, .tiff]
+    static let formats: [TagFormat<ImageTags>] = [
+        .jpeg, .heif, .png, .webP, .tiff, .cr3, .raf,
+    ]
 
     /// The extensions of the files this reads, in lower case and without the dot
     public static let fileExtensions = MediaBytes.fileExtensions(of: formats)

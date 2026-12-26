@@ -5,9 +5,9 @@ import MediaBytes
 /// Each image format keeps the EXIF block in a place of its own. An image without one is
 /// sound, and has no tags.
 extension TagFormat<ImageTags> {
-    /// The file is the block
+    /// The file is the block. Most cameras write their raw files so.
     static let tiff = TagFormat(
-        fileExtensions: ["tif", "tiff"],
+        fileExtensions: ["tif", "tiff", "dng", "cr2", "nef", "arw", "pef", "orf", "rw2"],
         recognizes: { TIFFDirectory.order(of: $0) != nil },
         read: EXIF.tags(in:))
 
@@ -42,6 +42,22 @@ extension TagFormat<ImageTags> {
             }
         },
         read: { HEIF.exif(in: $0) |> tags })
+
+    static let cr3 = TagFormat(
+        fileExtensions: ["cr3"],
+        recognizes: { $0.name(at: 4) == "ftyp" && $0.name(at: 8) == "crx " },
+        read: CR3.tags(in:))
+
+    /// The raw files of Fujifilm. They hold a JPEG image of the photo, and the header says
+    /// where it starts.
+    static let raf = TagFormat(
+        fileExtensions: ["raf"],
+        recognizes: { $0.starts(with: Data("FUJIFILMCCD-RAW ".utf8)) },
+        read: { file in
+            file.integer(UInt32.self, at: 84, .big)
+                .flatMap { start in file.section(from: Int(start)) }
+                .flatMap(JPEG.exif) |> tags
+        })
 
     private static let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 

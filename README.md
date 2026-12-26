@@ -280,11 +280,14 @@ Videos have these:
 
 Phones write the date of a video in the time of the place. Many cameras write only a date in UTC, and Files uses it as it is. A video from a late evening can then get the date of the next day. A film from a shop has the date when its file was made. Files reads the camera only from MP4 and QuickTime files, and from AVI files only the title and the date.
 
+The `imagePath` pattern applies to raw images too, so a raw file and the JPEG of the same photo get the same folder. Many cameras write the lens of a raw file only in a part that Files does not read. If your pattern has `{lens}`, give it a second choice: `{lens|camera}`.
+
 Files uses the extension of a file to find its kind, and its content to find the format:
 
 | Kind | Formats | Extensions |
 |------|---------|------------|
 | Images | JPEG, HEIC, AVIF, TIFF, PNG, WebP | `jpg`, `jpeg`, `jpe`, `heic`, `heif`, `hif`, `avif`, `tif`, `tiff`, `png`, `webp` |
+| Raw images | DNG, Canon, Nikon, Sony, Pentax, Olympus, Panasonic, Fujifilm | `dng`, `cr2`, `cr3`, `nef`, `arw`, `pef`, `orf`, `rw2`, `raf` |
 | Music | FLAC, MP3, AAC and ALAC in M4A, Ogg Vorbis, Opus, WAV, AIFF, Monkey's Audio, WavPack, WMA | `flac`, `mp3`, `m4a`, `m4b`, `ogg`, `oga`, `opus`, `wav`, `aif`, `aiff`, `aifc`, `ape`, `wv`, `wma` |
 | Videos | MP4, QuickTime, Matroska, WebM, AVI | `mp4`, `m4v`, `mov`, `mkv`, `webm`, `avi` |
 

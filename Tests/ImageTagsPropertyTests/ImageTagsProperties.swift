@@ -46,7 +46,7 @@ struct ImageTagsProperties {
         try property(
             reaching: [
                 "no block", "all tags", "original date", "digitized date", "no date", "tiff",
-                "jpeg", "png", "webP", "heif",
+                "jpeg", "png", "webP", "heif", "orf", "rw2", "raf", "cr3",
             ]
         ) { tc in
             let format = try tc.draw(
@@ -87,19 +87,24 @@ struct ImageTagsProperties {
                     try add(0x9003, original.text, to: &image)
                 } else {
                     try add(0x9003, original.text, to: &details)
+                    // The one with the details counts if both directories have a date
+                    if original.date != nil, try tc.draw(.bool(), named: "has a second date") {
+                        try add(0x9003, "1971:01:01 00:00:00", to: &image)
+                    }
                 }
             }
             if let digitized { try add(0x9004, digitized.text, to: &details) }
             expected.captured = original?.date ?? digitized?.date
 
             let block = EXIFBlock(
-                isBigEndian: try tc.draw(.bool(), named: "is big-endian"), image: image,
+                isBigEndian: format == .rw2
+                    ? false : try tc.draw(.bool(), named: "is big-endian"), image: image,
                 details: details.isEmpty ? nil : details,
                 areDetailsFirst: try tc.draw(.bool(), named: "are details first"),
                 others: try tc.draw(
                     .array(of: .bytes(count: 10...10), count: 0...2), named: "others"))
             let hasBlock = try tc.draw(.bool(probability: 0.9), named: "has block")
-            let file = try ImageBuilder.file(format, hasBlock ? block.bytes : nil, tc)
+            let file = try ImageBuilder.file(format, hasBlock ? block : nil, tc)
             #expect(Self.read(file) == .success(hasBlock ? expected : ImageTags()))
 
             try tc.event("\(format)")
@@ -118,7 +123,9 @@ struct ImageTagsProperties {
         }
     }
 
-    static let samples = Result { try MediaSamples.contents(.image) }
+    static let samples = Result {
+        try MediaSamples.contents(.image) + MediaSamples.contents(.raw)
+    }
 
     /// Samples with any damage give tags or a reason, and never a crash.
     @Test(.hegel(testCases: 3_000))
