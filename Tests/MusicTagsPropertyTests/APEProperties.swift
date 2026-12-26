@@ -19,11 +19,27 @@ struct APETag: Sendable {
     var items: [Item]
     var hasHeader = false
 
-    var bytes: [UInt8] {
-        let list = items.flatMap { item -> [UInt8] in
+    private var list: [UInt8] {
+        items.flatMap { item -> [UInt8] in
             let name = Array(item.name.utf8) + [0]
             return little(item.value.count, 4) + little(item.flags, 4) + name + item.value
         }
+    }
+
+    /// The tag with one more item, so that `TAG` in its first name is where the `TAG` of an
+    /// ID3v1 tag is: 128 bytes before the end. Nil if it is longer already.
+    var asLongAsID3v1: APETag? {
+        let list = 128 + 3 - 2 * 32
+        let filling = list - self.list.count - 8 - 2
+        guard filling >= 0 else {
+            return nil
+        }
+        let item = Item(name: "x", value: [UInt8](repeating: 65, count: filling))
+        return APETag(items: items + [item], hasHeader: true)
+    }
+
+    var bytes: [UInt8] {
+        let list = list
         let edge = { (flags: Int) -> [UInt8] in
             Array("APETAGEX".utf8) + little(2000, 4) + little(list.count + 32, 4)
                 + little(items.count, 4) + little(flags, 4) + [UInt8](repeating: 0, count: 8)
@@ -55,11 +71,19 @@ struct APEProperties {
     /// without one.
     @Test(.hegel(testCases: 1_500))
     func tagReadsBack() throws {
-        try property(reaching: ["APE", "WavPack", "ID3v1 after it", "only ID3v1"]) { tc in
+        try property(
+            reaching: ["APE", "WavPack", "ID3v1 after it", "only ID3v1", "as long as ID3v1"]
+        ) { tc in
             let values = try tc.draw(Value.list, named: "values")
-            let tag = APETag(
+            var tag = APETag(
                 items: try values.flatMap { try Self.items($0, tc) },
                 hasHeader: try tc.draw(.bool(), named: "has header"))
+            if try tc.draw(.bool(probability: 0.2), named: "is as long as ID3v1"),
+                let longer = tag.asLongAsID3v1
+            {
+                tag = longer
+                try tc.event("as long as ID3v1")
+            }
             let marker = try tc.draw(.element(of: ["MAC ", "wvpk"]), named: "marker")
             let sound = Array(marker.utf8) + (try tc.draw(.bytes(count: 0...200), named: "sound"))
             let hasOlder = try tc.draw(.bool(), named: "has ID3v1")
