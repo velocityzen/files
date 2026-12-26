@@ -12,6 +12,9 @@ extension Files {
                 Prints each tag that has a value, by its name in a pattern, such as
                 "camera: Canon EOS R5". With --pattern, also prints the path that the pattern
                 gives the file, or the tags that it needs and the file does not have.
+
+                The files count as one copy: the tracks of an album get as many digits as the
+                biggest track number among them needs.
                 """
         )
 
@@ -32,24 +35,12 @@ extension Files {
         /// Ends with 2 for a pattern that is not valid, and with 1 if a file could not be read
         func run() throws {
             let patterns = try patterns().get()
-            let reports = paths.lazy.map { path in TagsReport(path: path, patterns: patterns) }
+            let reports = TagsReport.all(paths, patterns: patterns)
             switch format {
-                case .text:
-                    // Each file as soon as it is read
-                    let failed = reports.reduce(false) { failed, report in
-                        print(report.text)
-                        return failed || report.isFailed
-                    }
-                    try exit(failed: failed)
-                case .json:
-                    let all = Array(reports)
-                    OutputFormatter.printJSON(all.map(\.json))
-                    try exit(failed: all.contains(where: \.isFailed))
+                case .text: reports.forEach { print($0.text) }
+                case .json: OutputFormatter.printJSON(reports.map(\.json))
             }
-        }
-
-        private func exit(failed: Bool) throws {
-            if failed { throw ExitCode(1) }
+            if reports.contains(where: \.isFailed) { throw ExitCode(1) }
         }
 
         /// The pattern for each kind among the files. The kinds have different tags, so a

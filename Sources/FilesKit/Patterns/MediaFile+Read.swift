@@ -13,7 +13,7 @@ extension MediaFile {
             MediaFile(
                 name: (path as NSString).lastPathComponent,
                 modified: withDate ? (try? fileAttributes(at: path).get())?.modificationDate : nil,
-                tags: tags)
+                tags: tags, path: path)
         }
     }
 

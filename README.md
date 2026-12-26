@@ -260,9 +260,11 @@ Text after the last filter belongs to the tag. If the tag has no value, the text
 
 A folder with no text is left out. With `{album}/{disc:gt(1)}/{title}`, only an album with several discs gets a folder for each disc.
 
-Files reads the number of discs from the tags of each file, such as `1/2`, `DISCTOTAL` or `TOTALDISCS`. If a file does not have it, disc 1 looks like the only disc.
+Files looks at all music files of a run to find how many discs and tracks an album has. The biggest number in the album counts. A total in a tag, such as `1/2`, `DISCTOTAL` or `TOTALDISCS`, counts too, so a single file with a total also gets the right name.
 
-Without `pad`, a number has as many digits as the total needs: track 3 of 120 is `003`. If a file does not have the total, a track has two digits or more.
+Without `pad`, a number has as many digits as the biggest number in the album needs. In an album with 120 tracks, track 3 is `003`. A track always has two digits or more. The seasons and episodes of a show work the same way.
+
+Files with the same `album` and `album_artist` are one album. If the files have no `album_artist`, they are one album only if they are in one folder, or in folders beside each other. Files with no `album` count with the others in their folder.
 
 ### Tags
 
@@ -328,6 +330,8 @@ A skipped file does not change the exit code of `cp` and `sync`.
 ### The Second Run
 
 Files works out the new path of each file on each run and looks for the file there. A second `cp` copies only new files, and `compare` finds no difference after a copy. If you change the pattern or the tags, the files get new paths, and the next run copies them again.
+
+New files can change the paths of an album too. If you add the first file of a second disc, `{disc:gt(1)-}` puts the disc number in the name of every file of that album. The next run copies the album under the new names. The old copies stay until you delete them or use `--deletions`.
 
 ### Patterns with --deletions
 
@@ -529,7 +533,7 @@ Show the tags of images, music files and videos:
 files tags <file>... [options]
 ```
 
-For each file, the command prints every tag that has a value, by the name that the tag has in a pattern. If you give a pattern, it also prints the new path of the file. It changes no files:
+For each file, the command prints every tag that has a value, by the name that the tag has in a pattern. If you give a pattern, it also prints the new path of the file. To see the names that a copy gives to an album, name all files of the album, because the [numbers depend on each other](#filters). The command changes no files:
 
 ```bash
 files tags IMG_0001.JPG --pattern '{year}/{year}-{month}-{day}/{file}'

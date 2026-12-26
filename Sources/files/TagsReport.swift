@@ -18,9 +18,20 @@ struct TagsReport {
     private let path: String
     private let content: Result<Content, Problem>
 
-    init(path: String, patterns: PathPatterns) {
-        self.path = path
-        content = Result.fromOptional(
+    /// One report for each path. The files count together, as those of one copy do.
+    static func all(_ paths: [String], patterns: PathPatterns) -> [TagsReport] {
+        let files = paths.map(read)
+        var counted = files.compactMap { try? $0.get().file }.countedTogether()[...]
+        return zip(paths, files).map { path, file in
+            TagsReport(
+                path: path, patterns: patterns,
+                file.map { kind, file in (kind, counted.popFirst() ?? file) })
+        }
+    }
+
+    private static func read(_ path: String) -> Result<(kind: MediaKind, file: MediaFile), Problem>
+    {
+        Result.fromOptional(
             MediaKind(fileName: path),
             error: Problem(
                 description: "it is not an image, music or video file that Files reads")
@@ -29,7 +40,15 @@ struct TagsReport {
             MediaFile.read(kind, from: path)
                 .mapError { Problem(description: $0.localizedDescription) }
         }
-        .map { kind, file in
+        .map { kind, file in (kind, file) }
+    }
+
+    private init(
+        path: String, patterns: PathPatterns,
+        _ file: Result<(kind: MediaKind, file: MediaFile), Problem>
+    ) {
+        self.path = path
+        content = file.map { kind, file in
             Content(
                 values: file.values,
                 newPath: patterns[kind].map { pattern in pattern.path(for: file) })

@@ -79,6 +79,27 @@ struct TagsCommandTests {
         }
     }
 
+    @Test("The files count together, also with a file between them that can't be read")
+    func countedTogether() async throws {
+        let files = [
+            "a.flac": Song(album: "A", track: 3, disc: 1).data, "b.flac": Data("no".utf8),
+            "c.flac": Song(album: "A", track: 100, disc: 2).data,
+            "d.flac": Song(album: "B", track: 4, disc: 1).data,
+        ]
+        let arguments = files.keys.sorted() + ["--pattern", "{disc:gt(1)-}{track}"]
+        let text = try await run(arguments, files: files)
+        #expect(text.status == 1)
+        let lines = text.output.split(separator: "\n").filter { $0.hasPrefix("  new path: ") }
+        #expect(
+            lines == [
+                "  new path: 1-003.flac", "  new path: 2-100.flac", "  new path: 04.flac",
+            ])
+
+        let json = try await run(arguments + ["--format", "json"], files: files)
+        let entries = try JSONDecoder().decode([Entry].self, from: Data(json.output.utf8))
+        #expect(entries.map(\.newPath) == ["1-003.flac", nil, "2-100.flac", "04.flac"])
+    }
+
     @Test("A tag without a value is named, and that is no failure")
     func missingTag() async throws {
         let files = try ["a.flac": Self.song.get(), "b.jpg": Data([0xFF, 0xD8, 0xFF, 0xD9])]

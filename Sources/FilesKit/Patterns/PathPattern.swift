@@ -18,28 +18,34 @@ public struct PathPattern: Sendable, Equatable, CustomStringConvertible {
 
     /// Whether the path depends on when a file was last changed
     var needsModificationDate: Bool {
-        hasTag { [.modifiedYear, .modifiedMonth, .modifiedDay].contains($0) }
+        hasTag { [.modifiedYear, .modifiedMonth, .modifiedDay].contains($0.tag) }
     }
 
     /// Whether the path depends on what is in a file, and not only on its name and date
     var needsTags: Bool {
-        hasTag { ![.file, .modifiedYear, .modifiedMonth, .modifiedDay].contains($0) }
+        hasTag { ![.file, .modifiedYear, .modifiedMonth, .modifiedDay].contains($0.tag) }
+    }
+
+    /// Whether the path depends on the numbers of the other files of an album or a show
+    var needsBiggestNumbers: Bool {
+        hasTag(where: \.needsBiggest)
     }
 
     /// Looks in place, and makes no list of tags, because a scan asks this for every file
-    private func hasTag(where isWanted: (PathTag) -> Bool) -> Bool {
+    private func hasTag(where isWanted: (FilteredTag) -> Bool) -> Bool {
         names.joined().contains { part in
             switch part {
                 case .text: false
-                case .tags(let tags, _): tags.contains { isWanted($0.tag) }
+                case .tags(let tags, _): tags.contains(where: isWanted)
             }
         }
     }
 
     /// The path of a file's copy in the destination. The file's extension goes at its end as it
     /// is. A folder with no text is left out, such as `{disc:gt(1)}` for an album of one disc.
-    /// The path depends on nothing but the pattern and the file, so a second run finds the copies
-    /// of the first.
+    /// The path depends on nothing but the pattern, the file, and the numbers of the files that
+    /// `countedTogether` saw with it, so a second run over the same files finds the copies of the
+    /// first.
     public func path(for file: MediaFile) -> Result<String, MissingTags> {
         let filled = names.map { $0.map { Self.fill($0, from: file) } }
         let missing = filled.joined().compactMap { text -> String? in

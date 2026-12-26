@@ -36,11 +36,18 @@ public struct MediaFile: Sendable, Equatable {
     public let name: String
     public let modified: Date?
     public let tags: MediaTags
+    /// Where the file is, which says what other files it belongs with
+    let path: String
+    /// Those of the file alone, until `countedTogether` looks at the others too
+    var biggest: BiggestNumbers
 
-    public init(name: String, modified: Date?, tags: MediaTags) {
+    /// - Parameter path: Where the file is, if other files are in the same run
+    public init(name: String, modified: Date?, tags: MediaTags, path: String? = nil) {
         self.name = name
         self.modified = modified
         self.tags = tags
+        self.path = path ?? name
+        self.biggest = BiggestNumbers(tags)
     }
 
     /// What the file has for a tag, or nil if it has no value for it
@@ -53,8 +60,8 @@ public struct MediaFile: Sendable, Equatable {
             default:
                 switch tags {
                     case .image(let image): Self.value(tag, of: image)
-                    case .music(let music): Self.value(tag, of: music)
-                    case .video(let video): Self.value(tag, of: video)
+                    case .music(let music): Self.value(tag, of: music, biggest)
+                    case .video(let video): Self.value(tag, of: video, biggest)
                 }
         }
     }
@@ -68,14 +75,16 @@ public struct MediaFile: Sendable, Equatable {
         }
     }
 
-    private static func value(_ tag: PathTag, of music: MusicTags) -> TagValue? {
+    private static func value(
+        _ tag: PathTag, of music: MusicTags, _ biggest: BiggestNumbers
+    ) -> TagValue? {
         switch tag {
             case .title: music.title.map(TagValue.text)
             case .artist: music.artist.map(TagValue.text)
             case .album: music.album.map(TagValue.text)
             case .albumArtist: music.albumArtist.map(TagValue.text)
-            case .track: music.track.map { .number($0, total: music.trackTotal) }
-            case .disc: music.disc.map { .number($0, digits: 1, total: music.discTotal) }
+            case .track: music.track.map { .number($0, biggest: biggest.track) }
+            case .disc: music.disc.map { .number($0, digits: 1, biggest: biggest.disc) }
             case .year: music.year.map { .number($0, digits: 4) }
             case .genre: music.genre.map(TagValue.text)
             case .composer: music.composer.map(TagValue.text)
@@ -83,12 +92,14 @@ public struct MediaFile: Sendable, Equatable {
         }
     }
 
-    private static func value(_ tag: PathTag, of video: VideoTags) -> TagValue? {
+    private static func value(
+        _ tag: PathTag, of video: VideoTags, _ biggest: BiggestNumbers
+    ) -> TagValue? {
         switch tag {
             case .title: video.title.map(TagValue.text)
             case .show: video.show.map(TagValue.text)
-            case .season: video.season.map { .number($0) }
-            case .episode: video.episode.map { .number($0) }
+            case .season: video.season.map { .number($0, biggest: biggest.season) }
+            case .episode: video.episode.map { .number($0, biggest: biggest.episode) }
             case .make: video.make.map(TagValue.text)
             case .camera: video.camera.map(TagValue.text)
             default: video.captured.flatMap { part(tag, of: $0) }

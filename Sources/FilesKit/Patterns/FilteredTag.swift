@@ -1,19 +1,25 @@
 /// A tag in a pattern, and what the filters after it say: `{disc:gt(1)-}`
 struct FilteredTag: Sendable, Equatable {
     let tag: PathTag
-    /// From `pad`: the fewest digits of the number. If it is nil, the total says how many.
+    /// From `pad`: the fewest digits of the number. If it is nil, the biggest number says
+    /// how many.
     var digits: Int? = nil
     /// From `gt`: the tag has a value only if there are more than this many tracks or discs
     var moreThan: Int? = nil
     /// The text after the filters, which is there only if the tag has a value
     var suffix = ""
 
+    /// Whether the text depends on other files too
+    var needsBiggest: Bool {
+        [.track, .disc, .season, .episode].contains(tag) && (digits == nil || moreThan != nil)
+    }
+
     /// What the pattern puts in the tag's place, or nil if the file has no value for it
     func text(in file: MediaFile) -> String? {
         switch file.value(tag) {
             case .text(let text): text + suffix
             case .number(let number):
-                moreThan.map { number.count > $0 } ?? true
+                moreThan.map { number.biggest > $0 } ?? true
                     ? number.text(digits: digits) + suffix : nil
             case nil: nil
         }
