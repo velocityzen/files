@@ -95,6 +95,9 @@ extension Files {
             help: "Apply .filesignore patterns (default: on)")
         var useIgnore: Bool?
 
+        @OptionGroup
+        var patternOptions: PatternOptions
+
         @Flag(name: .long, help: "Disable .files configuration loading")
         var noConfig: Bool = false
 
@@ -143,6 +146,7 @@ extension Files {
                 : await Ignore.load(leftPath: sourcePath, rightPath: destinationPath)
 
             OutputFormatter.printConfig(config, ignore: ignore, verbose: verbose)
+            let patterns = try patternOptions.patterns(config, twoWay: twoWay).orExit()
 
             if dryRun {
                 OutputFormatter.printDiagnostic("🔍 DRY RUN - No changes will be made\n")
@@ -172,7 +176,8 @@ extension Files {
                 ignore: ignore,
                 matchPrecision: matchPrecision,
                 sizeTolerance: sizeTolerance,
-                concurrentReads: concurrentReads
+                concurrentReads: concurrentReads,
+                patterns: patterns
             )
 
             var latestResults: [FileOperation: OperationResult] = [:]

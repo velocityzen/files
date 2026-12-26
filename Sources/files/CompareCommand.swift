@@ -64,6 +64,9 @@ extension Files {
             help: "Apply .filesignore patterns (default: on)")
         var useIgnore: Bool?
 
+        @OptionGroup
+        var patternOptions: PatternOptions
+
         @Flag(name: .long, help: "Disable .files configuration loading")
         var noConfig: Bool = false
 
@@ -102,6 +105,7 @@ extension Files {
                 : await Ignore.load(leftPath: leftPath, rightPath: rightPath)
 
             OutputFormatter.printConfig(config, ignore: ignore, verbose: verbose)
+            let patterns = try patternOptions.patterns(config).orExit()
 
             let subject = "\(Status.name(of: leftPath)) and \(Status.name(of: rightPath))"
             Status.working("Comparing \(subject)")
@@ -113,7 +117,8 @@ extension Files {
                 ignore: ignore,
                 matchPrecision: matchPrecision,
                 sizeTolerance: sizeTolerance,
-                concurrentReads: concurrentReads
+                concurrentReads: concurrentReads,
+                patterns: patterns
             )
 
             switch diffResult {

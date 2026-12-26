@@ -378,10 +378,10 @@ struct ConfigTests {
 /// `Config.load` against a model of each `.files`, and `merged` against its documented rule.
 @Suite("Config properties", .hegel)
 struct ConfigProperties {
-    /// A name kind takes one of its names, as written
-    enum Kind: Sendable { case fraction, count, flag, name(Set<String>) }
+    /// A name kind takes one of its names, as written, and a pattern takes any text
+    enum Kind: Sendable { case fraction, count, flag, name(Set<String>), pattern }
 
-    /// Every setting, in the order `removeDestructiveSettings` reports them
+    /// Every setting, in the order the dropped ones are reported in
     static let keys: [(name: String, kind: Kind, destructive: Bool)] = [
         ("matchPrecision", .fraction, true), ("sizeTolerance", .fraction, false),
         ("concurrentReads", .count, false), ("recursive", .flag, false),
@@ -392,7 +392,7 @@ struct ConfigProperties {
             "conflictResolution",
             .name(["newest", "source", "destination", "skip", "left", "right"]), true
         ),
-        ("noIgnore", .flag, true),
+        ("noIgnore", .flag, true), ("imagePath", .pattern, true),
     ]
 
     /// Each setting's value as text, unset ones left out
@@ -410,6 +410,7 @@ struct ConfigProperties {
             "twoWay": config.twoWay.map { "\($0)" },
             "conflictResolution": config.conflictResolution,
             "noIgnore": config.noIgnore.map { "\($0)" },
+            "imagePath": config.patterns[.image]?.text,
         ]
         return values.compactMapValues { $0 }
     }
@@ -457,6 +458,15 @@ struct ConfigProperties {
                         written in
                         (written, written.isEmpty ? nil : Self.flagWords[written.lowercased()])
                     })
+            case .pattern:
+                // Kept as written, a wrong or an empty one too. A `#` after a `\` is part of it.
+                let part = Gen<String>.element(of: [
+                    "{year}", "{file}", "/", "a b", "=", " ", "\\#", "\\\\", "\\{", "{", "é",
+                ])
+                return Gen<[String]>.array(of: part, count: 0...6).map { parts in
+                    let written = parts.joined()
+                    return (written, written.trimmingCharacters(in: .whitespaces))
+                }
             case .name(let names):
                 // One of the names, near misses of them, or any text. A `#` starts a comment,
                 // so the value ends before it.
@@ -567,7 +577,8 @@ struct ConfigProperties {
     /// doesn't parse as its type, an unknown key and a line without a value set nothing, so
     /// within one file a key's last value that parses wins. Without `trustLeft`, the left's
     /// settings that can delete or overwrite files are dropped and reported, in order, as
-    /// `key = value`. Only the files that exist and are text are listed as loaded.
+    /// `key = value`. A pattern in the left one is always dropped. Only the files that exist and
+    /// are text are listed as loaded.
     @Test(.hegel(testCases: 500))
     func loadingFollowsEachFileAndPrecedence() async throws {
         try await property(
@@ -577,6 +588,13 @@ struct ConfigProperties {
                     "left": File.absent,
                     "right": File.text(
                         content: "dryRun = true # preview first\n", settings: ["dryRun": "true"]),
+                    "trustLeft": true,
+                ],
+                // The second `\` belongs to the first, so the `#` after them starts a comment
+                [
+                    "left": File.absent,
+                    "right": File.text(
+                        content: "imagePath = a\\\\# note\n", settings: ["imagePath": "a\\\\"]),
                     "trustLeft": true,
                 ],
                 // A source's matchPrecision once paired unrelated files in a sync
@@ -638,8 +656,9 @@ struct ConfigProperties {
                 let path = URL(fileURLWithPath: directory).appendingPathComponent(".files").path(
                     percentEncoded: false)
                 loaded.append(path)
-                if index == 0 && !trustLeft {
-                    for key in Self.keys where key.destructive {
+                if index == 0 {
+                    for key in Self.keys
+                    where key.name == "imagePath" || key.destructive && !trustLeft {
                         if let value = settings[key.name] ?? nil {
                             ignored.append("\(path): \(key.name) = \(value)")
                         }
@@ -710,6 +729,7 @@ struct ConfigProperties {
             case .count: Int(value).map { $0 >= 1 } ?? false
             case .flag: Self.flagWords[value.lowercased()] != nil
             case .name(let names): names.contains(value)
+            case .pattern: true
         }
     }
 
@@ -728,6 +748,9 @@ struct ConfigProperties {
         config.conflictResolution = try tc.draw(
             .optional(.element(of: ["newest", "left", "skip"])))
         config.noIgnore = try tc.draw(.optional(.bool()))
+        config.patterns[.image] = try tc.draw(.optional(.element(of: ["{file}", "a", ""]))).map {
+            PatternSetting($0, from: .commandLine)
+        }
         return config
     }
     .printed { config, printer in

@@ -33,7 +33,7 @@ enum OutputFormatter {
 
         for (file, setting) in config.ignoredSettings {
             printDiagnostic(
-                "Warning: ignoring '\(setting)' from source config \(file); settings that delete or overwrite files are only read from the destination .files or CLI flags"
+                "Warning: ignoring '\(setting)' from source config \(file); settings that delete, overwrite or rename files are only read from the destination .files or CLI flags"
             )
         }
 
