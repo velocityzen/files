@@ -2110,7 +2110,8 @@ struct DirectorySyncProperties {
 
     /// A sync whose reader is cancelled, or breaks out of its loop and drops the stream,
     /// finishes the operation under way, so no file is left half copied, and starts no
-    /// other: a cancelled one once copied every file.
+    /// other: a cancelled one once copied every file. A slow reader can stop when more than one
+    /// file is there already, so what counts is how many come after it stopped: at most one.
     @Test(arguments: [true, false])
     func aReaderThatStopsStopsBeforeTheNextOperation(cancel: Bool) async throws {
         let left = try TestHelpers.createTestDirectory(files: [:])
@@ -2119,38 +2120,48 @@ struct DirectorySyncProperties {
             try? TestHelpers.cleanupTestDirectory(left)
             try? TestHelpers.cleanupTestDirectory(right)
         }
-        // The large file comes first and reports progress while it copies
+        // The large file comes first. With cloning off it reports progress while it copies, so
+        // the reader can stop during the copy.
         let large = Data(repeating: 7, count: 64 * 1024 * 1024)
         try large.write(to: left.appendingPathComponent("a.bin"))
         for index in 0..<10 {
             try Data("\(index)".utf8).write(to: left.appendingPathComponent("b\(index)"))
         }
+        let copies = {
+            try FileManager.default.contentsOfDirectory(atPath: right.path(percentEncoded: false))
+                .filter { !$0.contains(temporaryFileMarker) }.sorted()
+        }
 
-        let reader = Task {
-            for await _ in await directorySync(
-                left: left.path(percentEncoded: false), right: right.path(percentEncoded: false),
-                mode: .oneWay,
-                ignore: Ignore(patterns: []))
-            {
-                if cancel {
-                    withUnsafeCurrentTask { $0?.cancel() }
-                } else {
-                    break
+        let reader = Cloning.$isEnabled.withValue(false) {
+            Task {
+                for await _ in await directorySync(
+                    left: left.path(percentEncoded: false),
+                    right: right.path(percentEncoded: false),
+                    mode: .oneWay,
+                    ignore: Ignore(patterns: []))
+                {
+                    if cancel {
+                        withUnsafeCurrentTask { $0?.cancel() }
+                    } else {
+                        break
+                    }
                 }
             }
         }
         await reader.value
+        let before = try copies()
 
-        // The copy under way finishes on its own time
-        let copied = right.appendingPathComponent("a.bin")
-        for _ in 0..<500 where (try? Data(contentsOf: copied))?.count != large.count {
+        // The copy under way finishes on its own time, and a sync that goes on needs some too
+        for _ in 0..<500 {
+            guard try copies().isEmpty else { break }
             try await Task.sleep(for: .milliseconds(20))
         }
         try await Task.sleep(for: .milliseconds(300))
-        let names = try FileManager.default.contentsOfDirectory(
-            atPath: right.path(percentEncoded: false))
-        #expect(names == ["a.bin"])
-        #expect(try Data(contentsOf: copied) == large)
+        let after = try copies()
+        #expect(after.count <= before.count + 1, "\(before) became \(after)")
+        #expect(after == Array((["a.bin"] + (0..<10).map { "b\($0)" }).prefix(after.count)))
+        #expect(try Data(contentsOf: right.appendingPathComponent("a.bin")) == large)
+        #expect(try TestHelpers.leftoverTempFiles(in: right).isEmpty)
     }
 
     /// What a mirror leaves on the right: the left's files, and the folders that hold them,
