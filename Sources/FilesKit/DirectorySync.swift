@@ -59,6 +59,14 @@ public struct FileOperation: Sendable, Equatable, Hashable {
     }
 }
 
+extension [FileOperation] {
+    /// Sorted by the left's path. A sort of the operations themselves copies every field of two
+    /// of them for each comparison, so only their places in the array are sorted.
+    fileprivate func sortedByPath() -> [FileOperation] {
+        indices.sorted { self[$0].relativePath < self[$1].relativePath }.map { self[$0] }
+    }
+}
+
 extension String {
     /// `old -> new`, or the path alone if it has no other
     public func arrow(to newPath: String?) -> String {
@@ -284,7 +292,7 @@ public func directorySync(
                     rightBasePath: rightBase
                 )
             }
-            .sorted { $0.relativePath < $1.relativePath }
+            .sortedByPath()
     }
 
     if dryRun {
@@ -450,8 +458,7 @@ private func planOneWaySync(
     // Deletions go first. On a case-insensitive volume a file renamed only in case on the
     // left is a copy of `A` and a deletion of `a`, and both name the same file on the right:
     // deleting after the copy would delete the copy.
-    let byPath: (FileOperation, FileOperation) -> Bool = { $0.relativePath < $1.relativePath }
-    return deleteOps.sorted(by: byPath) + (copyOps + updateOps + takenOps).sorted(by: byPath)
+    return deleteOps.sortedByPath() + (copyOps + updateOps + takenOps).sortedByPath()
 }
 
 /// Plans two-way sync operations with conflict resolution
@@ -489,9 +496,7 @@ private func planTwoWaySync(
     switch conflictResult {
         case .success(let conflictOps):
             return .success(
-                (leftToRightOps + rightToLeftOps + conflictOps).sorted {
-                    $0.relativePath < $1.relativePath
-                })
+                (leftToRightOps + rightToLeftOps + conflictOps).sortedByPath())
         case .failure(let error):
             return .failure(error)
     }
