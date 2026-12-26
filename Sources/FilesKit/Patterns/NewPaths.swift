@@ -62,20 +62,12 @@ extension PathPatterns {
 private func newPath(of path: String, in base: String, _ pattern: PathPattern) -> Result<
     String, SkipReason
 > {
-    let fullPath = joinPath(base, path)
-    let modified =
-        pattern.needsModificationDate
-        ? (try? fileAttributes(at: fullPath).get())?.modificationDate : nil
-    let tags =
-        pattern.needsTags
-        ? MediaTags.read(pattern.kind, from: fullPath) : .success(.none(of: pattern.kind))
-    return tags.mapError(SkipReason.unreadable).flatMap { tags in
-        pattern.path(
-            for: MediaFile(
-                name: (path as NSString).lastPathComponent, modified: modified, tags: tags)
-        )
-        .mapError(SkipReason.noValue)
-    }
+    MediaFile.read(
+        pattern.kind, from: joinPath(base, path), withTags: pattern.needsTags,
+        withDate: pattern.needsModificationDate
+    )
+    .mapError(SkipReason.unreadable)
+    .flatMap { file in pattern.path(for: file).mapError(SkipReason.noValue) }
 }
 
 extension SkipReason: Error {}

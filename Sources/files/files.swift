@@ -14,6 +14,7 @@ struct Files: AsyncParsableCommand {
             - Copy new and modified files without deletion
             - Conflict resolution strategies
             - Cue sheet splitting of album images
+            - Tags of images, music and videos, and names made from them
             - Dry-run mode for previewing changes
             """,
         version: "1.6.0",
@@ -23,6 +24,7 @@ struct Files: AsyncParsableCommand {
             SyncCommand.self,
             CopyCommand.self,
             CutCommand.self,
+            TagsCommand.self,
         ],
         defaultSubcommand: CompareCommand.self
     )

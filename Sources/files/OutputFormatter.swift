@@ -344,7 +344,8 @@ enum OutputFormatter {
 
     // MARK: - Utility Functions
 
-    private static func printJSON(_ object: [String: Any]) {
+    /// - Parameter object: A dictionary or an array
+    static func printJSON(_ object: Any) {
         if let jsonData = try? JSONSerialization.data(
             withJSONObject: object, options: .prettyPrinted),
             let jsonString = String(data: jsonData, encoding: .utf8)

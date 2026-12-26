@@ -227,6 +227,8 @@ musicPath = {album_artist|artist}/{album}/{track} {title}
 videoPath = {year}/{year}-{month}-{day}/{file}
 ```
 
+To see which tags a file has, and which path a pattern gives it, use the [Tags Command](#tags-command).
+
 A pattern works in `cp`, `compare` and one-way `sync`. Images, music files and videos each have a pattern of their own. All other files keep their paths, and so does a kind without a pattern.
 
 ### Pattern Parts
@@ -297,7 +299,7 @@ A tag never makes a folder or a hidden file. If a tag holds a character that a f
 
 Files never guesses a name and never replaces a file with a different one. It skips a file and prints the reason in these cases:
 
-- A tag in the pattern has no value. Use `|` with a second tag or a text to give the file a name.
+- A tag in the pattern has no value. Use `|` with a second tag or a text to give the file a name. The command `files tags` shows the tags that the file has.
 - The tags are damaged, or the content is of another kind than the extension says.
 - A different file has the new path, in the destination or from the same copy. Add more tags to the pattern to make the names different, such as `{hour}{minute}{second}` for photos and videos, and `{disc}` for music.
 - Another file with the same content has the new path. One copy is enough.
@@ -336,7 +338,7 @@ FILES_STATUS=status.log files cut album.cue      # append the reports to a file
 
 ## Usage
 
-Files has three main commands: `compare` (default), `sync`, and `cp`.
+Files has three main commands: `compare` (default), `sync`, and `cp`. Two more commands work on media files: `cut` and `tags`.
 
 ### Compare Command
 
@@ -500,6 +502,53 @@ files cut "Album.cue" --dry-run --verbose
 # Cut into a separate folder
 files cut "Album.cue" -o tracks
 ```
+
+### Tags Command
+
+Show the tags of images, music files and videos:
+
+```bash
+files tags <file>... [options]
+```
+
+For each file, the command prints every tag that has a value, by the name that the tag has in a pattern. If you give a pattern, it also prints the new path of the file. It changes no files:
+
+```bash
+files tags IMG_0001.JPG --pattern '{year}/{year}-{month}-{day}/{file}'
+```
+
+```
+IMG_0001.JPG
+  year: 2026
+  month: 12
+  day: 26
+  hour: 01
+  minute: 02
+  second: 03
+  make: Canon
+  camera: Canon EOS R5
+  lens: RF24-105mm F4 L IS USM
+  file: IMG_0001
+  modified_year: 2026
+  modified_month: 12
+  modified_day: 26
+  new path: 2026/2026-12-26/IMG_0001.JPG
+```
+
+If the pattern needs a tag that has no value, the last line names that tag: `no new path: no value for {lens}`. The command does not look for other files with the same new path.
+
+#### Options
+
+- `--pattern PATTERN` - A pattern to try. It must be valid for each kind of file in the list
+- `--format FORMAT` - Output format: `text` (default) or `json`
+
+With `--format json`, the output is a list with one object for each file. Each object has a `path` and `tags`, or an `error`. With a pattern, it also has a `newPath` or a list of `missingTags`.
+
+#### Exit Codes
+
+- `0` - All files were read. A tag without a value is not an error
+- `1` - One or more files could not be read. The command prints the reason and goes on with the next file
+- `2` - The pattern is not valid
 
 ## Fuzzy Filename Matching
 
