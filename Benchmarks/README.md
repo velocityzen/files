@@ -8,13 +8,15 @@ Every benchmark records wall clock and CPU time, instructions, malloc count and 
 
 | Target | Covers |
 | --- | --- |
-| `DirectoryBenchmarks` | `directoryDifference` exact and fuzzy (`matchPrecision: 0.8`), fuzzy again where every name differs, a one-way `directorySync` dry run, and `Ignore.shouldIgnore` with the README's example patterns |
+| `DirectoryBenchmarks` | `directoryDifference` exact and fuzzy (`matchPrecision: 0.8`), fuzzy again where every name differs, a one-way `directorySync` dry run, the same on photos that are all copied already, with and without a pattern, and `Ignore.shouldIgnore` with the README's example patterns |
 | `CueBenchmarks` | `CueSheet.parse` and `CueSheet.plan` at 12 and 99 tracks, and `cutTracks` of 30 seconds of WAV and FLAC in 10 tracks |
 | `ImageTagsBenchmarks` | `ImageTags.read` on a sample of each format, and on a JPEG with 20 MB of pixels |
 | `MusicTagsBenchmarks` | `MusicTags.read` on a sample of each format, on an MP3 and a FLAC file with a cover of 3 MB before the title, and on FLAC files with 16 and 1024 other comments |
 | `VideoTagsBenchmarks` | `VideoTags.read` on a sample of each format, and on an MP4 with 20 MB of pictures before its tags |
 
 The directory benchmarks run at `n: 100` and `n: 1000` files on two real trees of 4 KB files, ten per folder. 80% of the files are the same on both sides, so their contents are read and compared. 10% differ only in their last byte, and 10% are renamed on the right with two letters swapped, so fuzzy matching has pairs to find. In the benchmark where every name differs, no right file has its left file's name: half are renamed with two letters swapped and half have unrelated names, so fuzzy matching compares every left name with every right name. The files sit in the disk cache after warmup, so the numbers are FilesKit's scanning, matching and the reads it asks for. Every call gets an explicit `Ignore()`, so a `~/.filesignore` on the machine can't change the results.
+
+The benchmarks of copied photos also run at `n: 100` and `n: 1000`. Every photo has 4 KB, and its copy is already on the right, at its own path or at the path that the pattern gives it. The gap between the two is the price of a pattern in a second run: Files reads the tags of every photo to find its copy.
 
 The tag benchmarks read the samples in [Tests/MediaSamples](../Tests/MediaSamples). The large photo, the large video and the files with a large cover show that the readers skip what they do not need: their numbers must be close to those of the small samples. The entry marked `(baseline)` is the hand-written floor: it opens a file, reads its first 64 bytes and closes it. The gap between the baseline and a reader is what an optimization can win back.
 

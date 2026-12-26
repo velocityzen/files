@@ -36,6 +36,11 @@ let benchmarks: @Sendable () -> Void = {
             return await plan.reduce(into: 0) { count, _ in count += 1 }
         }
 
+        // Photos that are all copied already, at the paths of the left or at those that a
+        // pattern gives. The second one reads the tags of every photo.
+        onPhotos("directorySync of copied photos", files: count, isNamedByTags: false)
+        onPhotos("directorySync of copied photos, by a pattern", files: count, isNamedByTags: true)
+
         let paths = projectPaths(count)
         let ignore = Ignore(patterns: readmePatterns)
         // About 0.4 µs a path, so a call takes 40 µs at 100 paths: long enough to time one
@@ -63,6 +68,31 @@ func onDirectories<Result>(
         }
     } setup: {
         try fixture.create()
+    } teardown: {
+        fixture.remove()
+    }
+}
+
+/// Registers a benchmark of a one-way dry run that finds nothing to copy. The operations that it
+/// plans are counted once before, because a run that copies something measures another thing.
+func onPhotos(_ name: String, files count: Int, isNamedByTags: Bool) {
+    let fixture = PhotoFixture(count: count, isNamedByTags: isNamedByTags)
+    let plan = { () async throws -> Int in
+        let pattern = try PathPattern.parse(PhotoFixture.pattern, for: .image).get()
+        return await directorySync(
+            left: fixture.left, right: fixture.right, mode: .oneWay, dryRun: true,
+            ignore: Ignore(), patterns: PathPatterns(isNamedByTags ? [pattern] : [])
+        )
+        .reduce(into: 0) { count, _ in count += 1 }
+    }
+    Benchmark(name, configuration: .files(["n": "\(count)"])) { benchmark in
+        for _ in benchmark.scaledIterations {
+            blackHole(try await plan())
+        }
+    } setup: {
+        try fixture.create()
+        let operations = try await plan()
+        precondition(operations == 0, "\(operations) photos are not where the pattern puts them")
     } teardown: {
         fixture.remove()
     }
