@@ -35,13 +35,13 @@ jobs:
 
       - name: Build Release Binary
         run: |
-          swift build -c release --arch arm64 -Xswiftc -O -Xswiftc -whole-module-optimization  -Xswiftc -cross-module-optimization
+          swift build -c release --arch arm64 -Xswiftc -O -Xswiftc -whole-module-optimization
           strip .build/release/files
 
       - name: Prepare Binary
         run: |
           mkdir -p export
-          cp .build/arm64-apple-macosx/release/files export/files
+          cp .build/release/files export/files
           chmod +x export/files
           cd export
           tar -czf ../files.tar.gz files

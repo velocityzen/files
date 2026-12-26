@@ -793,8 +793,7 @@ Building needs Swift 6.4 or later (Xcode 27.1 or later).
 ```
 swift build -c release \
   -Xswiftc -O \
-  -Xswiftc -whole-module-optimization \
-  -Xswiftc -cross-module-optimization
+  -Xswiftc -whole-module-optimization
 ```
 
 # Benchmarks
