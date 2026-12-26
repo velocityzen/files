@@ -43,68 +43,68 @@ public struct MediaFile: Sendable, Equatable {
         self.tags = tags
     }
 
-    /// The text for a tag, or nil if the file has no value for it
-    func value(_ tag: PathTag) -> String? {
+    /// What the file has for a tag, or nil if it has no value for it
+    func value(_ tag: PathTag) -> TagValue? {
         switch tag {
-            case .file: String(FileName.split(name).stem)
-            case .modifiedYear: modifiedDay.map { Self.number($0.year, digits: 4) }
-            case .modifiedMonth: modifiedDay.map { Self.number($0.month) }
-            case .modifiedDay: modifiedDay.map { Self.number($0.day) }
-            default: tagValue(tag)
-        }
-    }
-
-    private func tagValue(_ tag: PathTag) -> String? {
-        switch tags {
-            case .image(let image):
-                switch tag {
-                    case .make: image.make
-                    case .camera: image.camera
-                    case .lens: image.lens
-                    default: image.captured.flatMap { Self.part(tag, of: $0) }
-                }
-            case .music(let music):
-                switch tag {
-                    case .title: music.title
-                    case .artist: music.artist
-                    case .album: music.album
-                    case .albumArtist: music.albumArtist
-                    case .track: music.track.map { Self.number($0) }
-                    case .disc: music.disc.map { Self.number($0, digits: 1) }
-                    case .year: music.year.map { Self.number($0, digits: 4) }
-                    case .genre: music.genre
-                    case .composer: music.composer
-                    default: nil
-                }
-            case .video(let video):
-                switch tag {
-                    case .title: video.title
-                    case .show: video.show
-                    case .season: video.season.map { Self.number($0) }
-                    case .episode: video.episode.map { Self.number($0) }
-                    case .make: video.make
-                    case .camera: video.camera
-                    default: video.captured.flatMap { Self.part(tag, of: $0) }
+            case .file: .text(String(FileName.split(name).stem))
+            case .modifiedYear: modifiedDay.map { .number($0.year, digits: 4) }
+            case .modifiedMonth: modifiedDay.map { .number($0.month) }
+            case .modifiedDay: modifiedDay.map { .number($0.day) }
+            default:
+                switch tags {
+                    case .image(let image): Self.value(tag, of: image)
+                    case .music(let music): Self.value(tag, of: music)
+                    case .video(let video): Self.value(tag, of: video)
                 }
         }
     }
 
-    private static func part(_ tag: PathTag, of date: CaptureDate) -> String? {
+    private static func value(_ tag: PathTag, of image: ImageTags) -> TagValue? {
         switch tag {
-            case .year: number(date.year, digits: 4)
-            case .month: number(date.month)
-            case .day: number(date.day)
-            case .hour: number(date.hour)
-            case .minute: number(date.minute)
-            case .second: number(date.second)
+            case .make: image.make.map(TagValue.text)
+            case .camera: image.camera.map(TagValue.text)
+            case .lens: image.lens.map(TagValue.text)
+            default: image.captured.flatMap { part(tag, of: $0) }
+        }
+    }
+
+    private static func value(_ tag: PathTag, of music: MusicTags) -> TagValue? {
+        switch tag {
+            case .title: music.title.map(TagValue.text)
+            case .artist: music.artist.map(TagValue.text)
+            case .album: music.album.map(TagValue.text)
+            case .albumArtist: music.albumArtist.map(TagValue.text)
+            case .track: music.track.map { .number($0, total: music.trackTotal) }
+            case .disc: music.disc.map { .number($0, digits: 1, total: music.discTotal) }
+            case .year: music.year.map { .number($0, digits: 4) }
+            case .genre: music.genre.map(TagValue.text)
+            case .composer: music.composer.map(TagValue.text)
             default: nil
         }
     }
 
-    /// With zeros in front, so names sort by number
-    private static func number(_ value: Int, digits: Int = 2) -> String {
-        let text = String(value)
-        return String(repeating: "0", count: max(0, digits - text.count)) + text
+    private static func value(_ tag: PathTag, of video: VideoTags) -> TagValue? {
+        switch tag {
+            case .title: video.title.map(TagValue.text)
+            case .show: video.show.map(TagValue.text)
+            case .season: video.season.map { .number($0) }
+            case .episode: video.episode.map { .number($0) }
+            case .make: video.make.map(TagValue.text)
+            case .camera: video.camera.map(TagValue.text)
+            default: video.captured.flatMap { part(tag, of: $0) }
+        }
+    }
+
+    private static func part(_ tag: PathTag, of date: CaptureDate) -> TagValue? {
+        switch tag {
+            case .year: .number(date.year, digits: 4)
+            case .month: .number(date.month)
+            case .day: .number(date.day)
+            case .hour: .number(date.hour)
+            case .minute: .number(date.minute)
+            case .second: .number(date.second)
+            default: nil
+        }
     }
 
     /// The day the file was last changed, in UTC. In local time, a file could get another path

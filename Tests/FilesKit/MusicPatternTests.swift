@@ -57,6 +57,20 @@ struct MusicPatternTests {
         #expect(!result.again.contains("Copy ("))
     }
 
+    @Test("Filters show the disc where there are several, and a second copy does nothing")
+    func filters() async throws {
+        let result = try await Self.copy([
+            "--music-path", "{file}/{disc:gt(1)-}{track:pad(3)}",
+        ])
+        #expect(
+            result.files == [
+                "FLAC/2-003.flac", "ID3v24/2-003.mp3", "Opus/2-003.opus", "Vorbis/2-003.ogg",
+                // WAV has no tag for the disc
+                "AIFF/2-003.aiff", "RIFF/003.wav", "Downloads/cover.jpg",
+            ])
+        #expect(!result.again.contains("Copy ("))
+    }
+
     @Test("Music and images each follow their own key in .files")
     func keys() async throws {
         let config = """

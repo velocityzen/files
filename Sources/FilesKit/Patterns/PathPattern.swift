@@ -7,7 +7,7 @@ public struct PathPattern: Sendable, Equatable, CustomStringConvertible {
     enum Part: Sendable, Equatable {
         case text(String)
         /// The first of these tags that has a value, or else the text, if there is one
-        case tags([PathTag], fallback: String?)
+        case tags([FilteredTag], fallback: String?)
     }
 
     public let kind: MediaKind
@@ -16,28 +16,30 @@ public struct PathPattern: Sendable, Equatable, CustomStringConvertible {
     /// The folders from the outermost in, then the file's name without its extension
     let names: [[Part]]
 
-    private var tags: [PathTag] {
-        names.flatMap(\.self).flatMap { part -> [PathTag] in
-            switch part {
-                case .text: []
-                case .tags(let tags, _): tags
-            }
-        }
-    }
-
     /// Whether the path depends on when a file was last changed
     var needsModificationDate: Bool {
-        tags.contains { [.modifiedYear, .modifiedMonth, .modifiedDay].contains($0) }
+        hasTag { [.modifiedYear, .modifiedMonth, .modifiedDay].contains($0) }
     }
 
     /// Whether the path depends on what is in a file, and not only on its name and date
     var needsTags: Bool {
-        tags.contains { ![.file, .modifiedYear, .modifiedMonth, .modifiedDay].contains($0) }
+        hasTag { ![.file, .modifiedYear, .modifiedMonth, .modifiedDay].contains($0) }
+    }
+
+    /// Looks in place, and makes no list of tags, because a scan asks this for every file
+    private func hasTag(where isWanted: (PathTag) -> Bool) -> Bool {
+        names.joined().contains { part in
+            switch part {
+                case .text: false
+                case .tags(let tags, _): tags.contains { isWanted($0.tag) }
+            }
+        }
     }
 
     /// The path of a file's copy in the destination. The file's extension goes at its end as it
-    /// is. The path depends on nothing but the pattern and the file, so a second run finds the
-    /// copies of the first.
+    /// is. A folder with no text is left out, such as `{disc:gt(1)}` for an album of one disc.
+    /// The path depends on nothing but the pattern and the file, so a second run finds the copies
+    /// of the first.
     public func path(for file: MediaFile) -> Result<String, MissingTags> {
         let filled = names.map { $0.map { Self.fill($0, from: file) } }
         let missing = filled.joined().compactMap { text -> String? in
@@ -48,7 +50,9 @@ public struct PathPattern: Sendable, Equatable, CustomStringConvertible {
         }
         let texts = filled.map { $0.compactMap { try? $0.get() }.joined() }
         let suffix = FileName.split(file.name).pathExtension.map { ".\($0)" } ?? ""
-        let folders = texts.dropLast().map { Self.name($0, maxBytes: FileName.maxBytes) }
+        let folders = texts.dropLast().filter { !$0.isEmpty }.map {
+            Self.name($0, maxBytes: FileName.maxBytes)
+        }
         let name = texts.last.map {
             Self.name($0, maxBytes: max(1, FileName.maxBytes - suffix.utf8.count)) + suffix
         }
@@ -59,8 +63,13 @@ public struct PathPattern: Sendable, Equatable, CustomStringConvertible {
         switch part {
             case .text(let text): .success(text)
             case .tags(let tags, let fallback):
-                (tags.lazy.compactMap { file.value($0) }.first ?? fallback).map(Result.success)
-                    ?? .failure(MissingTags(tags: [tags.map(\.rawValue).joined(separator: "|")]))
+                Result.fromOptional(
+                    tags.lazy.compactMap { $0.text(in: file) }.first ?? fallback
+                        // A tag with a condition is there to be left out
+                        ?? (tags.contains { $0.moreThan != nil } ? "" : nil)
+                ) {
+                    MissingTags(tags: [tags.map(\.tag.rawValue).joined(separator: "|")])
+                }
         }
     }
 

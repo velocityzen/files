@@ -14,23 +14,23 @@ extension PathPattern {
 
 /// Reads a pattern a character at a time. An accent after a `/` or a brace makes one
 /// `Character` with it, which is then text and not a part of the language.
-private struct PathPatternParser {
-    private typealias Part = PathPattern.Part
+struct PathPatternParser {
+    typealias Part = PathPattern.Part
 
-    private let characters: [Character]
-    private let kind: MediaKind
-    private var index = 0
+    let characters: [Character]
+    let kind: MediaKind
+    var index = 0
 
     init(_ text: String, kind: MediaKind) {
         self.characters = Array(text)
         self.kind = kind
     }
 
-    private var next: Character? {
+    var next: Character? {
         characters.indices.contains(index) ? characters[index] : nil
     }
 
-    private func failure<Value>(_ problem: PathPatternError.Problem, at position: Int)
+    func failure<Value>(_ problem: PathPatternError.Problem, at position: Int)
         -> Result<Value, PathPatternError>
     {
         .failure(PathPatternError(problem: problem, position: position + 1))
@@ -94,7 +94,7 @@ private struct PathPatternParser {
     }
 
     /// The character after a `\`
-    private mutating func escaped() -> Result<Character, PathPatternError> {
+    mutating func escaped() -> Result<Character, PathPatternError> {
         let start = index
         index += 1
         guard let character = next, ["{", "}", "\\", "\"", "#"].contains(character) else {
@@ -104,84 +104,7 @@ private struct PathPatternParser {
         return .success(character)
     }
 
-    /// `{album}`, `{album_artist|artist}` or `{album|"Singles"}`
-    private mutating func braces() -> Result<Part, PathPatternError> {
-        let start = index
-        var tags: [PathTag] = []
-        var fallback: String?
-        repeat {
-            index += 1
-            skipSpaces()
-            if fallback != nil {
-                return failure(.textNotLast, at: index - 1)
-            }
-            if next == "\"" {
-                switch quoted() {
-                    case .failure(let error): return .failure(error)
-                    case .success(let text): fallback = text
-                }
-            } else {
-                switch tag() {
-                    case .failure(let error): return .failure(error)
-                    case .success(let tag): tags.append(tag)
-                }
-            }
-            skipSpaces()
-        } while next == "|"
-
-        switch next {
-            case "}":
-                index += 1
-                // Text alone needs no braces, so a tag was forgotten
-                return tags.isEmpty
-                    ? failure(.missingTag, at: start) : .success(.tags(tags, fallback: fallback))
-            case nil: return failure(.unclosedBrace, at: start)
-            case "/": return failure(.slashInBraces, at: index)
-            // A tag's name ends at a character of the language, so this is after a quote
-            default: return failure(.textNotLast, at: index)
-        }
-    }
-
-    private mutating func tag() -> Result<PathTag, PathPatternError> {
-        let start = index
-        while let character = next, !["|", "}", "{", "/", "\""].contains(character) {
-            index += 1
-        }
-        let name = String(characters[start..<index]).trimmingSpaces()
-        guard !name.isEmpty else {
-            return next == nil
-                ? failure(.unclosedBrace, at: start - 1) : failure(.missingTag, at: start)
-        }
-        guard let tag = PathTag(rawValue: name), PathTag.tags(of: kind).contains(tag) else {
-            return failure(.unknownTag(name, kind), at: start)
-        }
-        return .success(tag)
-    }
-
-    private mutating func quoted() -> Result<String, PathPatternError> {
-        let start = index
-        index += 1
-        var text = ""
-        while let character = next {
-            switch character {
-                case "\"":
-                    index += 1
-                    return .success(text)
-                case "/": return failure(.slashInBraces, at: index)
-                case "\\":
-                    switch escaped() {
-                        case .failure(let error): return .failure(error)
-                        case .success(let character): text.append(character)
-                    }
-                default:
-                    text.append(character)
-                    index += 1
-            }
-        }
-        return failure(.unclosedQuote, at: start)
-    }
-
-    private mutating func skipSpaces() {
+    mutating func skipSpaces() {
         while next == " " { index += 1 }
     }
 }
@@ -206,7 +129,7 @@ extension [PathPattern.Part] {
 }
 
 extension String {
-    fileprivate func trimmingSpaces() -> String {
+    func trimmingSpaces() -> String {
         trimmingCharacters(in: .whitespaces)
     }
 }

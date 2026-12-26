@@ -161,6 +161,9 @@ struct PathPatternProperties {
                     artist: try tc.draw(text, named: "artist"),
                     album: try tc.draw(text, named: "album"),
                     track: try tc.draw(number, named: "track"),
+                    trackTotal: try tc.draw(number, named: "track total"),
+                    disc: try tc.draw(number, named: "disc"),
+                    discTotal: try tc.draw(number, named: "disc total"),
                     year: try tc.draw(number, named: "year"))))
     }
 
@@ -183,14 +186,17 @@ struct PathPatternProperties {
     /// that doesn't parse has its problem at a character that is there, or at the end.
     @Test(.hegel(testCases: 4_000))
     func anyPatternGivesSafePaths() throws {
-        try property(reaching: ["path", "folders", "missing", "wrong pattern"]) { tc in
+        try property(reaching: ["path", "folders", "folder left out", "missing", "wrong pattern"]) {
+            tc in
             let piece = Gen<String>.oneOf(
                 .element(of: [
                     "{title}", "{artist}", "{album}", "{track}", "{year}", "{file}",
                     "{modified_year}", "{album|\"x\"}", "{genre|title}", "/", "a", ".", " ",
+                    "{disc:gt(1)-}", "{track:pad(3)}", "{disc:pad(2):gt(1) }", ":gt(1)", "(", ":",
                     "\\{", "{", "}", "|", "\"", "\\",
                 ]),
-                .element(of: ["{title}", "{artist|\"..\"}", "/", "{file}"]), Self.wild)
+                .element(of: ["{title}", "{artist|\"..\"}", "/", "{file}", "{disc:gt(999)}/"]),
+                Self.wild)
             let text = try tc.draw(.array(of: piece, count: 0...7), named: "pattern").joined()
             let file = try tc.draw(Self.songs, named: "song")
             switch PathPattern.parse(text, for: .music) {
@@ -205,9 +211,11 @@ struct PathPatternProperties {
                         case .success(let path):
                             #expect(Self.problem(path) == nil, "\(path.debugDescription)")
                             #expect(pattern.path(for: file) == .success(path))
-                            #expect(
-                                path.split(separator: "/").count == pattern.names.count)
+                            // Only a folder can have no text, and then it is left out
+                            let count = path.split(separator: "/").count
+                            #expect((1...pattern.names.count).contains(count))
                             try tc.event("path")
+                            if count < pattern.names.count { try tc.event("folder left out") }
                             if pattern.names.count > 1 { try tc.event("folders") }
                     }
             }
@@ -229,7 +237,8 @@ struct PathPatternProperties {
             let part = Gen<PathPattern.Part> { tc in
                 if try tc.draw(.bool()) { return .text(try tc.draw(word)) }
                 return .tags(
-                    try tc.draw(.array(of: .element(of: [.title, .artist, .album]), count: 1...3)),
+                    try tc.draw(.array(of: .element(of: [.title, .artist, .album]), count: 1...3))
+                        .map { FilteredTag(tag: $0) },
                     fallback: try tc.draw(.optional(word)))
             }
             let drawn = try tc.draw(
@@ -253,7 +262,7 @@ struct PathPatternProperties {
                         case .text(let text): escape(text)
                         case .tags(let tags, let fallback):
                             "{"
-                                + (tags.map(\.rawValue)
+                                + (tags.map(\.tag.rawValue)
                                 + (fallback.map { ["\"\(escape($0))\""] } ?? []))
                                 .joined(separator: "|") + "}"
                     }
@@ -274,7 +283,7 @@ struct PathPatternProperties {
                         return text
                     }
                     for (index, tag) in tags.enumerated() {
-                        if let value = values[tag] ?? nil {
+                        if let value = values[tag.tag] ?? nil {
                             if index > 0 { try tc.event("second tag") }
                             return value
                         }

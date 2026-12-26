@@ -223,7 +223,7 @@ If the names are right, run the command again without `--dry-run`. To use a patt
 
 ```
 imagePath = {year}/{year}-{month}-{day}/{file}
-musicPath = {album_artist|artist}/{album}/{track} {title}
+musicPath = {album_artist|artist}/{album}/{disc:gt(1)-}{track} {title}
 videoPath = {year}/{year}-{month}-{day}/{file}
 ```
 
@@ -238,6 +238,7 @@ A pattern works in `cp`, `compare` and one-way `sync`. Images, music files and v
 | `{year}` | The value of one tag |
 | `{camera\|make}` | The first of these tags that has a value |
 | `{camera\|"Unknown"}` | The tag, or the text in quotes if the tag has no value |
+| `{disc:gt(1)-}` | A tag with a filter, and text that belongs to it. See [Filters](#filters) |
 | `/` | The end of a folder name |
 | `\{` | The character `{`. Write `\}`, `\"`, `\#` and `\\` the same way |
 | Other text | Itself |
@@ -245,6 +246,23 @@ A pattern works in `cp`, `compare` and one-way `sync`. Images, music files and v
 A file always keeps its extension, so a pattern does not name it.
 
 In a `.files`, a `#` without a `\` before it starts a comment. In a shell, put the pattern in single quotes.
+
+### Filters
+
+A filter comes after the name of a tag and a `:`.
+
+| Filter | Tags | Meaning |
+|--------|------|---------|
+| `gt(1)` | `track`, `disc` | The tag has a value only if the album has more than one of them |
+| `pad(3)` | All numbers | The number has three digits or more. `pad(1)` adds no zeros |
+
+Text after the last filter belongs to the tag. If the tag has no value, the text is left out too. With `{disc:gt(1)-}{track} {title}`, an album with two discs gets `2-03 Title`, and an album with one disc gets `03 Title`. A tag with `gt` never causes a skipped file.
+
+A folder with no text is left out. With `{album}/{disc:gt(1)}/{title}`, only an album with several discs gets a folder for each disc.
+
+Files reads the number of discs from the tags of each file, such as `1/2`, `DISCTOTAL` or `TOTALDISCS`. If a file does not have it, disc 1 looks like the only disc.
+
+Without `pad`, a number has as many digits as the total needs: track 3 of 120 is `003`. If a file does not have the total, a track has two digits or more.
 
 ### Tags
 
@@ -269,7 +287,7 @@ Music files have these:
 | `title`, `artist`, `album`, `album_artist`, `genre`, `composer` | The text of the tag. If a file has several values for one tag, the first counts |
 | `track` | The number of the track, with two digits or more: `03` |
 | `disc` | The number of the disc: `1` |
-| `year` | When the music was recorded or released |
+| `year` | When the music was recorded or released. If the tag has a full date, only the year counts |
 
 Videos have these:
 
@@ -301,7 +319,7 @@ Files never guesses a name and never replaces a file with a different one. It sk
 
 - A tag in the pattern has no value. Use `|` with a second tag or a text to give the file a name. The command `files tags` shows the tags that the file has.
 - The tags are damaged, or the content is of another kind than the extension says.
-- A different file has the new path, in the destination or from the same copy. Add more tags to the pattern to make the names different, such as `{hour}{minute}{second}` for photos and videos, and `{disc}` for music.
+- A different file has the new path, in the destination or from the same copy. Add more tags to the pattern to make the names different, such as `{hour}{minute}{second}` for photos and videos, and `{disc:gt(1)-}` for music.
 - Another file with the same content has the new path. One copy is enough.
 - A `.filesignore` pattern matches the new path.
 

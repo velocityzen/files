@@ -19,7 +19,7 @@ extension MediaFile {
 
     /// The tags that have a value, each with the text that a pattern puts in its place
     public var values: [(tag: PathTag, text: String)] {
-        PathTag.tags(of: tags.kind).compactMap { tag in value(tag).map { (tag, $0) } }
+        PathTag.tags(of: tags.kind).compactMap { tag in value(tag).map { (tag, $0.text) } }
     }
 }
 
