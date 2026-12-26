@@ -13,10 +13,13 @@ public struct PathPatternError: Error, Sendable, Equatable, LocalizedError {
         case textNotLast
         case unknownEscape(Character)
         case unknownFilter(String)
-        /// A filter for numbers after a text, or one for totals after a number that has none
+        /// A filter for numbers after a text, one for texts after a number, or one for totals
+        /// after a number that has none
         case filterForOtherTag(TagFilter, PathTag)
         /// No number in parentheses after a filter, or one that makes no sense
         case filterNumber(TagFilter)
+        /// A number in parentheses, or nothing in them, after a filter that takes none
+        case filterWithoutNumber(TagFilter)
         case quoteAfterFilter
         case emptyName
         case hiddenName
@@ -47,14 +50,16 @@ extension PathPatternError.Problem: CustomStringConvertible {
             case .unknownEscape(let character):
                 "`\\\(character)` has no meaning. A `\\` goes before `{`, `}`, `\"`, `#` or `\\`"
             case .unknownFilter(let name):
-                "unknown filter `\(name)`. The filters are "
-                    + TagFilter.allCases.map(\.example).joined(separator: " and ")
+                "unknown filter `\(name)`. " + TagFilter.hint(for: name)
             case .filterForOtherTag(let filter, let tag):
                 "`\(filter.rawValue)` has no meaning for {\(tag.rawValue)}. It is for "
                     + filter.purpose
             case .filterNumber(let filter):
-                "`\(filter.rawValue)` needs a number from \(filter.numbers.lowerBound) to "
-                    + "\(filter.numbers.upperBound) in parentheses, as in \(filter.example)"
+                "`\(filter.rawValue)` needs a number"
+                    + (filter.numbers.map { " from \($0.lowerBound) to \($0.upperBound)" } ?? "")
+                    + " in parentheses, as in \(filter.example)"
+            case .filterWithoutNumber(let filter):
+                "`\(filter.rawValue)` takes no parentheses. Write \(filter.example)"
             case .quoteAfterFilter:
                 "the text after a filter has no quotes. Write `\\\"` for the character itself"
             case .emptyName: "a folder or file name is empty"
@@ -89,10 +94,18 @@ extension MediaKind {
 }
 
 extension TagFilter {
+    /// The filter that was meant, or else all of them
+    fileprivate static func hint(for name: String) -> String {
+        name.misspelled(oneOf: allCases.map(\.rawValue))
+            .map { "Did you mean `\($0)`?" }
+            ?? "The filters are \(allCases.map(\.example).joined(separator: ", "))"
+    }
+
     fileprivate var purpose: String {
         switch self {
             case .pad: "numbers, such as {track} and {month}"
-            case .gt: "{track} and {disc}"
+            case .gt, .lt, .eq: "{track} and {disc}"
+            case .titlecase, .lowercase, .uppercase: "texts, such as {title} and {artist}"
         }
     }
 
@@ -100,6 +113,9 @@ extension TagFilter {
         switch self {
             case .pad: "`{track:pad(3)}`"
             case .gt: "`{disc:gt(1)}`"
+            case .lt: "`{track:lt(100)}`"
+            case .eq: "`{disc:eq(1)}`"
+            case .titlecase, .lowercase, .uppercase: "`{title:\(rawValue)}`"
         }
     }
 }

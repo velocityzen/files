@@ -265,9 +265,18 @@ A filter comes after the name of a tag and a `:`.
 | Filter | Tags | Meaning |
 |--------|------|---------|
 | `gt(1)` | `track`, `disc` | The tag has a value only if the album has more than one of them |
+| `lt(100)` | `track`, `disc` | The tag has a value only if the album has fewer than 100 of them |
+| `eq(1)` | `track`, `disc` | The tag has a value only if the album has exactly one of them |
 | `pad(3)` | All numbers | The number has three digits or more. `pad(1)` adds no zeros |
+| `titlecase` | All texts | Each word starts with a capital letter: `hells bells` gives `Hells Bells` |
+| `lowercase` | All texts | All letters are small: `hells bells` |
+| `uppercase` | All texts | All letters are capitals: `HELLS BELLS` |
 
-Text after the last filter belongs to the tag. If the tag has no value, the text is left out too. With `{disc:gt(1)-}{track} {title}`, an album with two discs gets `2-03 Title`, and an album with one disc gets `03 Title`. A tag with `gt` never causes a skipped file.
+`gt`, `lt` and `eq` compare how many tracks or discs the album has, and not the number of the one file. With several of them, all must be true: `{track:gt(9):lt(100)}`. You can write the name of a filter in any case, such as `{title:TitleCase}`.
+
+`titlecase` keeps the other capitals of a text, such as the ones in `DJ` and `McCartney`. A text that is all in capitals gets small letters first, so `HELLS BELLS` gives `Hells Bells`.
+
+Text after the last filter belongs to the tag. If the tag has no value, the text is left out too. With `{disc:gt(1)-}{track} {title}`, an album with two discs gets `2-03 Title`, and an album with one disc gets `03 Title`. A tag with `gt`, `lt` or `eq` never causes a skipped file.
 
 A folder with no text is left out. With `{album}/{disc:gt(1)}/{title}`, only an album with several discs gets a folder for each disc.
 
@@ -353,6 +362,8 @@ If you change a pattern, look at a dry run first. It shows the files that the de
 ```
 
 A copy gives the destination these files twice. With `--deletions`, the file with the old name is deleted in the same run. To find these files, a dry run with a pattern lists the whole destination and reads the files of the same size. This takes longer on a network volume.
+
+If only the case of the letters changes, the result depends on the volume. Most macOS volumes take `Title` and `TITLE` as one name. There, the destination has the file already, and it keeps its old name.
 
 ### Patterns with --deletions
 

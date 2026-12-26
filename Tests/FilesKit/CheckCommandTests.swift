@@ -109,7 +109,7 @@ struct CheckCommandTests {
             .compactMap { $0.split(separator: "  ").first.map(String.init) }
             .filter { $0.contains("{") && $0.contains("}") }
             .map { $0.trimmingCharacters(in: ["'", " "]) }
-        #expect(examples.count == 6)
+        #expect(examples.count == 7)
         for example in examples {
             #expect(
                 MediaKind.allCases.contains {

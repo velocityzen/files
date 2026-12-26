@@ -72,7 +72,7 @@ public struct PathPattern: Sendable, Equatable, CustomStringConvertible {
                 Result.fromOptional(
                     tags.lazy.compactMap { $0.text(in: file) }.first ?? fallback
                         // A tag with a condition is there to be left out
-                        ?? (tags.contains { $0.moreThan != nil } ? "" : nil)
+                        ?? (tags.contains(where: \.hasCondition) ? "" : nil)
                 ) {
                     MissingTags(tags: [tags.map(\.tag.rawValue).joined(separator: "|")])
                 }

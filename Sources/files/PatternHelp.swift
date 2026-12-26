@@ -19,7 +19,10 @@ enum PatternHelp {
           {track:pad(3)}     A number with three digits or more. pad(1) adds no
                              zeros. Without pad, the album decides
           {disc:gt(1)-}      The disc and a -, only if the album has more than one.
-                             For track and disc
+                             For track and disc. lt(9) is fewer than 9, and
+                             eq(1) is exactly 1
+          {title:titlecase}  Each Word With A Capital. The others are lowercase and
+                             uppercase. For all tags that are no number
           /                  The end of a folder name
           \\{                 The character {, and so for \\}, \\", \\# and \\\\
 

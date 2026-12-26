@@ -6,38 +6,77 @@ struct FilteredTag: Sendable, Equatable {
     var digits: Int? = nil
     /// From `gt`: the tag has a value only if there are more than this many tracks or discs
     var moreThan: Int? = nil
+    /// From `lt`: only if there are fewer
+    var lessThan: Int? = nil
+    /// From `eq`: only if there are exactly this many
+    var exactly: Int? = nil
+    var letterCase: LetterCase? = nil
     /// The text after the filters, which is there only if the tag has a value
     var suffix = ""
 
+    /// Whether a file can have the tag and still no value for the pattern
+    var hasCondition: Bool {
+        moreThan != nil || lessThan != nil || exactly != nil
+    }
+
     /// Whether the text depends on other files too
     var needsBiggest: Bool {
-        [.track, .disc, .season, .episode].contains(tag) && (digits == nil || moreThan != nil)
+        [.track, .disc, .season, .episode].contains(tag) && (digits == nil || hasCondition)
     }
 
     /// What the pattern puts in the tag's place, or nil if the file has no value for it
     func text(in file: MediaFile) -> String? {
         switch file.value(tag) {
-            case .text(let text): text + suffix
+            case .text(let text): (letterCase?.applied(to: text) ?? text) + suffix
             case .number(let number):
-                moreThan.map { number.biggest > $0 } ?? true
-                    ? number.text(digits: digits) + suffix : nil
+                isMet(by: number.biggest) ? number.text(digits: digits) + suffix : nil
             case nil: nil
+        }
+    }
+
+    /// Whether every condition is true for the number of tracks or discs
+    private func isMet(by biggest: Int) -> Bool {
+        (moreThan.map { biggest > $0 } ?? true) && (lessThan.map { biggest < $0 } ?? true)
+            && (exactly.map { biggest == $0 } ?? true)
+    }
+
+    /// Adds a filter. If one comes twice, the last one counts.
+    /// - Parameter number: The one in its parentheses, if it takes one
+    mutating func add(_ filter: TagFilter, _ number: Int?) {
+        switch filter {
+            case .pad: digits = number
+            case .gt: moreThan = number
+            case .lt: lessThan = number
+            case .eq: exactly = number
+            case .titlecase: letterCase = .title
+            case .lowercase: letterCase = .lower
+            case .uppercase: letterCase = .upper
         }
     }
 }
 
-/// What a pattern can do with a number, by its name in the pattern
+/// What a pattern can do with a value, by its name in the pattern
 public enum TagFilter: String, CaseIterable, Sendable {
     /// `{track:pad(3)}` writes a number with three digits or more
     case pad
     /// `{disc:gt(1)}` has a value only if the album has more than one disc
     case gt
+    /// `{track:lt(100)}` has a value only if the album has fewer than 100 tracks
+    case lt
+    /// `{disc:eq(1)}` has a value only if the album has exactly one disc
+    case eq
+    /// `{title:titlecase}` starts each word with a capital letter
+    case titlecase
+    case lowercase
+    case uppercase
 
-    /// The numbers that can be in its parentheses
-    var numbers: ClosedRange<Int> {
+    /// The numbers that can be in its parentheses, or nil if it takes none
+    var numbers: ClosedRange<Int>? {
         switch self {
             case .pad: 1...9
             case .gt: 0...999
+            case .lt, .eq: 1...999
+            case .titlecase, .lowercase, .uppercase: nil
         }
     }
 
@@ -45,7 +84,8 @@ public enum TagFilter: String, CaseIterable, Sendable {
     var tags: [PathTag] {
         switch self {
             case .pad: PathTag.allCases.filter(\.isNumber)
-            case .gt: [.track, .disc]
+            case .gt, .lt, .eq: [.track, .disc]
+            case .titlecase, .lowercase, .uppercase: PathTag.allCases.filter { !$0.isNumber }
         }
     }
 }
