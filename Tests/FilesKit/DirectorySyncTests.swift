@@ -2445,8 +2445,12 @@ struct DirectorySyncProperties {
                 ["sizes": [chunk], "update": [false], "twoWay": false, "cloning": false],
                 ["sizes": [2 * chunk], "update": [true], "twoWay": false, "cloning": true],
             ],
-            reaching: ["reported progress", "updated"]
-                + (TestHelpers.volumeClones ? ["cloned a large file"] : [])
+            reaching: ["updated"],
+            // Each needs a large file and one of the two ways to copy it, so a short run can miss
+            // it. The examples have both.
+            reachingAfter: ["reported progress": 40].merging(
+                TestHelpers.volumeClones ? ["cloned a large file": 40] : [:]
+            ) { $1 }
         ) { tc in
             let sizes = try tc.draw(
                 .array(

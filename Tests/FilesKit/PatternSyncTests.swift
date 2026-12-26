@@ -332,7 +332,15 @@ struct PatternSyncProperties {
             Hegel.zip(folder, .element(of: ["x.jpg", "bad.jpg"])).map { ($0 + $1, .damaged) },
             Hegel.zip(folder, .element(of: ["n.txt", "m.txt"]), .element(of: ["1", "2"]))
                 .map { ($0 + $1, .text($2)) })
-        return Dictionary(try tc.draw(.array(of: items, count: 0...7))) { first, _ in first }
+        let files = Dictionary(try tc.draw(.array(of: items, count: 0...7))) { first, _ in first }
+        // One file twice, which the draws above give too rarely
+        guard let twice = files.min(by: { $0.key < $1.key }),
+            try tc.draw(.bool(probability: 0.2))
+        else {
+            return files
+        }
+        let name = twice.key.split(separator: "/").last ?? ""
+        return files.merging(["again/\(name)": twice.value]) { $1 }
     }
 
     /// Files that are on the right before, some of them where a pattern leads. No two names
