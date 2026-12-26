@@ -177,7 +177,8 @@ extension Files {
                 matchPrecision: matchPrecision,
                 sizeTolerance: sizeTolerance,
                 concurrentReads: concurrentReads,
-                patterns: patterns
+                patterns: patterns,
+                onTagsRead: TagProgress(then: status.message).show
             )
 
             var latestResults: [FileOperation: OperationResult] = [:]

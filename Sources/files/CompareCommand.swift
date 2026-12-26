@@ -108,7 +108,8 @@ extension Files {
             let patterns = try patternOptions.patterns(config).orExit()
 
             let subject = "\(Status.name(of: leftPath)) and \(Status.name(of: rightPath))"
-            Status.working("Comparing \(subject)")
+            let message = "Comparing \(subject)"
+            Status.working(message)
 
             let diffResult = await directoryDifference(
                 left: leftPath,
@@ -118,7 +119,8 @@ extension Files {
                 matchPrecision: matchPrecision,
                 sizeTolerance: sizeTolerance,
                 concurrentReads: concurrentReads,
-                patterns: patterns
+                patterns: patterns,
+                onTagsRead: TagProgress(then: message).show
             )
 
             switch diffResult {

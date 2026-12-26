@@ -207,6 +207,7 @@ public enum IncludeOnlyInRight: Sendable {
 ///   - patterns: Where the left's images, music and videos are on the right, by their tags
 ///               (default: none, so every file is at its own path). A file that a pattern
 ///               names is compared by its exact new path, never by a fuzzy match.
+///   - onTagsRead: Told how far the reading of tags is, which comes before the comparison
 /// - Returns: A `Result` containing either the `DirectoryDifference` or a `DirectoryDifferenceError`
 public func directoryDifference(
     left leftPath: String,
@@ -217,7 +218,8 @@ public func directoryDifference(
     matchPrecision: Double = 1.0,
     sizeTolerance: Double = 0.0,
     concurrentReads: Int = defaultConcurrentReads,
-    patterns pathPatterns: PathPatterns = PathPatterns()
+    patterns pathPatterns: PathPatterns = PathPatterns(),
+    onTagsRead: TagsReadHandler? = nil
 ) async -> Result<DirectoryDifference, DirectoryDifferenceError> {
     // A concurrent traverse needs at least one transform in flight
     let concurrentReads = max(1, concurrentReads)
@@ -244,7 +246,8 @@ public func directoryDifference(
         // the others are left to compare by their own
         let newPaths = await pathPatterns.newPaths(
             of: scanned.files, in: absolutePath(leftPath),
-            ignoring: { isIgnored($0, by: patterns) }, concurrentReads: concurrentReads)
+            ignoring: { isIgnored($0, by: patterns) }, concurrentReads: concurrentReads,
+            onTagsRead: onTagsRead)
         let named = try await namedComparison(
             leftPath: leftPath, rightPath: rightPath, newPaths: newPaths, leftSizes: scanned.sizes,
             ignore: patterns, concurrentReads: concurrentReads)

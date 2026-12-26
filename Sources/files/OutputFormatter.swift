@@ -130,7 +130,7 @@ enum OutputFormatter {
             print()
             print("❌ Failed Operations (\(failedOperations.count)):")
             for (operation, error) in failedOperations {
-                print("  ✗ \(operation.relativePath)")
+                print("  ✗ \(operation.pathDescription)")
                 print("    Error: \(error)")
             }
         }
@@ -154,7 +154,7 @@ enum OutputFormatter {
     }
 
     static func printOperation(_ operation: FileOperation) {
-        print(" \(operation.type) \(operation.relativePath)")
+        print(" \(operation.type) \(operation.pathDescription)")
     }
 
     private static func printJSONFormat(results: [OperationResult]) {
@@ -166,17 +166,20 @@ enum OutputFormatter {
                 "right": op.right,
             ]
             entry["reason"] = op.reason
+            entry["newPath"] = op.newPath
             return entry
         }
 
         let failedOps = results.failedOperations.map { (operation, error) in
-            [
+            var entry = [
                 "type": String(describing: operation.type),
                 "path": operation.relativePath,
                 "left": operation.left ?? "",
                 "right": operation.right,
                 "error": String(describing: error),
             ]
+            entry["newPath"] = operation.newPath
+            return entry
         }
 
         let resultDict: [String: Any] = [
@@ -242,7 +245,9 @@ enum OutputFormatter {
         print("✗ Directories differ")
         print()
 
-        printFileList("Only in LEFT", prefix: " +", files: diff.onlyInLeft, verbose: verbose)
+        printFileList(
+            "Only in LEFT", prefix: " +", files: diff.onlyInLeft, newPaths: diff.newPaths,
+            verbose: verbose)
         print()
         printFileList("Only in RIGHT", prefix: " +", files: diff.onlyInRight, verbose: verbose)
         print()
@@ -267,16 +272,16 @@ enum OutputFormatter {
         guard !diff.skipped.isEmpty else {
             return
         }
-        print("⚠ Skipped, not a file or folder (\(diff.skipped.count)):")
+        print("⚠ Skipped (\(diff.skipped.count)):")
         for path in diff.skipped.sorted() {
-            print("  ! \(path)")
+            print("  ! \(path): \(diff.skipReason(for: path))")
         }
         print()
     }
 
     static func printFileList(
         _ message: String, prefix: String, files: Set<String>, matches: [String: String] = [:],
-        verbose: Bool
+        newPaths: [String: String] = [:], verbose: Bool
     ) {
         if files.isEmpty {
             return
@@ -288,7 +293,7 @@ enum OutputFormatter {
                 if let match = matches[file] {
                     print("\(prefix) \(file) (matched with: \(match))")
                 } else {
-                    print("\(prefix) \(file)")
+                    print("\(prefix) \(file.arrow(to: newPaths[file]))")
                 }
             }
         } else {
@@ -304,6 +309,12 @@ enum OutputFormatter {
             "common": Array(diff.common).sorted(),
             "matches": diff.matches,
             "skipped": Array(diff.skipped).sorted(),
+            "skipReasons": Dictionary(
+                uniqueKeysWithValues: diff.skipped.map {
+                    ($0, diff.skipReason(for: $0).description)
+                }
+            ),
+            "newPaths": diff.newPaths,
             "summary": [
                 "onlyInLeftCount": diff.onlyInLeft.count,
                 "onlyInRightCount": diff.onlyInRight.count,

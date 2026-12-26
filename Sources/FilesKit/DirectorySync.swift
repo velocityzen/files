@@ -40,6 +40,12 @@ public struct FileOperation: Sendable, Equatable, Hashable {
     /// never replaces what is there, such as a file a pattern ignores.
     var replacesComparedFile = true
 
+    /// The file's path, and where its copy goes if a pattern names it:
+    /// `DCIM/IMG_0001.JPG -> 2026/IMG_0001.JPG`
+    public var pathDescription: String {
+        relativePath.arrow(to: newPath)
+    }
+
     /// Creates a special comparison operation for representing directory comparison errors
     public static func compareOperation(leftPath: String, rightPath: String, error: String)
         -> FileOperation
@@ -50,6 +56,13 @@ public struct FileOperation: Sendable, Equatable, Hashable {
             left: leftPath,
             right: rightPath
         )
+    }
+}
+
+extension String {
+    /// `old -> new`, or the path alone if it has no other
+    public func arrow(to newPath: String?) -> String {
+        newPath.map { $0 == self ? self : "\(self) -> \($0)" } ?? self
     }
 }
 
@@ -134,6 +147,7 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
 ///   - patterns: Where the copies of images, music and videos go, by their tags (default: none,
 ///     so every file keeps its path). A copy at such a path never replaces a file. A sync that
 ///     can't tell the new path of some file deletes nothing. One-way sync only
+///   - onTagsRead: Told how far the reading of tags is, which comes before the first operation
 /// - Returns: An AsyncStream that yields OperationResult for each completed operation. A
 ///   copy of 10 MiB or more also yields successes along the way, with the
 ///   bytes copied so far; the `Array` helpers count only each operation's last result.
@@ -154,7 +168,8 @@ public func directorySync(
     matchPrecision: Double = 1.0,
     sizeTolerance: Double = 0.0,
     concurrentReads: Int = defaultConcurrentReads,
-    patterns: PathPatterns = PathPatterns()
+    patterns: PathPatterns = PathPatterns(),
+    onTagsRead: TagsReadHandler? = nil
 ) async -> AsyncStream<OperationResult> {
     if case .twoWay = mode, !patterns.isEmpty {
         let error = DirectorySyncError.patternsInTwoWaySync
@@ -191,7 +206,8 @@ public func directorySync(
         matchPrecision: matchPrecision,
         sizeTolerance: sizeTolerance,
         concurrentReads: concurrentReads,
-        patterns: patterns
+        patterns: patterns,
+        onTagsRead: onTagsRead
     )
 
     if Task.isCancelled {

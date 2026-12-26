@@ -39,9 +39,12 @@ struct TransferStatus {
         self.route = "\(Status.name(of: source)) → \(Status.name(of: destination))"
     }
 
+    /// "Copying Photos → Backup"
+    var message: String { "\(action.running) \(route)" }
+
     /// Sent before comparing the directories, which can take a while on its own
     func started() {
-        Status.working("\(action.running) \(route)")
+        Status.working(message)
     }
 
     /// Reports the file each result is about, once per file. A dry run only plans, so it

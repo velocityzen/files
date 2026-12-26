@@ -25,6 +25,9 @@ A fast and efficient command-line tool for comparing and synchronizing directori
 - **Unicode forms** - A name such as `café` can be written with `é` as one character or as `e` and an accent. Sync and compare take the two forms as one name. They read and write each side's file by that side's own spelling, so a volume that keeps the forms apart, as Linux volumes usually do, gets no second file when each path uses one form throughout. A mirror keeps the destination's spelling
 - **Links and pipes left alone** - Symbolic links, named pipes and other items that are not files or folders are skipped on both sides, with everything at their paths on the other side, also under another spelling that the volume takes as the same name. Sync and compare list each one as skipped. A copy never follows or replaces a link, also a link to nothing
 
+### Photo Folders
+- **New names from tags** - A pattern such as `{year}/{month}/{file}` puts each photo in a folder by the date in its EXIF. See [Naming Photos by Their Tags](#naming-photos-by-their-tags)
+
 ### Cue Sheet Splitting
 - **Lossless, bit-exact cuts** - Tracks keep the source format and bit depth
 - **FLAC, WAV, AIFF** natively through Core Audio; **APE and WavPack** through ffmpeg
@@ -144,11 +147,13 @@ For `sync` and `cp`, the settings that can delete or overwrite files are read on
 - `conflictResolution`
 - `noIgnore`
 
-If the source `.files` contains any of them, they are ignored and a warning naming the file is printed to stderr. This keeps a `.files` inside a folder you sync *from* (a download, a USB drive, a shared folder) from deleting or overwriting files in your destination. `compare` changes no files, so it reads every setting from both directories.
+If the source `.files` contains any of them, they are ignored and a warning naming the file is printed to stderr. This keeps a `.files` inside a folder you sync *from* (a download, a USB drive, a shared folder) from deleting or overwriting files in your destination. `compare` changes no files, so it reads these settings from both directories.
+
+Every command reads `imagePath` only from the destination/right `.files`. A folder that you copy from cannot choose where the files go.
 
 ### Format
 
-Simple `key = value` format, one per line. A comment starts with `#`, on its own line or after a value. If a key appears more than once, its last valid value wins. A value that is not valid for its key sets nothing, so a misspelled `dryRun = ture` after `dryRun = true` keeps the preview:
+Simple `key = value` format, one per line. A comment starts with `#`, on its own line or after a value. If a key appears more than once, its last valid value wins. A value that is not valid for its key sets nothing, so a misspelled `dryRun = ture` after `dryRun = true` keeps the preview. A wrong `imagePath` is different: it stops the command.
 
 ```
 # Fuzzy matching settings
@@ -176,6 +181,7 @@ deletions = false
 | `twoWay` | `true/false` | Enable two-way sync |
 | `conflictResolution` | `newest/left/right/skip` | Conflict resolution strategy |
 | `noIgnore` | `true/false` | Disable .filesignore loading |
+| `imagePath` | pattern | Where images go in the destination. See [Naming Photos by Their Tags](#naming-photos-by-their-tags) |
 
 Boolean values accept: `true`/`false`, `yes`/`no`, `1`/`0`.
 
@@ -193,6 +199,82 @@ files sync source dest --no-config
 ### Default Behavior
 
 Like `.filesignore`, the `.files` configuration file is automatically excluded from comparison and sync operations. It will not be copied to destination directories.
+
+## Naming Photos by Their Tags
+
+Cameras name photos `IMG_0001.JPG`, but each photo holds its date and its camera in tags. A pattern uses these tags to give each photo a folder and a name in the destination.
+
+This command shows what a pattern does, and copies nothing:
+
+```bash
+files cp /Volumes/CARD ~/Photos --image-path '{year}/{year}-{month}-{day}/{file}' --dry-run --verbose
+```
+
+```
+Copy (2)
+ + DCIM/IMG_0001.JPG -> 2026/2026-12-26/IMG_0001.JPG
+ + DCIM/IMG_0002.JPG -> 2026/2026-12-26/IMG_0002.JPG
+```
+
+If the names are right, run the command again without `--dry-run`. To use the pattern each time, put it in the `.files` of the destination:
+
+```
+imagePath = {year}/{year}-{month}-{day}/{file}
+```
+
+A pattern works in `cp`, `compare` and one-way `sync`. Files that are not images keep their paths.
+
+### Pattern Parts
+
+| Part | Meaning |
+|------|---------|
+| `{year}` | The value of one tag |
+| `{camera\|make}` | The first of these tags that has a value |
+| `{camera\|"Unknown"}` | The tag, or the text in quotes if the tag has no value |
+| `/` | The end of a folder name |
+| `\{` | The character `{`. Write `\}`, `\"`, `\#` and `\\` the same way |
+| Other text | Itself |
+
+A photo always keeps its extension, so a pattern does not name it.
+
+In a `.files`, a `#` without a `\` before it starts a comment. In a shell, put the pattern in single quotes.
+
+### Tags
+
+| Tag | Value |
+|-----|-------|
+| `year`, `month`, `day`, `hour`, `minute`, `second` | When the photo was taken, in the time of the camera |
+| `make`, `camera`, `lens` | The maker of the camera, its model, and the lens |
+| `file` | The name of the file, without its extension |
+| `modified_year`, `modified_month`, `modified_day` | When the file last changed, in UTC |
+
+Files reads the tags of JPEG, HEIC, AVIF, TIFF, PNG and WebP images. It uses the extension of a file to find its kind: `jpg`, `jpeg`, `jpe`, `heic`, `heif`, `hif`, `avif`, `tif`, `tiff`, `png` or `webp`.
+
+A tag never makes a folder or a hidden file. If a tag holds a character that a file name cannot hold, such as `/`, the name gets a `_` in its place.
+
+### Skipped Photos
+
+Files never guesses a name and never replaces a photo. It skips a photo and prints the reason in these cases:
+
+- A tag in the pattern has no value. Use `|` with a second tag or a text to give the photo a name.
+- The tags are damaged, or the content is not an image.
+- A different file has the new path, in the destination or from the same copy. Add `{hour}{minute}{second}` to the pattern to make the names different.
+- Another photo with the same content has the new path. One copy is enough.
+- A `.filesignore` pattern matches the new path.
+
+A skipped photo does not change the exit code of `cp` and `sync`.
+
+### The Second Run
+
+Files works out the new path of each photo on each run and looks for the photo there. A second `cp` copies only new photos, and `compare` finds no difference after a copy. If you change the pattern, the photos get new paths, and the next run copies them again.
+
+### Patterns with --deletions
+
+A mirror deletes each file in the destination that no source file maps to. If the new path of one photo is unknown, Files deletes nothing in that run and says so. The copy of that photo can be in the destination under a name that Files cannot work out.
+
+### Invalid Patterns
+
+A wrong pattern stops the command with exit code 2 before any file changes. The message names the place of the pattern and the problem. Two-way sync stops the same way, because a path does not lead back to the original name. To run once without the patterns in a `.files`, use `--no-patterns`.
 
 ## Terminal Status Reports
 
@@ -234,6 +316,8 @@ files <left-directory> <right-directory> [options]
 - `--verbose`, `-v` - Show detailed output with all file paths
 - `--format FORMAT` - Output format: `text` (default), `json`, `summary`
 - `--no-ignore` - Disable .filesignore pattern matching
+- `--image-path PATTERN` - Where images go in the destination, by their tags. See [Naming photos by their tags](#naming-photos-by-their-tags)
+- `--no-patterns` - Turn off the patterns in .files
 - `--no-config` - Disable .files configuration loading
 - `--help`, `-h` - Show help message
 - `--version` - Show version information
@@ -242,7 +326,7 @@ files <left-directory> <right-directory> [options]
 
 - `0` - Directories are identical
 - `1` - Differences found
-- `2` - Error occurred (invalid directory, access denied, etc.)
+- `2` - Error occurred (invalid directory, access denied, invalid pattern, etc.)
 
 ### Copy Command
 
@@ -264,6 +348,8 @@ This is a convenience command equivalent to `files sync --no-deletions` with one
 - `--verbose`, `-v` - Show detailed output with all operations
 - `--format FORMAT` - Output format: `text` (default), `json`, `summary`
 - `--no-ignore` - Disable .filesignore pattern matching
+- `--image-path PATTERN` - Where images go in the destination, by their tags. See [Naming photos by their tags](#naming-photos-by-their-tags)
+- `--no-patterns` - Turn off the patterns in .files
 - `--no-config` - Disable .files configuration loading
 
 #### Example
@@ -298,6 +384,8 @@ files sync <source-directory> <destination-directory> [options]
 - `--verbose`, `-v` - Show detailed output with all operations
 - `--format FORMAT` - Output format: `text` (default), `json`, `summary`
 - `--no-ignore` - Disable .filesignore pattern matching
+- `--image-path PATTERN` - Where images go in the destination, by their tags. See [Naming photos by their tags](#naming-photos-by-their-tags)
+- `--no-patterns` - Turn off the patterns in .files
 - `--no-config` - Disable .files configuration loading
 
 #### Sync Modes

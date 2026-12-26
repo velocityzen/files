@@ -9,30 +9,49 @@ struct NewPaths: Sendable {
     var skipped: [String: SkipReason] = [:]
 }
 
+/// Told how many files' tags are read, of how many: first none, then a group at a time, and
+/// last all. Not called if no file has a pattern.
+public typealias TagsReadHandler = @Sendable (_ read: Int, _ total: Int) -> Void
+
+/// The files whose tags are read between two calls of a `TagsReadHandler`, for each file read at
+/// once. The next group waits for the last file of this one, so a small group would cost time.
+private let filesPerReport = 16
+
 extension PathPatterns {
     /// Reads the tags of the files that have a pattern, up to `concurrentReads` files at once.
     /// The tags of other files are not read.
     @concurrent
     func newPaths(
         of files: Set<String>, in base: String, ignoring isIgnored: @Sendable (String) -> Bool,
-        concurrentReads: Int
+        concurrentReads: Int, onTagsRead: TagsReadHandler? = nil
     ) async -> NewPaths {
         let named = files.compactMap { path in pattern(for: path).map { (path, $0) } }
-        // Each result is kept beside its path, so one failure doesn't end the others
-        let results = await named.traverseAsync(concurrency: concurrentReads) {
-            path, pattern -> (path: String, newPath: Result<String, SkipReason>) in
-            (path, newPath(of: path, in: base, pattern))
-        }
-        .get()
-
         var found = NewPaths()
-        for (path, result) in results {
-            switch result {
-                case .success(let newPath) where isIgnored(newPath):
-                    found.skipped[path] = .ignoredPath(newPath)
-                case .success(let newPath): found.paths[path] = newPath
-                case .failure(let reason): found.skipped[path] = reason
+        guard !named.isEmpty else {
+            return found
+        }
+        onTagsRead?(0, named.count)
+        // Never more at once than there are files, so the size of a group can't overflow
+        let groupSize = min(max(1, concurrentReads), named.count) * filesPerReport
+        for start in stride(from: 0, to: named.count, by: groupSize) {
+            let end = min(start + groupSize, named.count)
+            // Each result is kept beside its path, so one failure doesn't end the others
+            let results = await Array(named[start..<end]).traverseAsync(
+                concurrency: concurrentReads
+            ) {
+                path, pattern -> (path: String, newPath: Result<String, SkipReason>) in
+                (path, newPath(of: path, in: base, pattern))
             }
+            .get()
+            for (path, result) in results {
+                switch result {
+                    case .success(let newPath) where isIgnored(newPath):
+                        found.skipped[path] = .ignoredPath(newPath)
+                    case .success(let newPath): found.paths[path] = newPath
+                    case .failure(let reason): found.skipped[path] = reason
+                }
+            }
+            onTagsRead?(end, named.count)
         }
         return found
     }

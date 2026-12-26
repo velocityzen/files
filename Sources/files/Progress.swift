@@ -69,7 +69,7 @@ struct ProgressPrinter {
     }
 
     private func line(_ operation: FileOperation, bytes: Int64) -> String {
-        " \(operation.type) \(operation.relativePath)" + size(bytes)
+        " \(operation.type) \(operation.pathDescription)" + size(bytes)
     }
 
     private func size(_ bytes: Int64) -> String {
@@ -86,18 +86,19 @@ struct ProgressPrinter {
 
         let head = " \(operation.type) …"
         let tail = size(bytes)
+        let path = operation.pathDescription
         var room = width - 1 - columns(head) - columns(tail)
-        var start = operation.relativePath.endIndex
-        while start > operation.relativePath.startIndex {
-            let previous = operation.relativePath.index(before: start)
-            room -= columns(String(operation.relativePath[previous]))
+        var start = path.endIndex
+        while start > path.startIndex {
+            let previous = path.index(before: start)
+            room -= columns(String(path[previous]))
             if room < 0 {
                 break
             }
             start = previous
         }
 
-        return head + operation.relativePath[start...] + tail
+        return head + path[start...] + tail
     }
 }
 
