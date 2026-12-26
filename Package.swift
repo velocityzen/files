@@ -95,6 +95,9 @@ let package = Package(
             name: "FilesTests",
             dependencies: [
                 "FilesKit",
+                "ImageTags",
+                "MusicTags",
+                "VideoTags",
                 "files",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "FP", package: "fp-swift"),

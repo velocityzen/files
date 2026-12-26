@@ -512,7 +512,7 @@ struct CueTrackPlanProperties {
                 }
                 let title =
                     track.title.flatMap { Self.isBlankOrDots($0) ? nil : $0 } ?? "Track \(number)"
-                let stem = TrackFileName.sanitized(
+                let stem = FileName.sanitized(
                     ([number] + [performer].compactMap { $0 } + [title]).joined(separator: " - "))
                 let output = Self.outputExtension(layout.created[track.file])
                 #expect(

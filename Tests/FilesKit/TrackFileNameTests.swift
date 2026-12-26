@@ -8,12 +8,12 @@ import Testing
 struct TrackFileNameTests {
     @Test("File names lose reserved characters, edge dots and excess length")
     func sanitizing() {
-        #expect(TrackFileName.sanitized("a/b\\c:d*e?f\"g<h>i|j") == "a_b_c_d_e_f_g_h_i_j")
-        #expect(TrackFileName.sanitized("tab\there") == "tab_here")
-        #expect(TrackFileName.sanitized("  Ends with dots... ") == "Ends with dots")
-        #expect(TrackFileName.sanitized("...") == "_")
+        #expect(FileName.sanitized("a/b\\c:d*e?f\"g<h>i|j") == "a_b_c_d_e_f_g_h_i_j")
+        #expect(FileName.sanitized("tab\there") == "tab_here")
+        #expect(FileName.sanitized("  Ends with dots... ") == "Ends with dots")
+        #expect(FileName.sanitized("...") == "_")
 
-        let long = TrackFileName.sanitized(String(repeating: "й", count: 200))
+        let long = FileName.sanitized(String(repeating: "й", count: 200))
         #expect(long.utf8.count <= 240)
         #expect(long.allSatisfy { $0 == "й" })
     }
@@ -82,7 +82,7 @@ struct TrackFileNameProperties {
         ]) { tc in
             let title = try tc.draw(Self.title, named: "title")
             let maxBytes = try tc.draw(Self.maxBytes, named: "maxBytes")
-            let name = TrackFileName.sanitized(title, maxBytes: maxBytes)
+            let name = FileName.sanitized(title, maxBytes: maxBytes)
             let unsafe = name.unicodeScalars.filter { scalar in
                 Self.reserved.contains(scalar)
                     || [.control, .format].contains(scalar.properties.generalCategory)
@@ -111,7 +111,7 @@ struct TrackFileNameProperties {
         ) { tc in
             let title = try tc.draw(Self.title, named: "title")
             let maxBytes = try tc.draw(Self.maxBytes, named: "maxBytes")
-            let name = TrackFileName.sanitized(title, maxBytes: maxBytes)
+            let name = FileName.sanitized(title, maxBytes: maxBytes)
 
             #expect(!name.isEmpty)
             #expect(
@@ -134,8 +134,8 @@ struct TrackFileNameProperties {
         try property(examples: [["title": ": .", "maxBytes": 240]]) { tc in
             let title = try tc.draw(Self.title, named: "title")
             let maxBytes = try tc.draw(Self.maxBytes, named: "maxBytes")
-            let once = TrackFileName.sanitized(title, maxBytes: maxBytes)
-            #expect(TrackFileName.sanitized(once, maxBytes: maxBytes) == once)
+            let once = FileName.sanitized(title, maxBytes: maxBytes)
+            #expect(FileName.sanitized(once, maxBytes: maxBytes) == once)
         }
     }
 
@@ -166,7 +166,7 @@ struct TrackFileNameProperties {
             let room = try tc.draw(
                 .oneOf(.just(0), .element(of: [1, 2, 3]), .int(in: 0...300)), named: "room")
             let maxBytes = title.utf8.count + room
-            #expect(TrackFileName.sanitized(title, maxBytes: maxBytes) == title)
+            #expect(FileName.sanitized(title, maxBytes: maxBytes) == title)
             if room == 0 { try tc.event("at the limit") }
         }
     }
