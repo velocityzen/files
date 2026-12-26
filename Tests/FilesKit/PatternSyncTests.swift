@@ -386,7 +386,9 @@ struct PatternSyncProperties {
     /// changes a file that is at a pattern's path, whatever it holds. Every photo that was not
     /// skipped is then on the right at its new path, a compare finds only the files whose
     /// names were taken, and a second run copies nothing. A mirror deletes nothing if a new
-    /// path is unknown, and otherwise leaves only files that some left file maps to.
+    /// path is unknown, and otherwise leaves only files that some left file maps to. Files
+    /// without a pattern settle in one run only if names have to match exactly: a copy can give
+    /// a file that was paired by a similar name another partner in the next run.
     @Test(.hegel(testCases: 600))
     func syncIsSafeAndSettles() async throws {
         try await property(
@@ -445,10 +447,15 @@ struct PatternSyncProperties {
                 let again = await sides.sync(
                     patterns, deletions: deletions, dryRun: true, matchPrecision: precision)
                 #expect(again.failed == 0)
-                #expect(again.operations.allSatisfy { $0.type == .skip })
+                let settles = { (hasPattern: Bool) in hasPattern || precision == 1 }
+                #expect(
+                    again.operations.allSatisfy {
+                        $0.type == .skip || !settles($0.newPath != nil)
+                    })
                 let diff = try await sides.compare(patterns, .none, matchPrecision: precision)
                 #expect(diff.onlyInLeft.isEmpty)
-                #expect(diff.modified.allSatisfy { diff.newPaths[$0] != nil })
+                #expect(
+                    diff.modified.allSatisfy { diff.newPaths[$0] != nil || !settles(false) })
 
                 for operation in results.operations {
                     if operation.type == .copy, operation.newPath != nil { try tc.event("copied") }
