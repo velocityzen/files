@@ -1041,7 +1041,7 @@ private func folderAndName(of path: String) -> (
 }
 
 /// The FNV-1a hash of some bytes
-private func byteHash(_ bytes: some Sequence<UInt8>) -> UInt64 {
+func byteHash(_ bytes: some Sequence<UInt8>) -> UInt64 {
     var hash: UInt64 = 0xcbf2_9ce4_8422_2325
     for byte in bytes {
         hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3
@@ -1145,7 +1145,7 @@ private func otherItems(among paths: Set<String>, in base: String) -> Set<String
 
 /// What a scan found: the files, and the items that are neither files nor folders, such as
 /// symbolic links and named pipes, which are left out of the comparison
-private struct Scan {
+struct Scan {
     var files = Set<String>()
     var skipped = Set<String>()
     /// Why a folder in `skipped` can't be listed. Such a folder is not an empty one: a mirror
@@ -1172,7 +1172,7 @@ private struct Scan {
 
 extension DirectoryDifference {
     /// The right files that are paired with a left one
-    fileprivate var rightFiles: [String] {
+    var rightFiles: [String] {
         common.union(modified).map(rightPath(for:))
     }
 }
@@ -1334,7 +1334,7 @@ private let scannedKeys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileK
 
 /// Scans a directory and returns relative paths of all files
 @concurrent
-private func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
+func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
     async throws -> Scan
 {
     let baseURL = URL(fileURLWithPath: path)

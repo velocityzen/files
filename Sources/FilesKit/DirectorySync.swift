@@ -35,6 +35,9 @@ public struct FileOperation: Sendable, Equatable, Hashable {
     public internal(set) var reason: String? = nil
     /// The path in the destination that a pattern gives the file, if one does
     public internal(set) var newPath: String? = nil
+    /// The path of a file in the destination that has the same content already, for a copy to a
+    /// new path. The copy gives the destination this content twice. Only a dry run looks for it.
+    public internal(set) var existingPath: String? = nil
     /// Whether an update writes over the file it compared. A one-way update of a fuzzy pair
     /// writes the left's file by the left's name, next to the right's file, so like a copy it
     /// never replaces what is there, such as a file a pattern ignores.
@@ -205,6 +208,11 @@ public func directorySync(
             with: DirectorySyncError.nestedDirectories(inner, outer))
     }
 
+    let ignore =
+        if let ignore { ignore } else {
+            await Ignore.load(leftPath: leftPath, rightPath: rightPath)
+        }
+
     let diffResult = await directoryDifference(
         left: leftPath,
         right: rightPath,
@@ -296,7 +304,32 @@ public func directorySync(
     }
 
     if dryRun {
-        return .flush(operations: operations)
+        let isNamed = { (operation: FileOperation) in
+            operation.type == .copy && operation.newPath != nil
+        }
+        let named = operations.filter(isNamed).map(\.relativePath)
+        guard !named.isEmpty else {
+            return .flush(operations: operations)
+        }
+        let rightOnly = await diff.rightOnlySizes(
+            in: rightBase, knowsAll: rightMode == .all, recursive: recursive, ignore: ignore)
+        switch rightOnly {
+            case .success(let sizes):
+                let copies = await existingCopies(
+                    of: named, in: leftBase, among: sizes, in: rightBase,
+                    concurrentReads: max(1, concurrentReads))
+                for index in operations.indices where isNamed(operations[index]) {
+                    operations[index].existingPath = copies[operations[index].relativePath]
+                }
+                return .flush(operations: operations)
+            case .failure(let diffError):
+                let error = DirectorySyncError.from(error: diffError)
+                return .fastFail(
+                    on: FileOperation.compareOperation(
+                        leftPath: leftPath, rightPath: rightPath,
+                        error: error.localizedDescription),
+                    with: error)
+        }
     }
 
     return executeFileOperationsStream(operations)

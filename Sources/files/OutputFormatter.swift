@@ -129,6 +129,12 @@ enum OutputFormatter {
             }
         }
 
+        let existing = operations.count { $0.existingPath != nil }
+        if existing > 0 {
+            print(
+                "⚠ Already in the destination under another name: \(existing) of the files to copy")
+        }
+
         if !dryRun {
             // A skipped file is not a success
             print(
@@ -168,7 +174,8 @@ enum OutputFormatter {
     }
 
     static func printOperation(_ operation: FileOperation) {
-        print(" \(operation.type) \(operation.pathDescription)")
+        let existing = operation.existingPath.map { " (the destination has it as \($0))" }
+        print(" \(operation.type) \(operation.pathDescription)\(existing ?? "")")
     }
 
     private static func printJSONFormat(results: [OperationResult]) {
@@ -181,6 +188,7 @@ enum OutputFormatter {
             ]
             entry["reason"] = op.reason
             entry["newPath"] = op.newPath
+            entry["existingPath"] = op.existingPath
             return entry
         }
 
@@ -223,8 +231,14 @@ enum OutputFormatter {
         if !dryRun {
             print("Succeeded: \(results.succeeded)")
             print("Failed: \(results.failed)")
-        } else if results.failed > 0 {
-            print("Failed: \(results.failed)")
+        } else {
+            let existing = operations.count { $0.existingPath != nil }
+            if existing > 0 {
+                print("Already there under another name: \(existing)")
+            }
+            if results.failed > 0 {
+                print("Failed: \(results.failed)")
+            }
         }
     }
 

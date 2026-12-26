@@ -344,6 +344,16 @@ Files works out the new path of each file on each run and looks for the file the
 
 New files can change the paths of an album too. If you add the first file of a second disc, `{disc:gt(1)-}` puts the disc number in the name of every file of that album. The next run copies the album under the new names. The old copies stay until you delete them or use `--deletions`.
 
+If you change a pattern, look at a dry run first. It shows the files that the destination already has under another name:
+
+```
+ + DCIM/IMG_0001.JPG -> 2026/03/IMG_0001.JPG (the destination has it as 2026/IMG_0001.JPG)
+
+⚠ Already in the destination under another name: 1 of the files to copy
+```
+
+A copy gives the destination these files twice. With `--deletions`, the file with the old name is deleted in the same run. To find these files, a dry run with a pattern lists the whole destination and reads the files of the same size. This takes longer on a network volume.
+
 ### Patterns with --deletions
 
 A mirror deletes each file in the destination that no source file maps to. If the new path of one file is unknown, Files deletes nothing in that run and says so. The copy of that file can be in the destination under a name that Files cannot work out. This is also the case for the files in a source folder that cannot be listed. To leave such a folder out, for example `.Trashes` on a memory card, add it to a `.filesignore`.
@@ -430,7 +440,7 @@ This is a convenience command equivalent to `files sync --no-deletions` with one
 - `--match-precision THRESHOLD` - Fuzzy filename matching threshold from 0.0 to 1.0 (default: 1.0 for exact matching)
 - `--size-tolerance TOLERANCE` - File size difference tolerance for fuzzy matches from 0.0 to 1.0 (default: 0.0 for exact comparison)
 - `--concurrent-reads N` - How many files to read and compare at once, at least 1 (default: 4). Raise it for network volumes; see [Comparing on network volumes](#comparing-on-network-volumes)
-- `--dry-run` - List the changes, with the new path of each file, and apply none. `--no-verbose` leaves out the list and shows only the counts
+- `--dry-run` - List the changes, with the new path of each file, and apply none. With a pattern, it also shows the files that the destination already has under another name. `--no-verbose` leaves out the list and shows only the counts
 - `--verbose`, `-v` - Show detailed output with all operations
 - `--format FORMAT` - Output format: `text` (default), `json`, `summary`
 - `--no-ignore` - Disable .filesignore pattern matching
@@ -468,7 +478,7 @@ files sync <source-directory> <destination-directory> [options]
 - `--match-precision THRESHOLD` - Fuzzy filename matching threshold from 0.0 to 1.0 (default: 1.0 for exact matching). Lower values enable matching files with similar names using Levenshtein distance
 - `--size-tolerance TOLERANCE` - File size difference tolerance for fuzzy matches from 0.0 to 1.0 (default: 0.0 for exact comparison)
 - `--concurrent-reads N` - How many files to read and compare at once, at least 1 (default: 4). Raise it for network volumes; see [Comparing on network volumes](#comparing-on-network-volumes)
-- `--dry-run` - List the changes, with the new path of each file, and apply none. `--no-verbose` leaves out the list and shows only the counts
+- `--dry-run` - List the changes, with the new path of each file, and apply none. With a pattern, it also shows the files that the destination already has under another name. `--no-verbose` leaves out the list and shows only the counts
 - `--verbose`, `-v` - Show detailed output with all operations
 - `--format FORMAT` - Output format: `text` (default), `json`, `summary`
 - `--no-ignore` - Disable .filesignore pattern matching
