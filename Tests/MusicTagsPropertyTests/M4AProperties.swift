@@ -20,8 +20,14 @@ struct M4AProperties {
         let number = MusicTags([value])
         switch value.field {
             case .track:
-                return MovieFile.item("trkn", type: 0, big(number.track ?? 0, 4) + big(12, 4))
-            case .disc: return MovieFile.item("disk", type: 0, big(number.disc ?? 0, 4) + [0, 2])
+                return MovieFile.item(
+                    "trkn", type: 0,
+                    big(number.track ?? 0, 4) + big(number.trackTotal ?? 0, 2)
+                        + [0, 0])
+            case .disc:
+                // Some programs leave the count out
+                let count = number.discTotal.map { big($0, 2) } ?? []
+                return MovieFile.item("disk", type: 0, big(number.disc ?? 0, 4) + count)
             default:
                 let name = names[value.field] ?? ""
                 let isUTF16 = try tc.draw(.bool(probability: 0.2), named: "is UTF-16")

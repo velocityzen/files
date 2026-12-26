@@ -7,7 +7,9 @@ enum VorbisComments {
     static let names = TagNames(
         title: ["TITLE"], artist: ["ARTIST"], album: ["ALBUM"],
         albumArtist: ["ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST"],
-        track: ["TRACKNUMBER", "TRACK"], disc: ["DISCNUMBER", "DISC"], date: ["DATE", "YEAR"],
+        track: ["TRACKNUMBER", "TRACK"], trackTotal: ["TRACKTOTAL", "TOTALTRACKS"],
+        disc: ["DISCNUMBER", "DISC"], discTotal: ["DISCTOTAL", "TOTALDISCS"],
+        date: ["DATE", "YEAR"],
         genre: ["GENRE"], composer: ["COMPOSER"])
     private static let wanted = names.all
 

@@ -15,12 +15,18 @@ struct MusicSampleTests {
         let number = { (names: [String]) in
             first(names).flatMap { Int($0.prefix { $0.isNumber }) }
         }
+        // `3/12`, or `3 of 12` for M4A
+        let total = { (names: [String]) in
+            first(names).flatMap { $0.contains { !$0.isNumber } ? $0 : nil }
+                .flatMap { $0.split { !$0.isNumber }.last }.flatMap { Int($0) }
+        }
+        let disc = ["PartOfSet", "DiscNumber", "Discnumber", "Disc", "DiskNumber"]
         return MusicTags(
             title: first(["Title"]), artist: first(["Artist", "Author"]),
             album: first(["Album", "AlbumTitle", "Product"]),
             albumArtist: first(["AlbumArtist", "Albumartist", "Band"]),
-            track: number(["Track", "TrackNumber"]),
-            disc: number(["PartOfSet", "DiscNumber", "Discnumber", "Disc", "DiskNumber"]),
+            track: number(["Track", "TrackNumber"]), trackTotal: total(["Track", "TrackNumber"]),
+            disc: number(disc), discTotal: total(disc),
             year: number(["Year", "RecordingTime", "DateCreated", "ContentCreateDate", "Date"]),
             genre: first(["Genre"]), composer: first(["Composer"]))
     }
@@ -31,6 +37,7 @@ struct MusicSampleTests {
         if sample.file == "tagged/music/RIFF.wav" {
             // The chunk that ffmpeg writes the track to, which ExifTool doesn't read
             expected.track = 3
+            expected.trackTotal = 12
         }
         if sample.file == "tagged/music/ASF.wma" {
             // ffmpeg writes the date under a name that ExifTool doesn't know

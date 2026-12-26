@@ -13,7 +13,9 @@ struct VorbisProperties {
     private static let names: [Value.Field: [String]] = [
         .title: ["TITLE"], .artist: ["ARTIST"], .album: ["ALBUM"],
         .albumArtist: ["ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST"],
-        .track: ["TRACKNUMBER", "TRACK"], .disc: ["DISCNUMBER", "DISC"], .year: ["DATE", "YEAR"],
+        .track: ["TRACKNUMBER", "TRACK"], .trackTotal: ["TRACKTOTAL", "TOTALTRACKS"],
+        .disc: ["DISCNUMBER", "DISC"], .discTotal: ["DISCTOTAL", "TOTALDISCS"],
+        .year: ["DATE", "YEAR"],
         .genre: ["GENRE"], .composer: ["COMPOSER"],
     ]
 
@@ -41,7 +43,7 @@ struct VorbisProperties {
     @Test(.hegel(testCases: 1_000))
     func flacReadsBack() throws {
         try property(reaching: ["many values", "blocks before"]) { tc in
-            let values = try tc.draw(Value.list, named: "values")
+            let values = try tc.draw(Value.listWithTotals, named: "values")
             let others = Gen<[(type: UInt8, content: [UInt8])]>.array(
                 of: Hegel.zip(Gen<UInt8>.element(of: [1, 2, 3, 6]), anyBytes).map { ($0, $1) },
                 count: 0...3)
@@ -59,7 +61,7 @@ struct VorbisProperties {
     @Test(.hegel(testCases: 2_000))
     func oggReadsBack() throws {
         try property(reaching: ["vorbis", "opus", "flac", "over pages", "another stream"]) { tc in
-            let values = try tc.draw(Value.list, named: "values")
+            let values = try tc.draw(Value.listWithTotals, named: "values")
             let file = OggFile(
                 codec: try tc.draw(.element(of: OggFile.Codec.allCases), named: "codec"),
                 comments: try Self.block(values, tc),

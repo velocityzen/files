@@ -8,7 +8,9 @@ enum APE {
     static let names = TagNames(
         title: ["TITLE"], artist: ["ARTIST"], album: ["ALBUM"],
         albumArtist: ["ALBUM ARTIST", "ALBUMARTIST", "ALBUM_ARTIST"],
-        track: ["TRACK", "TRACKNUMBER"], disc: ["DISC", "DISCNUMBER"], date: ["DATE", "YEAR"],
+        track: ["TRACK", "TRACKNUMBER"], trackTotal: ["TRACKTOTAL", "TOTALTRACKS"],
+        disc: ["DISC", "DISCNUMBER"], discTotal: ["DISCTOTAL", "TOTALDISCS"],
+        date: ["DATE", "YEAR"],
         genre: ["GENRE"], composer: ["COMPOSER"])
     private static let wanted = names.all
 

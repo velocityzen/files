@@ -20,8 +20,12 @@ struct TagNames: Sendable {
     var artist: [String]
     var album: [String]
     var albumArtist: [String]
+    /// The number of the track. The count of all tracks can follow it, as in `3/12`.
     var track: [String]
+    /// The count of all tracks, where it has a name of its own
+    var trackTotal: [String] = []
     var disc: [String]
+    var discTotal: [String] = []
     /// Of the recording, or else of the release
     var date: [String]
     var genre: [String]
@@ -29,6 +33,8 @@ struct TagNames: Sendable {
 
     /// Every name, to know which of a file's tags to read
     var all: Set<String> {
-        Set(title + artist + album + albumArtist + track + disc + date + genre + composer)
+        Set(
+            title + artist + album + albumArtist + track + trackTotal + disc + discTotal + date
+                + genre + composer)
     }
 }

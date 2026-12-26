@@ -8,22 +8,28 @@ public struct MusicTags: Sendable, Equatable {
     public var album: String?
     public var albumArtist: String?
     public var track: Int?
+    /// How many tracks the disc has: 12 of `3/12`
+    public var trackTotal: Int?
     public var disc: Int?
+    /// How many discs the album has
+    public var discTotal: Int?
     public var year: Int?
     public var genre: String?
     public var composer: String?
 
     public init(
         title: String? = nil, artist: String? = nil, album: String? = nil,
-        albumArtist: String? = nil, track: Int? = nil, disc: Int? = nil, year: Int? = nil,
-        genre: String? = nil, composer: String? = nil
+        albumArtist: String? = nil, track: Int? = nil, trackTotal: Int? = nil, disc: Int? = nil,
+        discTotal: Int? = nil, year: Int? = nil, genre: String? = nil, composer: String? = nil
     ) {
         self.title = title
         self.artist = artist
         self.album = album
         self.albumArtist = albumArtist
         self.track = track
+        self.trackTotal = trackTotal
         self.disc = disc
+        self.discTotal = discTotal
         self.year = year
         self.genre = genre
         self.composer = composer

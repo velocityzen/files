@@ -23,7 +23,7 @@ enum M4A {
         let text: String? =
             switch value.name {
                 // After two bytes that are not used. The count of tracks or discs follows.
-                case "trkn", "disk": number(2).map(String.init)
+                case "trkn", "disk": number(2).map { "\($0)/\(number(4) ?? 0)" }
                 // The numbers of ID3v1, which start at zero, plus one
                 case "gnre": number(0).flatMap { ID3Genre.name(at: $0 - 1) }
                 default: value.text

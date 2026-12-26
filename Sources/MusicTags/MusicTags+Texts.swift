@@ -13,7 +13,11 @@ extension MusicTags {
             album: found(names.album).first,
             albumArtist: found(names.albumArtist).first,
             track: found(names.track).compactMap(Self.number).first,
+            trackTotal: found(names.track).compactMap(Self.total).first
+                ?? found(names.trackTotal).compactMap(Self.number).first,
             disc: found(names.disc).compactMap(Self.number).first,
+            discTotal: found(names.disc).compactMap(Self.total).first
+                ?? found(names.discTotal).compactMap(Self.number).first,
             year: found(names.date).compactMap(Self.year).first,
             genre: found(names.genre).first,
             composer: found(names.composer).first
@@ -23,6 +27,13 @@ extension MusicTags {
     /// `3` of `3/12` or `03`. Programs write a zero for no number.
     private static func number(_ text: String) -> Int? {
         Int(text.prefix(while: \.isASCIIDigit)).flatMap(Self.positive)
+    }
+
+    /// `12` of `3/12`
+    private static func total(_ text: String) -> Int? {
+        text.firstIndex(of: "/").flatMap { slash in
+            number(String(text[slash...].dropFirst().drop { $0 == " " }))
+        }
     }
 
     /// The first four digits in a row: `2005` of `2005-08-08`, `20050808` and `08/08/2005`

@@ -53,7 +53,9 @@ struct APEProperties {
     private static let names: [Value.Field: [String]] = [
         .title: ["Title"], .artist: ["Artist"], .album: ["Album"],
         .albumArtist: ["Album Artist", "AlbumArtist", "album_artist"],
-        .track: ["Track", "TRACKNUMBER"], .disc: ["Disc", "DiscNumber"], .year: ["Year", "date"],
+        .track: ["Track", "TRACKNUMBER"], .trackTotal: ["TrackTotal", "TOTALTRACKS"],
+        .disc: ["Disc", "DiscNumber"], .discTotal: ["DISCTOTAL", "TotalDiscs"],
+        .year: ["Year", "date"],
         .genre: ["GENRE"], .composer: ["composer"],
     ]
 
@@ -74,7 +76,7 @@ struct APEProperties {
         try property(
             reaching: ["APE", "WavPack", "ID3v1 after it", "only ID3v1", "as long as ID3v1"]
         ) { tc in
-            let values = try tc.draw(Value.list, named: "values")
+            let values = try tc.draw(Value.listWithTotals, named: "values")
             var tag = APETag(
                 items: try values.flatMap { try Self.items($0, tc) },
                 hasHeader: try tc.draw(.bool(), named: "has header"))
