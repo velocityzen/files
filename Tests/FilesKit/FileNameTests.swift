@@ -45,8 +45,8 @@ struct FileNameProperties {
             // For macOS, `...a` has no extension, and `....a` has one
             if !name.unicodeScalars.starts(with: "...".unicodeScalars) {
                 let bridged = name as NSString
-                #expect((parts.pathExtension ?? "") == bridged.pathExtension)
-                #expect(parts.stem == bridged.deletingPathExtension)
+                #expect(String(parts.pathExtension ?? "") == bridged.pathExtension)
+                #expect(String(parts.stem) == bridged.deletingPathExtension)
             }
             #endif
             try tc.event(parts.pathExtension == nil ? "none" : "extension")
