@@ -179,21 +179,60 @@ struct SettingErrorTests {
 
 @Suite("Misspelled settings", .hegel)
 struct MisspelledSettingProperties {
+    private static let keys = ConfigKey.allCases.map(\.rawValue)
+
     /// One change to a key leads back to it
-    @Test(.hegel(testCases: 1_000))
+    @Test(.hegel(testCases: 2_000))
     func oneChangeIsFound() throws {
-        try property { tc in
-            let key = try tc.draw(.element(of: ConfigKey.allCases.map(\.rawValue)), named: "key")
+        try property(reaching: ["left out", "added", "changed", "swapped", "other case"]) { tc in
+            let key = try tc.draw(.element(of: Self.keys), named: "key")
             var characters = Array(key)
             let index = try tc.draw(.int(in: 0...characters.count - 1), named: "index")
-            switch try tc.draw(.int(in: 0...4), named: "change") {
-                case 0: characters.remove(at: index)
-                case 1: characters.insert("x", at: index)
-                case 2: characters[index] = "_"
-                case 3: characters.swapAt(index, max(0, index - 1))
+            let other = try tc.draw(
+                .character(
+                    of: .characters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-0")),
+                named: "other")
+            let change = try tc.draw(
+                .element(of: ["left out", "added", "changed", "swapped", "other case"]),
+                named: "change")
+            switch change {
+                case "left out": characters.remove(at: index)
+                case "added": characters.insert(other, at: index)
+                case "changed": characters[index] = other
+                case "swapped": characters.swapAt(index, index == 0 ? 1 : index - 1)
                 default: characters = Array(key.uppercased())
             }
-            #expect(String(characters).misspelled(oneOf: ConfigKey.allCases.map(\.rawValue)) == key)
+            #expect(String(characters).misspelled(oneOf: Self.keys) == key)
+            try tc.event(change)
         }
+    }
+
+    /// A word gets a suggestion if it is two changes or fewer from a name, or one change in a
+    /// word of fewer than six characters, and no suggestion if it is further from all names.
+    /// No name has a digit, so each digit in the word is one change from every name.
+    @Test(.hegel(testCases: 2_000), arguments: MediaKind.allCases.map(tags))
+    func onlyAFewChangesAreFound(tags: [String]) throws {
+        let names = tags + Self.keys
+        try property(reaching: ["found", "too far", "too far for a short word"]) { tc in
+            var characters = Array(try tc.draw(.element(of: names), named: "name"))
+            for _ in 0..<(try tc.draw(.int(in: 0...5), named: "changes")) {
+                let digit = try tc.draw(.character(of: .characters("0123456789")), named: "digit")
+                let index = try tc.draw(.int(in: 0...characters.count - 1), named: "index")
+                if try tc.draw(.bool(), named: "is added") {
+                    characters.insert(digit, at: index)
+                } else {
+                    characters[index] = digit
+                }
+            }
+            let changes = characters.count(where: \.isNumber)
+            let isNear = changes <= (characters.count < 6 ? 1 : 2)
+            #expect((String(characters).misspelled(oneOf: names) != nil) == isNear)
+            try tc.event(isNear ? "found" : "too far")
+            if changes == 2, !isNear { try tc.event("too far for a short word") }
+        }
+    }
+
+    private static func tags(of kind: MediaKind) -> [String] {
+        PathTag.tags(of: kind).map(\.rawValue)
     }
 }

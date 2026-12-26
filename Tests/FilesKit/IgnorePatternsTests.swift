@@ -545,31 +545,35 @@ struct IgnoreProperties {
     @Test(.hegel(testCases: 300))
     func loadingAppliesEachFileInOrder() async throws {
         try await property(reaching: [
-            "both files", "byte order mark", "ignored", "skipped a file", "order decided",
+            "every file", "byte order mark", "ignored", "skipped a file",
+            "order of the sides decided", "order of home and left decided",
         ]) { tc in
             let left = try tc.draw(Self.ignoreFile, named: "left")
-            // Sometimes the right turns each of the left's lines around, so which file comes
-            // first decides
+            // Sometimes another file turns each of the left's lines around, so which file comes
+            // first decides. The right decides last, so home counts only if the right says
+            // nothing.
+            let turned = Gen.just(Self.turnedAround(left))
+            let home = try tc.draw(.oneOf(Self.ignoreFile, turned), named: "home")
             let right = try tc.draw(
-                .oneOf(Self.ignoreFile, .just(Self.turnedAround(left))), named: "right")
+                .oneOf(Self.ignoreFile, turned, .just(.absent)), named: "right")
             let paths = try tc.draw(
                 .array(
                     of: .oneOf(Self.path, .element(of: ["a", "b", "a/b", "b/a", "ab", "a."])),
                     count: 1...6),
                 named: "paths")
             let isDirectory = try tc.draw(.bool(), named: "isDirectory")
+            let homeDirectory = try TestHelpers.createTestDirectory(files: [:])
             let leftDirectory = try TestHelpers.createTestDirectory(files: [:])
             let rightDirectory = try TestHelpers.createTestDirectory(files: [:])
             defer {
+                try? TestHelpers.cleanupTestDirectory(homeDirectory)
                 try? TestHelpers.cleanupTestDirectory(leftDirectory)
                 try? TestHelpers.cleanupTestDirectory(rightDirectory)
             }
             var loaded: [String] = []
-            let home = URL.homeDirectory.appending(path: ".filesignore").path(percentEncoded: false)
-            let homeLines = (try? String(contentsOfFile: home, encoding: .utf8))?.components(
-                separatedBy: .newlines)
-            if homeLines != nil { loaded.append(home) }
-            for (file, directory) in [(left, leftDirectory), (right, rightDirectory)] {
+            for (file, directory) in [
+                (home, homeDirectory), (left, leftDirectory), (right, rightDirectory),
+            ] {
                 let url = URL(fileURLWithPath: directory.path(percentEncoded: false))
                     .appendingPathComponent(".filesignore")
                 switch file {
@@ -588,9 +592,13 @@ struct IgnoreProperties {
 
             let ignore = await Ignore.load(
                 leftPath: leftDirectory.path(percentEncoded: false),
-                rightPath: rightDirectory.path(percentEncoded: false))
-            let expected = Ignore(patterns: (homeLines ?? []) + left.lines + right.lines)
-            let reordered = Ignore(patterns: (homeLines ?? []) + right.lines + left.lines)
+                rightPath: rightDirectory.path(percentEncoded: false), home: homeDirectory)
+            let expected = Ignore(patterns: home.lines + left.lines + right.lines)
+            let reordered = [
+                Ignore(patterns: home.lines + right.lines + left.lines),
+                Ignore(patterns: left.lines + home.lines + right.lines),
+            ]
+            let events = ["order of the sides decided", "order of home and left decided"]
 
             for path in paths {
                 #expect(
@@ -598,15 +606,18 @@ struct IgnoreProperties {
                         == expected.shouldIgnore(path, isDirectory: isDirectory),
                     "\(path.debugDescription)")
                 if expected.shouldIgnore(path, isDirectory: isDirectory) { try tc.event("ignored") }
-                if expected.shouldIgnore(path, isDirectory: isDirectory)
-                    != reordered.shouldIgnore(path, isDirectory: isDirectory)
+                for (other, event) in zip(reordered, events)
+                where expected.shouldIgnore(path, isDirectory: isDirectory)
+                    != other.shouldIgnore(path, isDirectory: isDirectory)
                 {
-                    try tc.event("order decided")
+                    try tc.event(event)
                 }
             }
             #expect(ignore.loadedFiles == loaded)
-            if case .text = left, case .text = right { try tc.event("both files") }
-            for file in [left, right] {
+            if case .text = home, case .text = left, case .text = right {
+                try tc.event("every file")
+            }
+            for file in [home, left, right] {
                 if case .text(_, _, true) = file { try tc.event("byte order mark") }
                 if case .unreadable = file { try tc.event("skipped a file") }
             }

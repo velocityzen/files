@@ -11,12 +11,6 @@ import Testing
 
 @Suite("Matroska properties", .hegel)
 struct MatroskaProperties {
-    private static let text: Gen<String?> = .optional(.element(of: ["Título", "日本", "a", ""]))
-
-    private static func nonEmpty(_ text: String?) -> String? {
-        text?.isEmpty == true ? nil : text
-    }
-
     /// The tags read back from any file: with levels or with the names that ffmpeg has, before
     /// the video or after it, and with lengths that nobody wrote.
     @Test(.hegel(testCases: 2_000))
@@ -28,9 +22,9 @@ struct MatroskaProperties {
             ]
         ) { tc in
             let file = try tc.draw(MatroskaFile.any, named: "file")
-            let title = try tc.draw(Self.text, named: "title")
-            let tagTitle = try tc.draw(Self.text, named: "title of a tag")
-            let show = try tc.draw(Self.text, named: "show")
+            let title = try tc.draw(WrittenText.any, named: "title")
+            let tagTitle = try tc.draw(WrittenText.any, named: "title of a tag")
+            let show = try tc.draw(WrittenText.any, named: "show")
             let number = Gen<Int?>.optional(.int(in: 0...300))
             let season = try tc.draw(number, named: "season")
             let episode = try tc.draw(number, named: "episode")
@@ -62,8 +56,8 @@ struct MatroskaProperties {
                 + (tagTitle.map { MatroskaFile.tag(level: 50, [("TITLE", $0)]) } ?? [])
 
             let expected = VideoTags(
-                title: Self.nonEmpty(title) ?? Self.nonEmpty(tagTitle),
-                show: Self.nonEmpty(show), season: season, episode: episode,
+                title: WrittenText.read(title) ?? WrittenText.read(tagTitle),
+                show: WrittenText.read(show), season: season, episode: episode,
                 captured: seconds.flatMap {
                     CaptureDate(secondsSince1970: $0 + 978_307_200)
                 })
@@ -74,7 +68,7 @@ struct MatroskaProperties {
             try tc.event("\(file.tagsPlace)")
             try tc.event(hasLevels ? "levels" : "names of ffmpeg")
             if file.hasUnknownSizes { try tc.event("unknown sizes") }
-            if Self.nonEmpty(title) == nil, expected.title != nil {
+            if WrittenText.read(title) == nil, expected.title != nil {
                 try tc.event("title of a tag")
             }
             if let seconds { try tc.event(seconds < 0 ? "a date before 2001" : "date") }

@@ -1500,11 +1500,11 @@ private func filesAreSimilarSize(
                 return true
             }
 
-            let minSize = min(left, right)
-            let allowedDifference = Double(minSize) * tolerance
-            let actualDifference = abs(Double(left) - Double(right))
-
-            return actualDifference <= allowedDifference
+            // One rounding, of the exact ratio: a pair exactly as far apart as a tolerance the
+            // user typed, such as 100 and 157 bytes at 0.57, gets that tolerance's value.
+            // `100 * 0.57` is 56.99999999999999, which falls just below it.
+            return Double(max(left, right) - min(left, right)) / Double(min(left, right))
+                <= tolerance
         }
 }
 

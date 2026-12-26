@@ -25,6 +25,8 @@ struct ASFFile: Sendable {
     var artist: String
     var values: [NamedValue]
     var isDescriptionFirst = true
+    /// The content of an object that has no wanted values
+    var other: [UInt8] = [1, 2, 3]
 
     /// With the zero at the end that the format asks for
     static func text(_ text: String) -> [UInt8] {
@@ -46,7 +48,7 @@ struct ASFFile: Sendable {
         let named = Self.object(
             "40 A4 D0 D2 07 E3 D2 11 97 F0 00 A0 C9 5E A8 50",
             little(values.count, 2) + values.flatMap(\.bytes))
-        let other = Self.object("01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10", [1, 2, 3])
+        let other = Self.object("01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10", other)
         let objects =
             isDescriptionFirst ? [description, other, named] : [named, other, description]
         return Self.object(
@@ -71,8 +73,10 @@ struct ASFProperties {
         let type = try tc.draw(.element(of: [0, 3, 4, 5]), named: "type")
         // Text can be digits too
         let isNumber = [.track, .disc, .year].contains(value.field)
+        // An integer has no zeros in front, so the year 0305 is no integer of four digits
         guard isNumber, let number = Int(value.written), let width = widths[type],
-            number >> (width * 8 - 1) == 0
+            number >= 0, number >> (width * 8 - 1) == 0,
+            value.field != .year || String(number) == value.written
         else {
             return ASFFile.NamedValue(name: name, value: ASFFile.text(value.written))
         }

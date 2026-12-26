@@ -29,17 +29,25 @@ struct MusicTagsProperties {
             let size = try tc.draw(.int(in: 100_000...3_000_000), named: "size")
             let cover = [UInt8](repeating: 65, count: size)
             let title = VorbisBlock(comments: ["TITLE=a"]).bytes
-            for format in ["ID3", "FLAC", "Ogg", "M4A", "APE"] {
+            let tag = ID3Tag(
+                version: 4,
+                frames: [
+                    .init(name: "APIC", content: cover), .init(name: "TIT2", content: [3, 97]),
+                ]
+            ).bytes
+            for format in ["ID3", "FLAC", "Ogg", "M4A", "APE", "WAV", "AIFF", "WMA"] {
                 let file =
                     switch format {
-                        case "ID3":
-                            ID3Tag(
-                                version: 4,
-                                frames: [
-                                    .init(name: "APIC", content: cover),
-                                    .init(name: "TIT2", content: [3, 97]),
-                                ]
-                            ).bytes + sound
+                        case "ID3": tag + sound
+                        case "WAV": ChunkFile.riff("WAVE", [("data", cover), ("id3 ", tag)])
+                        case "AIFF": ChunkFile.aiff([("SSND", cover), ("ID3 ", tag)])
+                        // A value by name has a length of two bytes, so a cover of this size is
+                        // in an object of its own
+                        case "WMA":
+                            ASFFile(
+                                title: "a", artist: "", values: [], isDescriptionFirst: false,
+                                other: cover
+                            ).bytes
                         case "FLAC": FLACFile(blocks: [(6, cover), (4, title)]).bytes
                         case "M4A":
                             MovieFile().bytes(

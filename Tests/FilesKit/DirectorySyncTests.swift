@@ -1755,7 +1755,10 @@ struct DirectorySyncProperties {
                         #expect(
                             Self.folded(setup.leftTree).allSatisfy { right[$0.key] == $0.value })
                     case .twoWay:
-                        #expect(Set(left.keys) == Set(right.keys))
+                        let all = Set(Self.folded(setup.leftTree).keys)
+                            .union(Self.folded(setup.rightTree).keys)
+                        #expect(Set(left.keys) == all)
+                        #expect(Set(right.keys) == all)
                 }
             }
             try tc.event(results.failed == 0 ? "finished" : "failed")

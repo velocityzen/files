@@ -14,32 +14,72 @@ struct Value: Sendable {
 
     var field: Field
     var written: String
+    /// What a text with a number or a date means, known before it is written
+    var number: Int?
+    var total: Int?
 
     private static let text: Gen<String> = .oneOf(
         .string(of: .characters("aZ7 -é"), count: 0...14),
         .string(of: .characters("日я é"), count: 0...9),
         .just(String(repeating: "long ", count: 80)))
 
-    private static let number: Gen<String> = .element(of: [
-        "3", "03", "3/12", "12/0", "0", "0/0", "0/7", "3 / 4", "/", "", "A1", "255",
-    ])
+    private typealias Meaning = (written: String, number: Int?, total: Int?)
 
-    private static let date: Gen<String> = .element(of: [
-        "2005", "2005-08-08", "20050808", "08/08/2005", "2005-08-08T01:02:03", "0000", "05", "",
-    ])
+    /// Every format has two bytes or more for a number
+    private static let count: Gen<Int> = .oneOf(
+        .int(in: 0...12), .int(in: 0...300), .int(in: 0...65_535))
+
+    /// Zeros in front, a total after it, or no number at all. A zero says that there is none.
+    private static let number: Gen<Meaning> = .oneOf(
+        Gen { tc in
+            let number = try tc.draw(count)
+            let zeros = String(repeating: "0", count: try tc.draw(.int(in: 0...3)))
+            let written = zeros + String(number)
+            guard let total = try tc.draw(.optional(count)) else {
+                return (written, positive(number), nil)
+            }
+            let slash = try tc.draw(.element(of: ["/", " / ", "/ 0"]))
+            return ("\(written)\(slash)\(total)", positive(number), positive(total))
+        },
+        noNumber(["/", "", "A1", "-1", "99999999999999999999"]),
+        .just((written: "3/", number: 3, total: nil)))
+
+    /// A year of four digits in each of the usual places, or no year at all
+    private static let date: Gen<Meaning> = .oneOf(
+        Gen { tc in
+            let year = try tc.draw(.oneOf(.int(in: 1900...2100), .int(in: 0...9999)))
+            let month = try tc.draw(.int(in: 1...12))
+            let day = try tc.draw(.int(in: 1...31))
+            let form = try tc.draw(
+                .element(of: [
+                    "%1$04d", "%1$04d-%2$02d", "%1$04d-%2$02d-%3$02d", "%1$04d%2$02d%3$02d",
+                    "%3$02d/%2$02d/%1$04d", "%1$04d-%2$02d-%3$02dT01:02:03",
+                ]))
+            return (String(format: form, year, month, day), positive(year), nil)
+        },
+        noNumber(["05", "", "08/08/05", "305"]))
+
+    private static func noNumber(_ texts: [String]) -> Gen<Meaning> {
+        Gen<String>.element(of: texts).map { (written: $0, number: nil, total: nil) }
+    }
+
+    private static func positive(_ number: Int) -> Int? {
+        number == 0 ? nil : number
+    }
 
     private static func any(of fields: [Field]) -> Gen<Value> {
         Gen { tc in try value(of: tc.draw(.element(of: fields)), tc) }
     }
 
     private static func value(of field: Field, _ tc: TestCase) throws -> Value {
-        let written =
+        let meaning: Meaning =
             switch field {
                 case .track, .trackTotal, .disc, .discTotal: try tc.draw(number)
                 case .year: try tc.draw(date)
-                default: try tc.draw(text)
+                default: (written: try tc.draw(text), number: nil, total: nil)
             }
-        return Value(field: field, written: written)
+        return Value(
+            field: field, written: meaning.written, number: meaning.number, total: meaning.total)
     }
 
     /// At most one for each field. Not every tag system has a name for the totals.
@@ -56,23 +96,21 @@ struct Value: Sendable {
 }
 
 extension MusicTags {
-    /// The tags that the values mean, looked up in a table and not worked out as the library
-    /// does it
+    /// The tags that the values mean. Each number is the one that was drawn, and is not read
+    /// from the text as the library does it.
     init(_ values: [Value]) {
-        let written = { (field: Value.Field) in
-            values.first { $0.field == field }?.written.trimmingCharacters(in: .whitespaces) ?? ""
+        let value = { (field: Value.Field) in values.first { $0.field == field } }
+        let text = { (field: Value.Field) in
+            let text = value(field)?.written.trimmingCharacters(in: .whitespaces) ?? ""
+            return text.isEmpty ? nil : text
         }
-        let text = { (field: Value.Field) in written(field).isEmpty ? nil : written(field) }
-        let numbers = ["3": 3, "03": 3, "3/12": 3, "12/0": 12, "3 / 4": 3, "255": 255]
-        let totals = ["3/12": 12, "0/7": 7, "3 / 4": 4]
         self.init(
             title: text(.title), artist: text(.artist), album: text(.album),
-            albumArtist: text(.albumArtist), track: numbers[written(.track)],
-            trackTotal: totals[written(.track)] ?? numbers[written(.trackTotal)],
-            disc: numbers[written(.disc)],
-            discTotal: totals[written(.disc)] ?? numbers[written(.discTotal)],
-            year: written(.year).contains("2005") ? 2005 : nil,
-            genre: text(.genre), composer: text(.composer))
+            albumArtist: text(.albumArtist), track: value(.track)?.number,
+            trackTotal: value(.track)?.total ?? value(.trackTotal)?.number,
+            disc: value(.disc)?.number,
+            discTotal: value(.disc)?.total ?? value(.discTotal)?.number,
+            year: value(.year)?.number, genre: text(.genre), composer: text(.composer))
     }
 }
 

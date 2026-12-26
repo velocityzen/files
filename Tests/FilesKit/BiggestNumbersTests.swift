@@ -114,27 +114,50 @@ struct BiggestNumbersProperties {
             path: folder + "x.mp3")
     }
 
+    private static let videos: Gen<MediaFile> = Gen { tc in
+        // Season 0 has the specials of a show
+        let number = Gen<Int>.oneOf(.int(in: 0...3), .int(in: 0...1200))
+        let folder = try tc.draw(.element(of: ["", "a/", "a/S1/", "a/S2/"]))
+        return MediaFile(
+            name: "x.mp4", modified: nil,
+            tags: .video(
+                VideoTags(
+                    show: try tc.draw(.optional(.element(of: ["A", "B"]))),
+                    season: try tc.draw(.optional(number)),
+                    episode: try tc.draw(.optional(number)))),
+            path: folder + "x.mp4")
+    }
+
     private static func belong(_ one: MediaFile, _ other: MediaFile) -> Bool {
-        guard case .music(let first) = one.tags, case .music(let second) = other.tags,
-            first.album == second.album
-        else {
-            return false
-        }
         let folders = [one, other].map { $0.path.split(separator: "/").dropLast() }
-        guard first.album != nil else {
-            return folders[0] == folders[1]
+        switch (one.tags, other.tags) {
+            case (.music(let first), .music(let second)) where first.album == second.album:
+                guard first.album != nil else {
+                    return folders[0] == folders[1]
+                }
+                return first.albumArtist == second.albumArtist
+                    && (first.albumArtist != nil
+                        || folders[0].dropLast() == folders[1].dropLast())
+            case (.video(let first), .video(let second)) where first.show == second.show:
+                return first.show != nil || folders[0] == folders[1]
+            default: return false
         }
-        return first.albumArtist == second.albumArtist
-            && (first.albumArtist != nil || folders[0].dropLast() == folders[1].dropLast())
+    }
+
+    private static func biggest(_ numbers: [Int?]) -> Int? {
+        numbers.compactMap(\.self).max()
     }
 
     /// Each file gets the numbers that a slow search through all the others finds. Nothing else
     /// about it changes, and the order of the files does not count.
     @Test(.hegel(testCases: 1_000))
     func everyFileHasTheBiggest() throws {
-        try property(reaching: ["disc from another file", "track from another file", "alone"]) {
-            tc in
-            let files = try tc.draw(.array(of: Self.songs, count: 0...8), named: "files")
+        try property(reaching: [
+            "disc from another file", "track from another file", "season from another file",
+            "episode from another file", "alone",
+        ]) { tc in
+            let files = try tc.draw(
+                .array(of: .oneOf(Self.songs, Self.videos), count: 0...10), named: "files")
             let counted = files.countedTogether()
             #expect(counted.map(\.tags) == files.map(\.tags))
             #expect(counted.map(\.path) == files.map(\.path))
@@ -143,16 +166,36 @@ struct BiggestNumbersProperties {
             #expect(counted.countedTogether() == counted)
 
             for (file, result) in zip(files, counted) {
-                let tags = files.filter { Self.belong(file, $0) }.compactMap { other in
-                    if case .music(let music) = other.tags { music } else { nil }
+                let together = files.filter { Self.belong(file, $0) }.map(\.tags)
+                if together.count == 1 { try tc.event("alone") }
+                // Only the numbers that its own kind has count for a file
+                switch file.tags {
+                    case .image: break
+                    case .music:
+                        let songs = together.compactMap { tags in
+                            if case .music(let music) = tags { music } else { nil }
+                        }
+                        let disc = Self.biggest(songs.flatMap { [$0.disc, $0.discTotal] })
+                        let track = Self.biggest(songs.flatMap { [$0.track, $0.trackTotal] })
+                        #expect(result.biggest.disc == disc)
+                        #expect(result.biggest.track == track)
+                        if disc != file.biggest.disc { try tc.event("disc from another file") }
+                        if track != file.biggest.track { try tc.event("track from another file") }
+                    case .video:
+                        let videos = together.compactMap { tags in
+                            if case .video(let video) = tags { video } else { nil }
+                        }
+                        let season = Self.biggest(videos.map(\.season))
+                        let episode = Self.biggest(videos.map(\.episode))
+                        #expect(result.biggest.season == season)
+                        #expect(result.biggest.episode == episode)
+                        if season != file.biggest.season {
+                            try tc.event("season from another file")
+                        }
+                        if episode != file.biggest.episode {
+                            try tc.event("episode from another file")
+                        }
                 }
-                let disc = tags.flatMap { [$0.disc, $0.discTotal] }.compactMap(\.self).max()
-                let track = tags.flatMap { [$0.track, $0.trackTotal] }.compactMap(\.self).max()
-                #expect(result.biggest.disc == disc)
-                #expect(result.biggest.track == track)
-                if disc != file.biggest.disc { try tc.event("disc from another file") }
-                if track != file.biggest.track { try tc.event("track from another file") }
-                if tags.count == 1 { try tc.event("alone") }
             }
         }
     }

@@ -38,7 +38,7 @@ struct AVIProperties {
         try property(reaching: ["date of the camera", "date of the file", "no date", "cut"]) { tc in
             let recorded = try tc.draw(Self.date, named: "recorded")
             let created = try tc.draw(Self.date, named: "created")
-            let title = try tc.draw(.optional(.element(of: ["Título", "a"])), named: "title")
+            let title = try tc.draw(WrittenText.any, named: "title")
             let ends: [[UInt8]] = [[], [0], [10, 0]]
             let end = try tc.draw(.element(of: ends), named: "end")
             let value = { (name: String, text: String?) -> [(String, [UInt8])] in
@@ -60,7 +60,8 @@ struct AVIProperties {
 
             // A camera that ran out of power wrote no lengths at the end
             let removed = try tc.draw(.int(in: 0...video.count), named: "removed")
-            let expected = VideoTags(title: title, captured: recorded?.date ?? created?.date)
+            let expected = VideoTags(
+                title: WrittenText.read(title), captured: recorded?.date ?? created?.date)
             #expect(VideoTags.read(file.dropLast(removed)) == .success(expected))
 
             if removed > 0 { try tc.event("cut") }

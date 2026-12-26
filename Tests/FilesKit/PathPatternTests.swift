@@ -1,6 +1,7 @@
 import Foundation
 import HegelTesting
 import ImageTags
+import MediaBytes
 import MusicTags
 import Testing
 import VideoTags
@@ -147,24 +148,62 @@ struct PathPatternProperties {
             .map { String(repeating: $0, count: $1) })
 
     /// Only a file with a known extension gets a path, so there is always one of those
-    static let songs: Gen<MediaFile> = Gen { tc in
+    private static func extensions(of kind: MediaKind) -> [String] {
+        switch kind {
+            case .image: [".jpg", ".HEIC"]
+            case .music: [".mp3", ".FLAC"]
+            case .video: [".mp4", ".MKV"]
+        }
+    }
+
+    private static func tags(of kind: MediaKind) -> Gen<MediaTags> {
         let text = Gen<String?>.optional(wild)
         let number = Gen<Int?>.optional(.oneOf(.int(in: 0...120), .int()))
-        let name = try tc.draw(wild, named: "file")
-        return MediaFile(
-            name: name + (try tc.draw(.element(of: [".mp3", ".FLAC"]), named: "extension")),
-            modified: try tc.draw(.optional(.int(in: -99_999_999_999...99_999_999_999)))
-                .map { Date(timeIntervalSince1970: Double($0)) },
-            tags: .music(
-                MusicTags(
-                    title: try tc.draw(text, named: "title"),
-                    artist: try tc.draw(text, named: "artist"),
-                    album: try tc.draw(text, named: "album"),
-                    track: try tc.draw(number, named: "track"),
-                    trackTotal: try tc.draw(number, named: "track total"),
-                    disc: try tc.draw(number, named: "disc"),
-                    discTotal: try tc.draw(number, named: "disc total"),
-                    year: try tc.draw(number, named: "year"))))
+        let captured = Gen<Int?>.optional(.int(in: 1...253_402_300_799))
+            .map { $0.flatMap(CaptureDate.init(secondsSince1970:)) }
+        return Gen { tc in
+            switch kind {
+                case .image:
+                    .image(
+                        ImageTags(
+                            captured: try tc.draw(captured, named: "captured"),
+                            make: try tc.draw(text, named: "make"),
+                            camera: try tc.draw(text, named: "camera"),
+                            lens: try tc.draw(text, named: "lens")))
+                case .music:
+                    .music(
+                        MusicTags(
+                            title: try tc.draw(text, named: "title"),
+                            artist: try tc.draw(text, named: "artist"),
+                            album: try tc.draw(text, named: "album"),
+                            track: try tc.draw(number, named: "track"),
+                            trackTotal: try tc.draw(number, named: "track total"),
+                            disc: try tc.draw(number, named: "disc"),
+                            discTotal: try tc.draw(number, named: "disc total"),
+                            year: try tc.draw(number, named: "year")))
+                case .video:
+                    .video(
+                        VideoTags(
+                            title: try tc.draw(text, named: "title"),
+                            show: try tc.draw(text, named: "show"),
+                            season: try tc.draw(number, named: "season"),
+                            episode: try tc.draw(number, named: "episode"),
+                            captured: try tc.draw(captured, named: "captured"),
+                            make: try tc.draw(text, named: "make"),
+                            camera: try tc.draw(text, named: "camera")))
+            }
+        }
+    }
+
+    static func files(of kind: MediaKind) -> Gen<MediaFile> {
+        Gen { tc in
+            let name = try tc.draw(wild, named: "name")
+            return MediaFile(
+                name: name + (try tc.draw(.element(of: extensions(of: kind)), named: "extension")),
+                modified: try tc.draw(.optional(.int(in: -99_999_999_999...99_999_999_999)))
+                    .map { Date(timeIntervalSince1970: Double($0)) },
+                tags: try tc.draw(tags(of: kind)))
+        }
     }
 
     /// What is wrong with a path that would be put in a folder, if anything
@@ -181,25 +220,40 @@ struct PathPatternProperties {
         return path.isEmpty ? "no name" : nil
     }
 
-    /// Any text that parses as a pattern gives, for any file, a path that stays inside the
-    /// folder it is in, with no empty, hidden or too long name, the same on every call. Text
-    /// that doesn't parse has its problem at a character that is there, or at the end.
-    @Test(.hegel(testCases: 4_000))
-    func anyPatternGivesSafePaths() throws {
-        try property(reaching: ["path", "folders", "folder left out", "missing", "wrong pattern"]) {
-            tc in
+    /// Any text that parses as a pattern gives, for any file of any kind, a path that stays
+    /// inside the folder it is in, with no empty, hidden or too long name, the same on every
+    /// call. Text that doesn't parse has its problem at a character that is there, or at the end.
+    @Test(.hegel(testCases: 4_000), arguments: MediaKind.allCases)
+    func anyPatternGivesSafePaths(kind: MediaKind) throws {
+        // Without a condition for discs or tracks, a folder is almost never left out
+        try property(
+            reaching: ["path", "folders", "missing", "wrong pattern"]
+                + (kind == .music ? ["folder left out"] : [])
+        ) { tc in
+            let tags = PathTag.tags(of: kind).map { "{\($0.rawValue)}" }
+            let ofKind =
+                switch kind {
+                    case .image: ["{lens|\"x\"}", "{lens|camera}", "{month:pad(3)}"]
+                    case .music:
+                        [
+                            "{album|\"x\"}", "{genre|title}", "{disc:gt(1)-}", "{track:pad(3)}",
+                            "{disc:pad(2):gt(1) }",
+                        ]
+                    case .video: ["{show|\"x\"}", "{show|title}", "{episode:pad(3)}"]
+                }
+            let first = tags[0].dropLast()
             let piece = Gen<String>.oneOf(
-                .element(of: [
-                    "{title}", "{artist}", "{album}", "{track}", "{year}", "{file}",
-                    "{modified_year}", "{album|\"x\"}", "{genre|title}", "/", "a", ".", " ",
-                    "{disc:gt(1)-}", "{track:pad(3)}", "{disc:pad(2):gt(1) }", ":gt(1)", "(", ":",
-                    "\\{", "{", "}", "|", "\"", "\\",
-                ]),
-                .element(of: ["{title}", "{artist|\"..\"}", "/", "{file}", "{disc:gt(999)}/"]),
+                .element(
+                    of: tags + ofKind + [
+                        "/", "a", ".", " ", ":gt(1)", "(", ":", "\\{", "{", "}", "|", "\"", "\\",
+                    ]),
+                .element(
+                    of: [tags[0], "\(first)|\"..\"}", "/", "{file}"]
+                        + (kind == .music ? ["{disc:gt(999)}/"] : [])),
                 Self.wild)
             let text = try tc.draw(.array(of: piece, count: 0...7), named: "pattern").joined()
-            let file = try tc.draw(Self.songs, named: "song")
-            switch PathPattern.parse(text, for: .music) {
+            let file = try tc.draw(Self.files(of: kind), named: "file")
+            switch PathPattern.parse(text, for: kind) {
                 case .failure(let error):
                     #expect((1...text.count + 1).contains(error.position))
                     try tc.event("wrong pattern")

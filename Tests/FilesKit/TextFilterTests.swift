@@ -134,7 +134,17 @@ struct TextFilterProperties {
         switch filter {
             case .first(let count): return String(letters[..<min(count, letters.count)])
             case .last(let count): return String(letters[max(0, letters.count - count)...])
-            case .letters(let letterCase): return letterCase.applied(to: text)
+            case .letters(.lower): return letters.map { $0.lowercased() }.joined()
+            case .letters(.upper): return letters.map { $0.uppercased() }.joined()
+            case .letters(.title):
+                let isAllCapitals = !letters.contains(where: \.isLowercase)
+                return letters.indices.map { index in
+                    let startsWord = index == 0 || !letters[index - 1].isLetter
+                    return startsWord
+                        ? letters[index].uppercased()
+                        : isAllCapitals ? letters[index].lowercased() : String(letters[index])
+                }
+                .joined()
             case .replace(let old, let new):
                 return text.components(separatedBy: old).joined(separator: new)
             case .truncate(let count):

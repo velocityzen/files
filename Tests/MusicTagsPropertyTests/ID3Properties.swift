@@ -95,7 +95,8 @@ struct ID3Properties {
         ) { tc in
             // A genre in digits is a number, which has examples of its own
             let values = try tc.draw(Value.list, named: "values").filter { value in
-                value.field != .genre || !value.written.contains("7")
+                let genre = value.written.trimmingCharacters(in: .whitespaces)
+                return value.field != .genre || !genre.allSatisfy(\.isASCIIDigit)
             }
             let tag = try Self.tag(values, tc)
             let container = try tc.draw(.element(of: Container.allCases), named: "container")
@@ -117,24 +118,34 @@ struct ID3Properties {
     @Test(.hegel(testCases: 500))
     func tagAtTheEndReadsBack() throws {
         try property(reaching: ["none", "empty", "title"]) { tc in
-            let title = try tc.draw(.string(of: .characters("aé 7"), count: 0...40), named: "title")
-            let year = try tc.draw(.element(of: ["", "2005", "0000", "x"]), named: "year")
+            // Of 30 bytes at most, so a longer one is cut
+            let text = Gen<String>.string(of: .characters("aé 7"), count: 0...40)
+            let title = try tc.draw(text, named: "title")
+            let artist = try tc.draw(text, named: "artist")
+            let album = try tc.draw(text, named: "album")
+            let year = try tc.draw(.optional(.int(in: 0...9999)), named: "year")
+            let noYear = try tc.draw(.element(of: ["", "x"]), named: "no year")
+            let latin1 = { (text: String) in text.unicodeScalars.map { UInt8($0.value) } }
             let end = ID3v1Tag(
-                title: title.unicodeScalars.map { UInt8($0.value) }, year: year,
+                title: latin1(title), artist: latin1(artist), album: latin1(album),
+                year: year.map { String(format: "%04d", $0) } ?? noYear,
                 track: try tc.draw(.integer(in: 0...255), named: "track"),
                 genre: try tc.draw(.integer(in: 0...255), named: "genre"))
             let start = try tc.draw(.element(of: ["none", "empty", "title"]), named: "start")
             let frame = ID3Tag.Frame(name: start == "title" ? "TIT2" : "TSSE", content: [0, 120])
             let tag = start == "none" ? [] : ID3Tag(version: 3, frames: [frame]).bytes
 
-            let trimmed = String(title.prefix(30)).trimmingCharacters(in: .whitespaces)
+            let kept = { (text: String) in
+                let kept = String(text.prefix(30)).trimmingCharacters(in: .whitespaces)
+                return kept.isEmpty ? nil : kept
+            }
             let expected =
                 start == "title"
                 ? MusicTags(title: "x")
                 : MusicTags(
-                    title: trimmed.isEmpty ? nil : trimmed,
-                    track: end.track == 0 ? nil : Int(end.track),
-                    year: year == "2005" ? 2005 : nil, genre: ID3Genre.name(at: Int(end.genre)))
+                    title: kept(title), artist: kept(artist), album: kept(album),
+                    track: end.track == 0 ? nil : Int(end.track), year: year == 0 ? nil : year,
+                    genre: ID3Genre.name(at: Int(end.genre)))
             #expect(MusicTags.read(tag + sound + end.bytes) == .success(expected))
             try tc.event(start)
         }

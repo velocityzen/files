@@ -11,28 +11,25 @@ import Testing
 
 @Suite("MP4 properties", .hegel)
 struct MP4Properties {
-    /// A text and how it reads, or none
-    private static let text: Gen<String?> = .optional(
-        .element(of: ["Título", "日本", " a ", "b", "", "  "]))
-
-    private static func trimmed(_ text: String?) -> String? {
-        let trimmed = text?.trimmingCharacters(in: .whitespaces)
-        return trimmed?.isEmpty == true ? nil : trimmed
+    /// A date in text, whose time zone does not count, or none. A day such as 30 February is
+    /// no date, and only a year is no date of a video.
+    private static let date: Gen<(written: String, date: CaptureDate?)?> = Gen { tc in
+        guard try tc.draw(.bool(probability: 0.6)) else {
+            return try tc.draw(.element(of: [nil, ("2010", nil), ("", nil)]))
+        }
+        let year = try tc.draw(.oneOf(.int(in: 1990...2100), .int(in: 1...9999)))
+        let (month, day) = (try tc.draw(.int(in: 1...12)), try tc.draw(.int(in: 1...31)))
+        let (hour, minute) = (try tc.draw(.int(in: 0...23)), try tc.draw(.int(in: 0...59)))
+        let second = try tc.draw(.int(in: 0...59))
+        let zone = try tc.draw(.element(of: ["+0900", "-05:00", "Z", ""]))
+        return (
+            String(
+                format: "%04d-%02d-%02dT%02d:%02d:%02d", year, month, day, hour, minute, second)
+                + zone,
+            CaptureDate(
+                year: year, month: month, day: day, hour: hour, minute: minute, second: second)
+        )
     }
-
-    private static let date: Gen<(written: String, date: CaptureDate?)?> = .optional(
-        .element(of: [
-            (
-                "2025-06-07T23:58:59+0900",
-                CaptureDate(year: 2025, month: 6, day: 7, hour: 23, minute: 58, second: 59)
-            ),
-            (
-                "2024-02-29T00:00:00Z",
-                CaptureDate(year: 2024, month: 2, day: 29, hour: 0, minute: 0, second: 0)
-            ),
-            // Only a year is no date of a video
-            ("2010", nil), ("", nil),
-        ]))
 
     /// The list of QuickTime: names in one box, and items with their numbers in another
     private static func keyed(
@@ -76,9 +73,9 @@ struct MP4Properties {
             var expected = VideoTags()
 
             // The items of iTunes
-            let title = try tc.draw(Self.text, named: "title")
-            let show = try tc.draw(Self.text, named: "show")
-            let number = Gen<Int?>.optional(.element(of: [0, 1, 12, 300]))
+            let title = try tc.draw(WrittenText.any, named: "title")
+            let show = try tc.draw(WrittenText.any, named: "show")
+            let number = Gen<Int?>.optional(.oneOf(.int(in: 0...300), .int(in: 0...65_535)))
             let season = try tc.draw(number, named: "season")
             let episode = try tc.draw(number, named: "episode")
             let width = try tc.draw(.element(of: [2, 4]), named: "width")
@@ -89,12 +86,12 @@ struct MP4Properties {
                 value.map { MovieFile.item(name, Array($0.utf8)) }
             }
             (expected.show, expected.season, expected.episode) =
-                (Self.trimmed(show), season, episode)
+                (WrittenText.read(show), season, episode)
 
             // The keys of QuickTime, with others between them
-            let keyTitle = try tc.draw(Self.text, named: "title of a key")
-            let keyMake = try tc.draw(Self.text, named: "make of a key")
-            let keyCamera = try tc.draw(Self.text, named: "camera of a key")
+            let keyTitle = try tc.draw(WrittenText.any, named: "title of a key")
+            let keyMake = try tc.draw(WrittenText.any, named: "make of a key")
+            let keyCamera = try tc.draw(WrittenText.any, named: "camera of a key")
             let keyDate = try tc.draw(Self.date, named: "date of a key")
             let isAndroid = try tc.draw(.bool(), named: "is Android")
             let keys: [(String, String?)] = [
@@ -111,9 +108,9 @@ struct MP4Properties {
 
             // The oldest texts
             let isMacRoman = try tc.draw(.bool(), named: "is Mac Roman")
-            let oldTitle = try tc.draw(Self.text, named: "old title")
-            let oldMake = try tc.draw(Self.text, named: "old make")
-            let oldCamera = try tc.draw(Self.text, named: "old camera")
+            let oldTitle = try tc.draw(WrittenText.any, named: "old title")
+            let oldMake = try tc.draw(WrittenText.any, named: "old make")
+            let oldCamera = try tc.draw(WrittenText.any, named: "old camera")
             let oldDate = try tc.draw(Self.date, named: "old date")
             let userTexts = [
                 ("©nam", oldTitle), ("©mak", oldMake), ("©mod", oldCamera),
@@ -123,20 +120,24 @@ struct MP4Properties {
             }
             .reduce(into: [UInt8]()) { $0 += $1 }
 
-            // The header, in a short or a long form
-            let created = try tc.draw(.element(of: [0, 1_000_000_000]), named: "created")
-            let from1904 = try tc.draw(.bool(probability: 0.8), named: "from 1904")
-            let seconds = created == 0 ? 0 : created + (from1904 ? 2_082_844_800 : 0)
+            // The header, in a short or a long form, with seconds since 1904. Some programs
+            // count from 1970, and that is only told apart if the number is less than the
+            // seconds between the two.
+            let between = 2_082_844_800
             let isLong = try tc.draw(.bool(), named: "is long")
-            file.header = Self.header(seconds, isLong: isLong)
-            let headerDate =
-                created == 0
-                ? nil : CaptureDate(year: 2001, month: 9, day: 9, hour: 1, minute: 46, second: 40)
+            let latest = isLong ? 253_402_300_799 : Int(UInt32.max) - between
+            let created = try tc.draw(
+                .oneOf(.just(0), .int(in: 1...between - 1), .int(in: 1...latest)),
+                named: "created")
+            let from1904 =
+                try tc.draw(.bool(probability: 0.8), named: "from 1904") || created >= between
+            file.header = Self.header(created + (from1904 ? between : 0), isLong: isLong)
+            let headerDate = CaptureDate(secondsSince1970: created)
 
             expected.title =
-                Self.trimmed(title) ?? Self.trimmed(keyTitle) ?? Self.trimmed(oldTitle)
-            expected.make = Self.trimmed(keyMake) ?? Self.trimmed(oldMake)
-            expected.camera = Self.trimmed(keyCamera) ?? Self.trimmed(oldCamera)
+                WrittenText.read(title) ?? WrittenText.read(keyTitle) ?? WrittenText.read(oldTitle)
+            expected.make = WrittenText.read(keyMake) ?? WrittenText.read(oldMake)
+            expected.camera = WrittenText.read(keyCamera) ?? WrittenText.read(oldCamera)
             expected.captured = keyDate?.date ?? oldDate?.date ?? headerDate
 
             // The list with keys has a box of its own, or the one where iTunes has its list
@@ -152,9 +153,10 @@ struct MP4Properties {
 
             if expected.title != nil {
                 try tc.event(
-                    Self.trimmed(title) != nil
+                    WrittenText.read(title) != nil
                         ? "title of an item"
-                        : Self.trimmed(keyTitle) != nil ? "title of a key" : "title of a user text")
+                        : WrittenText.read(keyTitle) != nil
+                            ? "title of a key" : "title of a user text")
             }
             try tc.event(
                 keyDate?.date != nil
@@ -162,7 +164,11 @@ struct MP4Properties {
                     : oldDate?.date != nil
                         ? "date of a user text" : created == 0 ? "no date" : "date of the header")
             if !hasItems { try tc.event("keys in the user data") }
-            if isMacRoman, oldTitle == "Título" { try tc.event("Mac Roman") }
+            if isMacRoman, let oldTitle, oldTitle.contains("é"),
+                oldTitle.data(using: .macOSRoman) != nil
+            {
+                try tc.event("Mac Roman")
+            }
         }
     }
 

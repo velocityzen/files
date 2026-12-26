@@ -113,7 +113,8 @@ struct DataValuesProperties {
     }
 
     /// Any bytes give either no text, or text that is not empty, holds no NUL and has no space
-    /// at its ends. In UTF-8 it is the text Foundation reads from the bytes before the NUL.
+    /// at its ends. With characters of one byte or in UTF-8, it is the text that Foundation
+    /// reads from the bytes before the NUL.
     @Test(.hegel(testCases: 2_000))
     func anyBytesGiveCleanTextOrNone() throws {
         try property(reaching: ["text", "no text"]) { tc in
@@ -130,10 +131,18 @@ struct DataValuesProperties {
                 #expect(text.unicodeScalars.first?.properties.isWhitespace == false)
                 #expect(text.unicodeScalars.last?.properties.isWhitespace == false)
             }
-            if encoding == .utf8 {
-                let reference = String(data: Data(bytes.prefix { $0 != 0 }), encoding: .utf8)?
+            let foundation: String.Encoding? =
+                switch encoding {
+                    case .utf8: .utf8
+                    case .latin1: .isoLatin1
+                    case .macRoman: .macOSRoman
+                    // Two zero bytes can belong to two characters, see `textReadsBack`
+                    case .utf16: nil
+                }
+            if let foundation {
+                let reference = String(data: Data(bytes.prefix { $0 != 0 }), encoding: foundation)?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                #expect((text ?? "") == (reference ?? ""))
+                #expect((text ?? "") == (reference ?? ""), "\(encoding)")
             }
             try tc.event(text == nil ? "no text" : "text")
         }

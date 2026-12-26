@@ -2,6 +2,7 @@ import Foundation
 import HegelTesting
 import MusicTags
 import Testing
+import VideoTags
 
 @testable import FilesKit
 
@@ -193,17 +194,25 @@ struct PatternFilterProperties {
             "one of few", "one of exactly as many",
         ]) { tc in
             let number = try tc.draw(.oneOf(.int(in: 1...12), .int(in: 1...1500)), named: "number")
-            let total = try tc.draw(
-                .optional(.oneOf(.int(in: 1...12), .int(in: 1...1500))), named: "total")
-            let isDisc = try tc.draw(.bool(), named: "is disc")
+            let name = try tc.draw(
+                .element(of: [PathTag.track, .disc, .season, .episode]), named: "tag")
+            // Videos have no totals, and no conditions
+            let isOfMusic = [.track, .disc].contains(name)
             let digits = try tc.draw(.optional(.int(in: 1...9)), named: "pad")
-            let moreThan = try tc.draw(
-                .optional(.oneOf(.int(in: 0...3), .int(in: 0...999))), named: "gt")
-            let limit = Gen.optional(.oneOf(.int(in: 1...12), .int(in: 1...999)))
-            let lessThan = try tc.draw(limit, named: "lt")
-            let exactly = try tc.draw(
-                .optional(.element(of: [min(number, 999), min(max(number, total ?? 1), 999), 1])),
-                named: "eq")
+            var total: Int?
+            var (moreThan, lessThan, exactly): (Int?, Int?, Int?)
+            if isOfMusic {
+                total = try tc.draw(
+                    .optional(.oneOf(.int(in: 1...12), .int(in: 1...1500))), named: "total")
+                moreThan = try tc.draw(
+                    .optional(.oneOf(.int(in: 0...3), .int(in: 0...999))), named: "gt")
+                lessThan = try tc.draw(
+                    .optional(.oneOf(.int(in: 1...12), .int(in: 1...999))), named: "lt")
+                exactly = try tc.draw(
+                    .optional(
+                        .element(of: [min(number, 999), min(max(number, total ?? 1), 999), 1])),
+                    named: "eq")
+            }
             let hasFilter = [digits, moreThan, lessThan, exactly].contains { $0 != nil }
             let suffix =
                 try hasFilter
@@ -216,29 +225,34 @@ struct PatternFilterProperties {
             .compactMap(\.self)
             let isTurned = try tc.draw(.bool(), named: "is turned")
             let text =
-                "{" + (isDisc ? "disc" : "track")
+                "{\(name.rawValue)"
                 + (isTurned ? filters.reversed() : filters).joined() + suffix + "}"
             // Letters around the tag, so that nothing is trimmed from the name
-            let pattern = try PathPattern.parse("a\(text)z", for: .music).get()
+            let kind: MediaKind = isOfMusic ? .music : .video
+            let pattern = try PathPattern.parse("a\(text)z", for: kind).get()
             let tag = FilteredTag(
-                tag: isDisc ? .disc : .track, digits: digits, moreThan: moreThan,
-                lessThan: lessThan,
+                tag: name, digits: digits, moreThan: moreThan, lessThan: lessThan,
                 exactly: exactly, suffix: suffix)
             #expect(pattern.names == [[.text("a"), .tags([tag], fallback: nil), .text("z")]])
 
-            let least = isDisc ? 1 : 2
+            let least = name == .disc ? 1 : 2
             let width = digits ?? max(least, total.map { "\($0)".count } ?? 0)
             let many = max(number, total ?? 0)
             let isLeftOut =
                 many <= moreThan ?? -1 || many >= lessThan ?? .max || many != exactly ?? many
             let expected = isLeftOut ? "" : String(format: "%0\(width)d", number) + suffix
-            let tags =
-                isDisc
-                ? MusicTags(disc: number, discTotal: total)
-                : MusicTags(track: number, trackTotal: total)
+            let tags: MediaTags =
+                switch name {
+                    case .disc: .music(MusicTags(disc: number, discTotal: total))
+                    case .season: .video(VideoTags(season: number))
+                    case .episode: .video(VideoTags(episode: number))
+                    default: .music(MusicTags(track: number, trackTotal: total))
+                }
+            let fileExtension = isOfMusic ? "mp3" : "mp4"
             #expect(
-                pattern.path(for: MediaFile(name: "x.mp3", modified: nil, tags: .music(tags)))
-                    == .success("a\(expected)z.mp3"))
+                pattern.path(
+                    for: MediaFile(name: "x.\(fileExtension)", modified: nil, tags: tags))
+                    == .success("a\(expected)z.\(fileExtension)"))
 
             if isLeftOut { try tc.event("left out") }
             if !isLeftOut, moreThan != nil { try tc.event("one of several") }
@@ -247,7 +261,7 @@ struct PatternFilterProperties {
             if digits == nil, width > max(least, "\(number)".count) {
                 try tc.event("wider by the total")
             }
-            if digits == 1, !isDisc, number < 10 { try tc.event("narrower than the default") }
+            if digits == 1, name != .disc, number < 10 { try tc.event("narrower than the default") }
         }
     }
 

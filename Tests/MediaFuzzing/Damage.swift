@@ -47,8 +47,9 @@ package enum Damage: Sendable {
     }
 
     package static let any: Gen<Damage> = Gen { tc in
-        // Most of what matters is at the start of a file
-        let position = Gen<Int>.oneOf(.int(in: 0...300), .int(in: 0...10_000))
+        // Most of what matters is at the start of a file. The other numbers are more than any
+        // sample has bytes, so they reach its end.
+        let position = Gen<Int>.oneOf(.int(in: 0...300), .int(in: 0...100_000))
         let place = try tc.draw(position)
         switch try tc.draw(.int(in: 0...4)) {
             case 0:

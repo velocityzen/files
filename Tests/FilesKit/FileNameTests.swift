@@ -27,9 +27,31 @@ struct FileNameTests {
 
 @Suite("File name properties", .hegel)
 struct FileNameProperties {
-    /// A split loses nothing, and finds the extension that macOS finds. Linux has no such answer
-    /// to compare with, because Foundation looks for a dot by `Character` there. macOS also takes
-    /// some control characters in an extension, such as U+200D, and those are not drawn here.
+    /// The two parts of any name, with a dot between them, are the name.
+    @Test(.hegel(testCases: 4_000))
+    func aSplitLosesNothing() throws {
+        try property(reaching: ["extension", "none"]) { tc in
+            let text = Gen<String>.oneOf(
+                .string(
+                    of: .characters("a.. \u{0D4E}\u{301}\u{200D}\u{200E}\n/é😀-3"), count: 0...8),
+                .string(count: 0...12))
+            let name = try tc.draw(
+                .oneOf(
+                    text,
+                    Hegel.zip(text, .string(of: .characters("aé3"), count: 1...4))
+                        .map { "\($0).\($1)" }),
+                named: "name")
+            let parts = FileName.split(name)
+            let joined = parts.stem + (parts.pathExtension.map { ".\($0)" } ?? "")
+            #expect(Array(joined.unicodeScalars) == Array(name.unicodeScalars))
+            try tc.event(parts.pathExtension == nil ? "none" : "extension")
+        }
+    }
+
+    #if canImport(Darwin)
+    /// A split finds the extension that macOS finds. Linux has no such answer to compare with,
+    /// because Foundation looks for a dot by `Character` there. macOS also takes some control
+    /// characters in an extension, such as U+200D, and those are not drawn here.
     @Test(.hegel(testCases: 4_000))
     func splitsAsMacOSDoes() throws {
         try property(reaching: ["extension", "none", "a letter that joins the dot"]) { tc in
@@ -39,20 +61,17 @@ struct FileNameProperties {
                 ),
                 named: "name")
             let parts = FileName.split(name)
-            let joined = parts.stem + (parts.pathExtension.map { ".\($0)" } ?? "")
-            #expect(Array(joined.unicodeScalars) == Array(name.unicodeScalars))
-            #if canImport(Darwin)
             // For macOS, `...a` has no extension, and `....a` has one
             if !name.unicodeScalars.starts(with: "...".unicodeScalars) {
                 let bridged = name as NSString
                 #expect(String(parts.pathExtension ?? "") == bridged.pathExtension)
                 #expect(String(parts.stem) == bridged.deletingPathExtension)
             }
-            #endif
             try tc.event(parts.pathExtension == nil ? "none" : "extension")
             if parts.pathExtension != nil, parts.stem.unicodeScalars.last == "\u{0D4E}" {
                 try tc.event("a letter that joins the dot")
             }
         }
     }
+    #endif
 }

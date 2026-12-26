@@ -2021,6 +2021,59 @@ struct DirectoryDifferenceProperties {
         }
     }
 
+    /// A renamed file is the same file when its size differs by exactly the share that the
+    /// tolerance says, or by less, and it is modified when it differs by one byte more. The
+    /// tolerance is a decimal as a user types it, and the check counts in whole numbers.
+    @Test(.hegel(testCases: 300))
+    func aSizeExactlyAtTheToleranceMeetsIt() async throws {
+        try await property(
+            examples: [
+                // 100 * 0.57 is 56.99999999999999, so a file of 157 bytes was modified
+                ["perThousand": 570, "smaller": 100, "beyond": 0, "isLeftSmaller": true]
+            ],
+            reaching: ["exactly at the tolerance", "just beyond", "an empty file"]
+        ) { tc in
+            let perThousand = try tc.draw(
+                .oneOf(.int(in: 0...1000), .int(in: 0...100).map { $0 * 10 }), named: "perThousand")
+            // Many shares of a multiple of 100 are whole numbers
+            let smaller = try tc.draw(
+                .oneOf(.int(in: 0...20).map { $0 * 100 }, .int(in: 0...2000)), named: "smaller")
+            let beyond = try tc.draw(.oneOf(.int(in: -1...1), .int(in: -50...50)), named: "beyond")
+            let isLeftSmaller = try tc.draw(.bool(), named: "isLeftSmaller")
+            let difference = max(0, smaller * perThousand / 1000 + beyond)
+            let tolerance = try #require(Double("\(Decimal(perThousand) / 1000)"))
+            let sizes = [smaller, smaller + difference]
+            let (left, right) = isLeftSmaller ? (sizes[0], sizes[1]) : (sizes[1], sizes[0])
+            let leftDirectory = try TestHelpers.createTestDirectory(
+                files: ["track01.flac": String(repeating: "a", count: left)])
+            let rightDirectory = try TestHelpers.createTestDirectory(
+                files: ["track02.flac": String(repeating: "b", count: right)])
+            defer {
+                try? TestHelpers.cleanupTestDirectory(leftDirectory)
+                try? TestHelpers.cleanupTestDirectory(rightDirectory)
+            }
+
+            let diff = try await directoryDifference(
+                left: leftDirectory.path(percentEncoded: false),
+                right: rightDirectory.path(percentEncoded: false),
+                ignore: Ignore(patterns: []), matchPrecision: 0.8, sizeTolerance: tolerance
+            ).get()
+
+            // Without a tolerance, the contents count
+            let isSame =
+                perThousand == 0
+                ? left == 0 && right == 0 : difference * 1000 <= smaller * perThousand
+            #expect(diff.matches == ["track01.flac": "track02.flac"])
+            #expect(diff.common == (isSame ? ["track01.flac"] : []))
+            #expect(diff.modified == (isSame ? [] : ["track01.flac"]))
+            if difference > 0, difference * 1000 == smaller * perThousand {
+                try tc.event("exactly at the tolerance")
+            }
+            if (difference - 1) * 1000 == smaller * perThousand { try tc.event("just beyond") }
+            if left == 0 || right == 0 { try tc.event("an empty file") }
+        }
+    }
+
     static let paths = Gen.set(
         of: .oneOf(.string(of: .characters("ab/."), count: 1...4), .string(count: 1...12)),
         count: 0...5)
@@ -2029,16 +2082,18 @@ struct DirectoryDifferenceProperties {
     @Test(.hegel(testCases: 500))
     func snapshotsRoundTrip() throws {
         try property { tc in
+            let pairs = Gen<[String: String]>.dictionary(
+                keys: .string(count: 1...8), values: .string(count: 1...8), count: 0...3)
             let diff = DirectoryDifference(
                 onlyInLeft: try tc.draw(Self.paths, named: "onlyInLeft"),
                 onlyInRight: try tc.draw(Self.paths, named: "onlyInRight"),
                 common: try tc.draw(Self.paths, named: "common"),
                 modified: try tc.draw(Self.paths, named: "modified"),
-                matches: try tc.draw(
-                    .dictionary(
-                        keys: .string(count: 1...8), values: .string(count: 1...8), count: 0...3),
-                    named: "matches"),
-                skipped: try tc.draw(Self.paths, named: "skipped"))
+                matches: try tc.draw(pairs, named: "matches"),
+                skipped: try tc.draw(Self.paths, named: "skipped"),
+                skipReasons: try tc.draw(pairs, named: "skipReasons")
+                    .mapValues(SkipReason.recorded),
+                newPaths: try tc.draw(pairs, named: "newPaths"))
             let loaded = try JSONDecoder().decode(
                 DirectoryDifference.self, from: JSONEncoder().encode(diff))
             #expect(loaded.onlyInLeft == diff.onlyInLeft)
@@ -2047,6 +2102,8 @@ struct DirectoryDifferenceProperties {
             #expect(loaded.modified == diff.modified)
             #expect(loaded.matches == diff.matches)
             #expect(loaded.skipped == diff.skipped)
+            #expect(loaded.skipReasons == diff.skipReasons)
+            #expect(loaded.newPaths == diff.newPaths)
         }
     }
 

@@ -19,6 +19,18 @@ extension VideoTags {
     }
 }
 
+/// A text as a program writes it
+enum WrittenText {
+    static let any: Gen<String?> = .optional(
+        .string(of: .characters("aZ7 -é日😀\n"), count: 0...14))
+
+    /// What is read of it: nothing around it, and no text if nothing is left
+    static func read(_ text: String?) -> String? {
+        let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed?.isEmpty == true ? nil : trimmed
+    }
+}
+
 @Suite("Video tags properties", .hegel)
 struct VideoTagsProperties {
     static let samples = Result { try MediaSamples.contents(.video) }

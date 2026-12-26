@@ -225,11 +225,12 @@ public struct Ignore: Sendable {
     }
 
     /// Loads ignore patterns from .filesignore files from home directory and left and right directories
-    public static func load(leftPath: String, rightPath: String) async -> Ignore {
+    public static func load(
+        leftPath: String, rightPath: String, home: URL = .homeDirectory
+    ) async -> Ignore {
         var filePaths: [String] = []
 
-        filePaths.append(
-            URL.homeDirectory.appending(path: ".filesignore").path(percentEncoded: false))
+        filePaths.append(home.appending(path: ".filesignore").path(percentEncoded: false))
 
         filePaths.append(
             URL(fileURLWithPath: leftPath)

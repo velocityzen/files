@@ -77,6 +77,8 @@ struct ID3Tag: Sendable {
 /// The 128 bytes at the end of an MP3 file
 struct ID3v1Tag: Sendable {
     var title: [UInt8]
+    var artist: [UInt8]
+    var album: [UInt8]
     var year: String
     var track: UInt8
     var genre: UInt8
@@ -85,8 +87,8 @@ struct ID3v1Tag: Sendable {
         let field = { (text: [UInt8], count: Int) in
             Array(text.prefix(count)) + [UInt8](repeating: 0, count: max(0, count - text.count))
         }
-        return Array("TAG".utf8) + field(title, 30) + field([], 60) + field(Array(year.utf8), 4)
-            + field(Array("comment".utf8), 28) + [0, track, genre]
+        return Array("TAG".utf8) + field(title, 30) + field(artist, 30) + field(album, 30)
+            + field(Array(year.utf8), 4) + field(Array("comment".utf8), 28) + [0, track, genre]
     }
 }
 

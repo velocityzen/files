@@ -89,7 +89,9 @@ struct APEProperties {
             let marker = try tc.draw(.element(of: ["MAC ", "wvpk"]), named: "marker")
             let sound = Array(marker.utf8) + (try tc.draw(.bytes(count: 0...200), named: "sound"))
             let hasOlder = try tc.draw(.bool(), named: "has ID3v1")
-            let older = ID3v1Tag(title: [97], year: "1999", track: 0, genre: 17).bytes
+            let older = ID3v1Tag(
+                title: [97], artist: [], album: [], year: "1999", track: 0, genre: 17
+            ).bytes
 
             let expected = MusicTags(values)
             let onlyOlder = MusicTags(title: "a", year: 1999, genre: "Rock")
