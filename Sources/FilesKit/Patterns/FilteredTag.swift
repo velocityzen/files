@@ -10,7 +10,8 @@ struct FilteredTag: Sendable, Equatable {
     var lessThan: Int? = nil
     /// From `eq`: only if there are exactly this many
     var exactly: Int? = nil
-    var letterCase: LetterCase? = nil
+    /// What changes the text, in the order in which it happens
+    var texts: [TextFilter] = []
     /// The text after the filters, which is there only if the tag has a value
     var suffix = ""
 
@@ -27,31 +28,27 @@ struct FilteredTag: Sendable, Equatable {
     /// What the pattern puts in the tag's place, or nil if the file has no value for it
     func text(in file: MediaFile) -> String? {
         switch file.value(tag) {
-            case .text(let text): (letterCase?.applied(to: text) ?? text) + suffix
+            case .text(let text): changed(text).map { $0 + suffix }
             case .number(let number):
                 isMet(by: number.biggest) ? number.text(digits: digits) + suffix : nil
             case nil: nil
         }
     }
 
+    /// The text after all changes, or nil if they leave nothing to see: the file then has no
+    /// more for a name than one without the tag
+    private func changed(_ text: String) -> String? {
+        guard !texts.isEmpty else {
+            return text
+        }
+        let changed = texts.reduce(text) { $1.applied(to: $0) }
+        return changed.allSatisfy(\.isWhitespace) ? nil : changed
+    }
+
     /// Whether every condition is true for the number of tracks or discs
     private func isMet(by biggest: Int) -> Bool {
         (moreThan.map { biggest > $0 } ?? true) && (lessThan.map { biggest < $0 } ?? true)
             && (exactly.map { biggest == $0 } ?? true)
-    }
-
-    /// Adds a filter. If one comes twice, the last one counts.
-    /// - Parameter number: The one in its parentheses, if it takes one
-    mutating func add(_ filter: TagFilter, _ number: Int?) {
-        switch filter {
-            case .pad: digits = number
-            case .gt: moreThan = number
-            case .lt: lessThan = number
-            case .eq: exactly = number
-            case .titlecase: letterCase = .title
-            case .lowercase: letterCase = .lower
-            case .uppercase: letterCase = .upper
-        }
     }
 }
 
@@ -69,14 +66,23 @@ public enum TagFilter: String, CaseIterable, Sendable {
     case titlecase
     case lowercase
     case uppercase
+    /// `{artist:first(1)}` is the first letter
+    case first
+    case last
+    /// `{title:truncate(40)}` has at most 40 characters, and ends with a whole word
+    case truncate
+    /// `{title:replace("_", " ")}` puts the second text in each place of the first
+    case replace
 
-    /// The numbers that can be in its parentheses, or nil if it takes none
+    /// The numbers that can be in its parentheses, or nil if it takes no number
     var numbers: ClosedRange<Int>? {
         switch self {
             case .pad: 1...9
             case .gt: 0...999
             case .lt, .eq: 1...999
-            case .titlecase, .lowercase, .uppercase: nil
+            // A file name has 255 bytes at most
+            case .first, .last, .truncate: 1...255
+            case .titlecase, .lowercase, .uppercase, .replace: nil
         }
     }
 
@@ -85,7 +91,8 @@ public enum TagFilter: String, CaseIterable, Sendable {
         switch self {
             case .pad: PathTag.allCases.filter(\.isNumber)
             case .gt, .lt, .eq: [.track, .disc]
-            case .titlecase, .lowercase, .uppercase: PathTag.allCases.filter { !$0.isNumber }
+            case .titlecase, .lowercase, .uppercase, .first, .last, .truncate, .replace:
+                PathTag.allCases.filter { !$0.isNumber }
         }
     }
 }

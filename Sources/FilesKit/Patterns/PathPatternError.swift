@@ -20,6 +20,8 @@ public struct PathPatternError: Error, Sendable, Equatable, LocalizedError {
         case filterNumber(TagFilter)
         /// A number in parentheses, or nothing in them, after a filter that takes none
         case filterWithoutNumber(TagFilter)
+        /// No two texts in parentheses after a filter, or nothing to look for
+        case filterTexts(TagFilter)
         case quoteAfterFilter
         case emptyName
         case hiddenName
@@ -60,6 +62,10 @@ extension PathPatternError.Problem: CustomStringConvertible {
                     + " in parentheses, as in \(filter.example)"
             case .filterWithoutNumber(let filter):
                 "`\(filter.rawValue)` takes no parentheses. Write \(filter.example)"
+            case .filterTexts(let filter):
+                "`\(filter.rawValue)` needs a text to look for and a new one in parentheses, as in "
+                    + "\(filter.example). A text with a comma, or with a space at an end, needs"
+                    + " quotes"
             case .quoteAfterFilter:
                 "the text after a filter has no quotes. Write `\\\"` for the character itself"
             case .emptyName: "a folder or file name is empty"
@@ -105,7 +111,8 @@ extension TagFilter {
         switch self {
             case .pad: "numbers, such as {track} and {month}"
             case .gt, .lt, .eq: "{track} and {disc}"
-            case .titlecase, .lowercase, .uppercase: "texts, such as {title} and {artist}"
+            case .titlecase, .lowercase, .uppercase, .first, .last, .truncate, .replace:
+                "texts, such as {title} and {artist}"
         }
     }
 
@@ -116,6 +123,10 @@ extension TagFilter {
             case .lt: "`{track:lt(100)}`"
             case .eq: "`{disc:eq(1)}`"
             case .titlecase, .lowercase, .uppercase: "`{title:\(rawValue)}`"
+            case .first: "`{artist:first(1)}`"
+            case .last: "`{file:last(4)}`"
+            case .truncate: "`{title:truncate(40)}`"
+            case .replace: "`{title:replace(\"_\", \" \")}`"
         }
     }
 }

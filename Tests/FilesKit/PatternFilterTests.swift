@@ -147,8 +147,9 @@ struct LetterCaseTests {
             ("{artist:lowercase(Live)}x", "ac dc(Live)x"),
             ("{composer:uppercase|genre:uppercase - }{title:lowercase}", "ROCK - hells bells"),
             ("{composer:uppercase|\"none\"}", "none"),
-            // The last one counts
+            // From left to right
             ("{title:uppercase:lowercase}", "hells bells"),
+            ("{title:lowercase:titlecase}", "Hells Bells"),
         ] {
             let result = try PathPattern.parse(pattern, for: .music).get().path(for: file)
             #expect(result == .success(path + ".mp3"), "\(pattern)")

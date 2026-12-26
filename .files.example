@@ -68,6 +68,7 @@
 # {track} has two digits or more, so names sort in the order of the album
 # {disc:gt(1)-} is the disc and a "-", only if the album has more than one disc
 # {title:titlecase} starts each word with a capital letter
+# {artist:first(1)} is the first letter, for a folder of all artists with an A
 # "files check --help" lists all tags and filters
 # The rules are the ones of imagePath
 # musicPath = {album_artist|artist}/{album}/{disc:gt(1)-}{track} {title}

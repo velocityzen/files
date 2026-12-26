@@ -23,6 +23,8 @@ enum PatternHelp {
                              eq(1) is exactly 1
           {title:titlecase}  Each Word With A Capital. The others are lowercase and
                              uppercase. For all tags that are no number
+          {artist:first(1)}  The first character. Others are last(4), replace(_, -)
+                             and truncate(40), which ends with a whole word
           /                  The end of a folder name
           \\{                 The character {, and so for \\}, \\", \\# and \\\\
 

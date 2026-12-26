@@ -271,10 +271,18 @@ A filter comes after the name of a tag and a `:`.
 | `titlecase` | All texts | Each word starts with a capital letter: `hells bells` gives `Hells Bells` |
 | `lowercase` | All texts | All letters are small: `hells bells` |
 | `uppercase` | All texts | All letters are capitals: `HELLS BELLS` |
+| `first(1)` | All texts | The first character. `first(3)` is the first three |
+| `last(4)` | All texts | The last four characters |
+| `truncate(40)` | All texts | At most 40 characters, with a whole word at the end. If the first word is longer, it is cut |
+| `replace(_, -)` | All texts | A `-` in the place of each `_` |
 
 `gt`, `lt` and `eq` compare how many tracks or discs the album has, and not the number of the one file. With several of them, all must be true: `{track:gt(9):lt(100)}`. You can write the name of a filter in any case, such as `{title:TitleCase}`.
 
-`titlecase` keeps the other capitals of a text, such as the ones in `DJ` and `McCartney`. A text that is all in capitals gets small letters first, so `HELLS BELLS` gives `Hells Bells`.
+Filters for texts work from left to right. `{artist:replace("The ", ""):first(1)}/{artist}` puts `The Beatles` in the folder `B`. If the filters leave no text, the tag has no value.
+
+`replace` finds capital and small letters only as you write them. Put a text in quotes if it has a comma, a parenthesis, or a space at its start or end. To remove a text, replace it with nothing: `{title:replace(" (Remastered)", "")}`.
+
+`titlecase` keeps the other capitals of a text, such as the ones in `DJ` and `McCartney`. A text that is all in capitals gets small letters first, so `HELLS BELLS` gives `Hells Bells`. To lower the other capitals too, use `{title:lowercase:titlecase}`.
 
 Text after the last filter belongs to the tag. If the tag has no value, the text is left out too. With `{disc:gt(1)-}{track} {title}`, an album with two discs gets `2-03 Title`, and an album with one disc gets `03 Title`. A tag with `gt`, `lt` or `eq` never causes a skipped file.
 
