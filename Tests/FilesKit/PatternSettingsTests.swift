@@ -60,8 +60,15 @@ struct PatternSettingsTests {
         let inFile = try await Self.run([command], right: "imagePath = {yaer}/{file}\n")
         #expect(inFile.status == 2)
         #expect(inFile.right.isEmpty)
-        #expect(inFile.stderr.contains("Error: imagePath in "))
-        #expect(inFile.stderr.contains("/.files is not a valid pattern: unknown tag {yaer}."))
+        #expect(
+            inFile.stderr.contains(
+                """
+                /.files, line 1: imagePath is not a valid pattern: unknown tag {yaer}. \
+                Did you mean {year}? (character 2)
+                  {yaer}/{file}
+                   ^
+
+                """))
 
         let flag = try await Self.run([command, "--image-path", "{year}/"])
         #expect(flag.status == 2)

@@ -104,7 +104,7 @@ struct ProgressPrinter {
 
 /// Columns a string takes in a terminal. East Asian characters and emoji take two, and
 /// combining marks, which macOS file names often hold, take none.
-private func columns(_ text: String) -> Int {
+func columns(_ text: String) -> Int {
     text.reduce(0) { total, character in
         guard let first = character.unicodeScalars.first else {
             return total

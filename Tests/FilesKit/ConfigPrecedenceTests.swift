@@ -11,10 +11,10 @@ struct ConfigPrecedenceTests {
 
     @Test(".files takes exactly the format and strategy names the options take")
     func settingsNamesMatchTheOptions() {
-        #expect(Config.formats == Set(OutputFormat.allCases.map(\.rawValue)))
+        #expect(Set(Config.formats) == Set(OutputFormat.allCases.map(\.rawValue)))
         let strategies =
             Files.ConflictResolutionOption.allCases.map(\.rawValue) + ["left", "right"]
-        #expect(Config.conflictResolutions == Set(strategies))
+        #expect(Set(Config.conflictResolutions) == Set(strategies))
         #expect(strategies.allSatisfy { Files.ConflictResolutionOption(argument: $0) != nil })
     }
 

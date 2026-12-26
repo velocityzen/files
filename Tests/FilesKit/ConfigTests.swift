@@ -504,13 +504,14 @@ struct ConfigProperties {
     enum File: Sendable, CustomStringConvertible {
         case absent
         case unreadable
-        case text(content: String, settings: [String: String?])
+        /// `wrongLines` are the numbers of the lines that set nothing, but were meant to
+        case text(content: String, settings: [String: String?], wrongLines: [Int] = [])
 
         var description: String {
             switch self {
                 case .absent: "absent"
                 case .unreadable: "unreadable"
-                case .text(let content, _): content.debugDescription
+                case .text(let content, _, _): content.debugDescription
             }
         }
     }
@@ -543,6 +544,7 @@ struct ConfigProperties {
                 of: .element(of: [
                     "", "   ", "# deletions = true", "  # twoWay = true", "unknownKey = 1",
                     "Deletions = true", "deletions", "= true", "deletions =", "#noIgnore=1",
+                    "musicpath = {artist}", "videoPath {title}",
                 ]),
                 count: 0...4))
         for line in noise {
@@ -563,13 +565,18 @@ struct ConfigProperties {
                 settings[key] = .some(nil)
             }
         }
+        let wrongLines = ordered.enumerated().compactMap { index, line in
+            let text = line.line.trimmingCharacters(in: .whitespaces)
+            let isMeant = line.key.map { _ in line.expected == nil }
+            return isMeant ?? !(text.isEmpty || text.hasPrefix("#")) ? index + 1 : nil
+        }
         let lineEnding = try tc.draw(.element(of: ["\n", "\r\n", "\r"]))
         let byteOrderMark = try tc.draw(.bool(probability: 0.2))
         let content =
             (byteOrderMark ? "\u{FEFF}" : "")
             + ordered.map(\.line).joined(separator: lineEnding)
             + (try tc.draw(.bool()) ? lineEnding : "")
-        return .text(content: content, settings: settings)
+        return .text(content: content, settings: settings, wrongLines: wrongLines)
     }
 
     static func write(_ file: File, in directory: URL) throws {
@@ -577,7 +584,7 @@ struct ConfigProperties {
         switch file {
             case .absent: break
             case .unreadable: try Data([0x80, 0x81, 0xFE]).write(to: url)
-            case .text(let content, _): try Data(content.utf8).write(to: url)
+            case .text(let content, _, _): try Data(content.utf8).write(to: url)
         }
     }
 
@@ -587,7 +594,8 @@ struct ConfigProperties {
     /// within one file a key's last value that parses wins. Without `trustLeft`, the left's
     /// settings that can delete or overwrite files are dropped and reported, in order, as
     /// `key = value`. A pattern in the left one is always dropped. Only the files that exist and
-    /// are text are listed as loaded.
+    /// are text are listed as loaded. Each line that was meant to set something and does not is
+    /// reported by its number, whatever ends the lines.
     @Test(.hegel(testCases: 500))
     func loadingFollowsEachFileAndPrecedence() async throws {
         try await property(
@@ -618,7 +626,8 @@ struct ConfigProperties {
                 [
                     "left": File.absent,
                     "right": File.text(
-                        content: "dryRun = true\ndryRun = ture\n", settings: ["dryRun": "true"]),
+                        content: "dryRun = true\ndryRun = ture\n", settings: ["dryRun": "true"],
+                        wrongLines: [2]),
                     "trustLeft": true,
                 ],
                 // A misspelled strategy or format was kept as text, so the command fell back to
@@ -628,7 +637,8 @@ struct ConfigProperties {
                     "right": File.text(
                         content:
                             "conflictResolution = skip\nformat = json\nconflictResolution = Newest\nformat = jsno\n",
-                        settings: ["conflictResolution": "skip", "format": "json"]),
+                        settings: ["conflictResolution": "skip", "format": "json"],
+                        wrongLines: [3, 4]),
                     "trustLeft": true,
                 ],
             ],
@@ -636,6 +646,7 @@ struct ConfigProperties {
                 "dropped a setting", "right overrode left", "byte order mark",
                 "a comment after a value",
                 "a bad value kept an earlier one", "a later value replaced an earlier one",
+                "a wrong line", "a line that stops",
             ]
         ) { tc in
             let left = try tc.draw(Self.file, named: "left")
@@ -659,7 +670,7 @@ struct ConfigProperties {
             var ignored: [String] = []
             var loaded: [String] = []
             for (index, (file, directory)) in [(left, leftPath), (right, rightPath)].enumerated() {
-                guard case .text(_, var settings) = file else {
+                guard case .text(_, var settings, _) = file else {
                     continue
                 }
                 let path = URL(fileURLWithPath: directory).appendingPathComponent(".files").path(
@@ -685,9 +696,29 @@ struct ConfigProperties {
             #expect(Self.fields(config) == expected)
             #expect(config.ignoredSettings.map { "\($0.file): \($0.setting)" } == ignored)
             #expect(config.loadedFiles == loaded)
+
+            // Line 0 is the whole file. Only the right one can stop a command.
+            let wrong = [left, right].map { file in
+                switch file {
+                    case .absent: [Int]()
+                    case .unreadable: [0]
+                    case .text(_, _, let wrongLines): wrongLines
+                }
+            }
+            let isLeft = { (error: SettingError) in
+                "\(error.localizedDescription)".hasPrefix(leftPath)
+            }
+            #expect(config.warnings.filter(isLeft).map(\.line) == wrong[0])
+            let ofRight = config.errors + config.warnings.filter { !isLeft($0) }
+            #expect(ofRight.map(\.line).sorted() == wrong[1])
+            for error in config.errors {
+                #expect(error.line == 0 || error.text.contains("{"))
+                try tc.event("a line that stops")
+            }
+            if !config.warnings.isEmpty { try tc.event("a wrong line") }
             if !ignored.isEmpty { try tc.event("dropped a setting") }
             for file in [left, right] {
-                if case .text(let content, let settings) = file,
+                if case .text(let content, let settings, _) = file,
                     content.split(whereSeparator: \.isNewline).contains(where: { line in
                         settings.keys.contains {
                             line.drop { $0 == " " || $0 == "\t" }.hasPrefix($0)
@@ -698,7 +729,7 @@ struct ConfigProperties {
                 }
             }
             for file in [left, right] {
-                guard case .text(let content, _) = file else {
+                guard case .text(let content, _, _) = file else {
                     continue
                 }
                 var seen: [String: String] = [:]
@@ -722,10 +753,10 @@ struct ConfigProperties {
                     if parses { seen[key.name] = parts[1] }
                 }
             }
-            if case .text(let content, _) = left, content.hasPrefix("\u{FEFF}") {
+            if case .text(let content, _, _) = left, content.hasPrefix("\u{FEFF}") {
                 try tc.event("byte order mark")
             }
-            if case .text(let content, _) = right, content.hasPrefix("\u{FEFF}") {
+            if case .text(let content, _, _) = right, content.hasPrefix("\u{FEFF}") {
                 try tc.event("byte order mark")
             }
         }

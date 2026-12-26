@@ -28,6 +28,12 @@ public struct Config: Sendable, CustomStringConvertible {
     /// Settings dropped from the left .files, as "key = value"
     public var ignoredSettings: [(file: String, setting: String)] = []
 
+    /// What stops a command, apart from wrong patterns, which `PathPatterns.parse` finds
+    public var errors: [SettingError] = []
+
+    /// The lines that set nothing
+    public var warnings: [SettingError] = []
+
     public var description: String {
         var lines: [String] = []
         if let v = matchPrecision { lines.append("  matchPrecision = \(v)") }
@@ -60,6 +66,8 @@ public struct Config: Sendable, CustomStringConvertible {
     /// Right directory values override left directory values
     /// Within one file, a key's last value that parses wins: a value that doesn't parse
     /// sets nothing, so a misspelled `dryRun = ture` after `dryRun = true` keeps the preview.
+    /// Such a line is in `warnings`. A line that looks like a pattern and is none is in
+    /// `errors`, and so is a right .files that can't be read.
     /// A pattern is not read here. Its last value is kept as it is, also a wrong one, for
     /// `PathPatterns.parse` to refuse.
     ///
@@ -87,7 +95,7 @@ public struct Config: Sendable, CustomStringConvertible {
         let configs = await withTaskGroup(of: (Int, String, Config?).self) { group in
             for (index, path) in filePaths.enumerated() {
                 group.addTask {
-                    let config = await loadFromFile(path)
+                    let config = await read(path)
                     return (index, path, config)
                 }
             }
@@ -107,10 +115,15 @@ public struct Config: Sendable, CustomStringConvertible {
                     let removed =
                         (trustLeft ? [] : config.removeDestructiveSettings())
                         + config.removePatterns()
+                    // It can't choose where files go, so nothing in it is a reason to stop
+                    config.warnings = (config.errors + config.warnings).sortedByLine()
+                    config.errors = []
                     merged.ignoredSettings += removed.map { (file: path, setting: $0) }
                 }
                 merged = merged.merged(with: config)
-                merged.loadedFiles.append(path)
+                merged.loadedFiles += config.loadedFiles
+                merged.errors += config.errors
+                merged.warnings += config.warnings
             }
         }
 
@@ -168,103 +181,11 @@ public struct Config: Sendable, CustomStringConvertible {
         return result
     }
 
-    /// Parses a .files configuration file
-    @concurrent
-    private static func loadFromFile(_ path: String) async -> Config? {
-        await Task.detached {
-            guard var content = try? String(contentsOfFile: path, encoding: .utf8) else {
-                return nil
-            }
-            // Foundation keeps a byte order mark on some platforms
-            if content.hasPrefix("\u{FEFF}") {
-                content.removeFirst()
-            }
-
-            var config = Config()
-
-            for line in content.components(separatedBy: .newlines) {
-                let trimmed = withoutComment(line).trimmingCharacters(in: .whitespaces)
-
-                guard !trimmed.isEmpty else {
-                    continue
-                }
-
-                let parts = trimmed.split(
-                    separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-                guard parts.count == 2 else {
-                    continue
-                }
-
-                let key = parts[0].trimmingCharacters(in: .whitespaces)
-                let value = parts[1].trimmingCharacters(in: .whitespaces)
-
-                // A value that doesn't parse sets nothing, so a key's earlier value stays
-                switch key {
-                    case "matchPrecision":
-                        config.matchPrecision = parseFraction(value) ?? config.matchPrecision
-                    case "sizeTolerance":
-                        config.sizeTolerance = parseFraction(value) ?? config.sizeTolerance
-                    case "concurrentReads":
-                        config.concurrentReads =
-                            Int(value).flatMap { $0 >= 1 ? $0 : nil } ?? config.concurrentReads
-                    case "recursive":
-                        config.recursive = parseBool(value) ?? config.recursive
-                    case "deletions":
-                        config.deletions = parseBool(value) ?? config.deletions
-                    case "showMoreRight":
-                        config.showMoreRight = parseBool(value) ?? config.showMoreRight
-                    case "dryRun":
-                        config.dryRun = parseBool(value) ?? config.dryRun
-                    case "verbose":
-                        config.verbose = parseBool(value) ?? config.verbose
-                    case "format":
-                        config.format = Self.formats.contains(value) ? value : config.format
-                    case "twoWay":
-                        config.twoWay = parseBool(value) ?? config.twoWay
-                    case "conflictResolution":
-                        config.conflictResolution =
-                            Self.conflictResolutions.contains(value)
-                            ? value : config.conflictResolution
-                    case "noIgnore":
-                        config.noIgnore = parseBool(value) ?? config.noIgnore
-                    default:
-                        if let kind = MediaKind(settingName: key) {
-                            config.patterns[kind] = PatternSetting(value, from: .file(path))
-                        }
-                }
-            }
-
-            return config
-        }.value
-    }
-
-    /// A line up to its comment, which starts at `#`, also after a value. A `#` after a `\` is
-    /// part of a pattern.
-    private static func withoutComment(_ line: String) -> Substring {
-        var isEscaped = false
-        return line.prefix { character in
-            defer { isEscaped = character == "\\" && !isEscaped }
-            return character != "#" || isEscaped
-        }
-    }
-
     /// The names `format` takes, as the commands' `--format` does
-    static let formats: Set<String> = ["text", "json", "summary"]
+    static let formats = ["text", "json", "summary"]
 
     /// The names `conflictResolution` takes, as `--conflict-resolution` does
-    static let conflictResolutions: Set<String> = [
-        "newest", "source", "destination", "skip", "left", "right",
+    static let conflictResolutions = [
+        "newest", "source", "destination", "left", "right", "skip",
     ]
-
-    private static func parseFraction(_ value: String) -> Double? {
-        Double(value).flatMap { (0...1).contains($0) ? $0 : nil }
-    }
-
-    private static func parseBool(_ value: String) -> Bool? {
-        switch value.lowercased() {
-            case "true", "yes", "1": return true
-            case "false", "no", "0": return false
-            default: return nil
-        }
-    }
 }

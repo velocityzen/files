@@ -38,8 +38,7 @@ extension PathPatternError.Problem: CustomStringConvertible {
         switch self {
             case .empty: "the pattern is empty"
             case .unknownTag(let name, let kind):
-                "unknown tag {\(name)}. The \(kind.rawValue) tags are "
-                    + PathTag.tags(of: kind).map(\.rawValue).joined(separator: ", ")
+                "unknown tag {\(name)}. " + PathTag.hint(for: name, in: kind)
             case .missingTag: "a tag name is missing in the braces"
             case .unclosedBrace: "`{` has no `}` after it. Write `\\{` for the character itself"
             case .unopenedBrace: "`}` has no `{` before it. Write `\\}` for the character itself"
@@ -62,6 +61,29 @@ extension PathPatternError.Problem: CustomStringConvertible {
             case .hiddenName: "a folder or file name starts with a dot"
             case .slashInBraces: "a `/` in braces makes no folder. Put it outside the braces"
             case .slashAtEnd: "the pattern ends in `/` and has no file name"
+        }
+    }
+}
+
+extension PathTag {
+    /// The tag that was meant, or else all the right ones
+    fileprivate static func hint(for name: String, in kind: MediaKind) -> String {
+        let names = tags(of: kind).map(\.rawValue)
+        let kinds = MediaKind.allCases.filter { tags(of: $0).map(\.rawValue).contains(name) }
+        let all = "The \(kind.rawValue) tags are \(names.joined(separator: ", "))"
+        guard kinds.isEmpty else {
+            return "It is a tag of \(kinds.map(\.plural).joined(separator: " and ")). \(all)"
+        }
+        return name.misspelled(oneOf: names).map { "Did you mean {\($0)}?" } ?? all
+    }
+}
+
+extension MediaKind {
+    fileprivate var plural: String {
+        switch self {
+            case .image: "images"
+            case .music: "music files"
+            case .video: "videos"
         }
     }
 }

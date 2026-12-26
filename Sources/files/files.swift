@@ -15,6 +15,7 @@ struct Files: AsyncParsableCommand {
             - Conflict resolution strategies
             - Cue sheet splitting of album images
             - Tags of images, music and videos, and names made from them
+            - Checks of settings and patterns before a copy
             - Dry-run mode for previewing changes
             """,
         version: "1.6.0",
@@ -25,6 +26,7 @@ struct Files: AsyncParsableCommand {
             CopyCommand.self,
             CutCommand.self,
             TagsCommand.self,
+            CheckCommand.self,
         ],
         defaultSubcommand: CompareCommand.self
     )

@@ -13,7 +13,7 @@ A fast and efficient command-line tool for comparing and synchronizing directori
 - **Fuzzy size tolerance** - Treat fuzzy-matched files with similar sizes as renamed rather than modified
 - **Clear exit codes** - Easy integration with scripts and CI/CD pipelines
 - **Pattern-based file filtering** - Use .filesignore to exclude files from operations
-- **Configuration files** - Use .files to set default options per directory
+- **Configuration files** - Use .files to set default options per directory. `files check` finds mistakes in them. See [Check Command](#check-command)
 
 ### Directory Synchronization
 - **One-way sync** - Mirror source directory to destination
@@ -154,7 +154,15 @@ Every command reads `imagePath`, `musicPath` and `videoPath` only from the desti
 
 ### Format
 
-Simple `key = value` format, one per line. A comment starts with `#`, on its own line or after a value. If a key appears more than once, its last valid value wins. A value that is not valid for its key sets nothing, so a misspelled `dryRun = ture` after `dryRun = true` keeps the preview. A wrong `imagePath`, `musicPath` or `videoPath` is different: it stops the command.
+Simple `key = value` format, one per line. A comment starts with `#`, on its own line or after a value. If a key appears more than once, its last valid value wins. A value that is not valid for its key sets nothing, so a misspelled `dryRun = ture` after `dryRun = true` keeps the preview. Files prints a warning for each such line and for each unknown key.
+
+These problems in the destination `.files` stop the command with exit code 2, before it reads or changes any other file:
+
+- `imagePath`, `musicPath` or `videoPath` has a wrong pattern.
+- A line has an unknown key or no `=`, but it contains a `{`. It is probably a pattern, such as `musicpath = {artist}/{title}`.
+- The file cannot be read, or it is not UTF-8 text.
+
+To find all problems before you copy, use the [Check Command](#check-command).
 
 ```
 # Fuzzy matching settings
@@ -180,7 +188,7 @@ deletions = false
 | `verbose` | `true/false` | Show detailed output |
 | `format` | `text/json/summary` | Output format |
 | `twoWay` | `true/false` | Enable two-way sync |
-| `conflictResolution` | `newest/left/right/skip` | Conflict resolution strategy |
+| `conflictResolution` | `newest/source/destination/left/right/skip` | Conflict resolution strategy |
 | `noIgnore` | `true/false` | Disable .filesignore loading |
 | `imagePath` | pattern | Where images go in the destination. See [Naming Files by Their Tags](#naming-files-by-their-tags) |
 | `musicPath` | pattern | Where music files go in the destination. See [Naming Files by Their Tags](#naming-files-by-their-tags) |
@@ -227,7 +235,7 @@ musicPath = {album_artist|artist}/{album}/{disc:gt(1)-}{track} {title}
 videoPath = {year}/{year}-{month}-{day}/{file}
 ```
 
-To see which tags a file has, and which path a pattern gives it, use the [Tags Command](#tags-command).
+To see which tags a file has, and which path a pattern gives it, use the [Tags Command](#tags-command). To check the patterns in a `.files` without any media file, use the [Check Command](#check-command).
 
 A pattern works in `cp`, `compare` and one-way `sync`. Images, music files and videos each have a pattern of their own. All other files keep their paths, and so does a kind without a pattern.
 
@@ -339,7 +347,15 @@ A mirror deletes each file in the destination that no source file maps to. If th
 
 ### Invalid Patterns
 
-A wrong pattern stops the command with exit code 2 before any file changes. The message names the place of the pattern and the problem. Two-way sync stops the same way, because a path does not lead back to the original name. To run once without the patterns in a `.files`, use `--no-patterns`.
+A wrong pattern stops the command with exit code 2 before Files reads or changes any other file. The message names the line in the `.files` and the problem, and a `^` shows the wrong character:
+
+```
+Error: /Volumes/Music/.files, line 3: musicPath is not a valid pattern: unknown tag {titel}. Did you mean {title}? (character 11)
+  {artist}/{titel}
+            ^
+```
+
+If several patterns are wrong, Files prints all of them. Two-way sync stops the same way, because a path does not lead back to the original name. To run once without the patterns in a `.files`, use `--no-patterns`.
 
 ## Terminal Status Reports
 
@@ -571,6 +587,38 @@ With `--format json`, the output is a list with one object for each file. Each o
 - `0` - All files were read. A tag without a value is not an error
 - `1` - One or more files could not be read. The command prints the reason and goes on with the next file
 - `2` - The pattern is not valid
+
+### Check Command
+
+Check a `.files` before you use it:
+
+```bash
+files check [<path>...]
+```
+
+A path is a directory with a `.files`, or a `.files` itself. Without a path, the command checks the current directory. It reads only the `.files`, so it is fast on a slow volume too, and it changes nothing:
+
+```bash
+files check /Volumes/Music
+```
+
+```
+/Volumes/Music/.files: 2 problems
+  line 1: musicPath is not a valid pattern: unknown tag {titel}. Did you mean {title}? (character 11)
+    {artist}/{titel}
+              ^
+  line 2: unknown setting `deletons`. Did you mean `deletions`?
+  imagePath gives paths such as 2026/2026-12-26/IMG_0001.JPG
+```
+
+For each right pattern, the last lines show the path of a file with made-up tags. To see the path of a real file, use the [Tags Command](#tags-command).
+
+`files check --help` lists all settings with their values, and all tags and filters that a pattern can have. The help of `cp`, `sync`, `compare` and `tags` lists the tags and filters too.
+
+#### Exit Codes
+
+- `0` - Nothing is wrong
+- `2` - A `.files` has a problem, or there is none at a path
 
 ## Fuzzy Filename Matching
 

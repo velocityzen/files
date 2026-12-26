@@ -62,7 +62,7 @@ struct TagsReport {
     // MARK: - Text
 
     var text: String {
-        ([path] + lines.map { "  \(Self.printable($0))" }).joined(separator: "\n")
+        ([path] + lines.map { "  \(OutputFormatter.printable($0))" }).joined(separator: "\n")
     }
 
     private var lines: [String] {
@@ -79,17 +79,6 @@ struct TagsReport {
             case .success(let path): "new path: \(path)"
             case .failure(let missing): "no new path: \(missing.localizedDescription)"
         }
-    }
-
-    /// Without line ends, and without the characters that give orders to a terminal. The text
-    /// of a tag comes from whoever made the file.
-    private static func printable(_ text: String) -> String {
-        String(
-            String.UnicodeScalarView(
-                text.unicodeScalars.map { scalar in
-                    [.control, .lineSeparator, .paragraphSeparator]
-                        .contains(scalar.properties.generalCategory) ? " " : scalar
-                }))
     }
 
     // MARK: - JSON

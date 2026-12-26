@@ -15,6 +15,8 @@ extension Files {
 
                 The files count as one copy: the tracks of an album get as many digits as the
                 biggest track number among them needs.
+
+                \(PatternHelp.patterns)
                 """
         )
 
@@ -53,9 +55,11 @@ extension Files {
             return MediaKind.allCases.filter(kinds.contains)
                 .traverse { kind in
                     PathPattern.parse(pattern, for: kind).tapError { error in
-                        OutputFormatter.printDiagnostic(
+                        let description =
                             "Error: --pattern is not a valid pattern for \(kind.rawValue) files: \(error.localizedDescription)"
-                        )
+                        let excerpt = OutputFormatter.excerpt(of: pattern, at: error)
+                        OutputFormatter.printDiagnostic(
+                            ([description] + excerpt.map { "  \($0)" }).joined(separator: "\n"))
                     }
                 }
                 .map(PathPatterns.init)

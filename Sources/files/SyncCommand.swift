@@ -21,6 +21,9 @@ extension Files {
 
                 Options can also be set in a .files configuration file placed in either directory.
                 CLI flags override .files settings. Use --no-config to disable .files loading.
+                'files check' lists the settings, and checks the ones in a .files.
+
+                \(PatternHelp.patterns)
                 """
         )
 

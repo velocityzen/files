@@ -33,7 +33,18 @@ enum OutputFormatter {
 
         for (file, setting) in config.ignoredSettings {
             printDiagnostic(
-                "Warning: ignoring '\(setting)' from source config \(file); settings that delete, overwrite or rename files are only read from the destination .files or CLI flags"
+                "Warning: ignoring '\(printable(setting))' from source config \(file); settings that delete, overwrite or rename files are only read from the destination .files or CLI flags"
+            )
+        }
+
+        // A `.files` in the source can be of another program, with any number of lines
+        let shown = 5
+        for warning in config.warnings.prefix(shown) {
+            printDiagnostic("Warning: \(printable(warning.localizedDescription))")
+        }
+        if config.warnings.count > shown {
+            printDiagnostic(
+                "Warning: \(config.warnings.count - shown) more problems. 'files check' lists all of them"
             )
         }
 

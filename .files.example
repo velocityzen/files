@@ -7,6 +7,7 @@
 # ignored with a warning. For every command, so are imagePath,
 # musicPath and videoPath.
 # Use --no-config to disable .files loading.
+# Use "files check <directory>" to find mistakes in a .files.
 
 # Fuzzy filename matching threshold (0.0 to 1.0)
 # 1.0 = exact matches only, lower values allow fuzzy matching
@@ -48,7 +49,7 @@
 # twoWay = false
 
 # Conflict resolution strategy for two-way sync:
-# newest, left, right, skip
+# newest, source, destination, left, right, skip
 # conflictResolution = newest
 
 # Disable .filesignore pattern matching (true/false)
@@ -64,8 +65,10 @@
 
 # Where music files go in the destination, by their artist, album and title
 # {track} has two digits or more, so names sort in the order of the album
+# {disc:gt(1)-} is the disc and a "-", only if the album has more than one disc
+# "files check --help" lists all tags and filters
 # The rules are the ones of imagePath
-# musicPath = {album_artist|artist}/{album}/{track} {title}
+# musicPath = {album_artist|artist}/{album}/{disc:gt(1)-}{track} {title}
 
 # Where videos go in the destination, by their date, camera, title or show
 # A video of a show: {show}/Season {season}/{show} {season}x{episode} {title}

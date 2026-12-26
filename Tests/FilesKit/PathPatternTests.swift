@@ -204,6 +204,9 @@ struct PathPatternProperties {
                     #expect((1...text.count + 1).contains(error.position))
                     try tc.event("wrong pattern")
                 case .success(let pattern):
+                    // The example of `files check` has a value for every tag
+                    #expect(pattern.example.flatMap(Self.problem) == nil)
+                    #expect(pattern.example != nil)
                     switch pattern.path(for: file) {
                         case .failure(let missing):
                             #expect(!missing.tags.isEmpty)
