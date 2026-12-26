@@ -146,11 +146,16 @@ package.targets.append(
     )
 )
 
+/// A library and the bytes that its tests make files of
+func tested(_ library: String) -> [Target.Dependency] {
+    Set([library, "MediaBytes"]).sorted().map { .target(name: $0) }
+}
+
 for library in ["MediaBytes", "ImageTags", "MusicTags", "VideoTags"] {
     package.targets.append(
         .testTarget(
             name: "\(library)Tests",
-            dependencies: [.target(name: library), "MediaBytes", "MediaSamples"],
+            dependencies: tested(library) + ["MediaSamples"],
             path: "Tests/\(library)",
             swiftSettings: tagSettings
         )
@@ -161,9 +166,7 @@ for library in ["MediaBytes", "ImageTags", "MusicTags"] {
     package.targets.append(
         .testTarget(
             name: "\(library)PropertyTests",
-            dependencies: [
-                .target(name: library), "MediaBytes", "MediaFuzzing", "MediaSamples", hegel,
-            ],
+            dependencies: tested(library) + ["MediaFuzzing", "MediaSamples", hegel],
             swiftSettings: tagSettings
         )
     )

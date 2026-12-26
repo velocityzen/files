@@ -35,6 +35,22 @@ extension TagFormat<MusicTags> {
                 .flatMap(id3Tags)
         })
 
+    static let m4a = TagFormat(
+        fileExtensions: ["m4a", "m4b"],
+        recognizes: { $0.name(at: 4) == "ftyp" },
+        read: M4A.tags(in:))
+
+    /// Monkey's Audio and WavPack
+    static let ape = TagFormat(
+        fileExtensions: ["ape", "wv"],
+        recognizes: { ["MAC ", "wvpk"].contains($0.name(at: 0)) },
+        read: { file in APE.tags(in: file).orIfEmpty { ID3v1.tags(in: file) } })
+
+    static let wma = TagFormat(
+        fileExtensions: ["wma"],
+        recognizes: { $0.starts(with: ASF.marker) },
+        read: ASF.tags(in:))
+
     /// Sound without a header, which starts with eleven set bits, or a tag before it
     static let mp3 = TagFormat(
         fileExtensions: ["mp3"],

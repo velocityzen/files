@@ -2,6 +2,7 @@
   "SourceFile": "exiftool/music/AIFF.aif",
   "Artist": "the artist",
   "Album": "the album",
+  "Author": "Phil Harvey",
   "Track": 1,
   "PartOfSet": "1/1",
   "Year": 2006,
@@ -49,6 +50,7 @@
   "Album": "album",
   "AlbumArtist": "album artist",
   "TrackNumber": "1 of 2",
+  "DiskNumber": "1 of 3",
   "ContentCreateDate": 2006,
   "Genre": "Children’s Music",
   "Composer": "Composer"
@@ -75,6 +77,17 @@
   "Track": "3/12",
   "PartOfSet": "2/2",
   "RecordingTime": "2026:12:26",
+  "Genre": "Jazz",
+  "Composer": "A Composer"
+},
+{
+  "SourceFile": "tagged/music/ASF.wma",
+  "Title": "Título 日本",
+  "AlbumArtist": "Album Artist",
+  "Author": "The Artist",
+  "AlbumTitle": "An Album",
+  "TrackNumber": "3/12",
+  "PartOfSet": "2/2",
   "Genre": "Jazz",
   "Composer": "A Composer"
 },
@@ -137,6 +150,30 @@
   "Composer": "A Composer"
 },
 {
+  "SourceFile": "tagged/music/M4A.m4a",
+  "Title": "Título 日本",
+  "Artist": "The Artist",
+  "Album": "An Album",
+  "AlbumArtist": "Album Artist",
+  "TrackNumber": "3 of 12",
+  "DiskNumber": "2 of 2",
+  "ContentCreateDate": "2026:12:26",
+  "Genre": "Jazz",
+  "Composer": "A Composer"
+},
+{
+  "SourceFile": "tagged/music/M4B.m4b",
+  "Title": "Título 日本",
+  "Artist": "The Artist",
+  "Album": "An Album",
+  "AlbumArtist": "Album Artist",
+  "TrackNumber": "3 of 12",
+  "DiskNumber": "2 of 2",
+  "ContentCreateDate": "2026:12:26",
+  "Genre": "Jazz",
+  "Composer": "A Composer"
+},
+{
   "SourceFile": "tagged/music/Opus.opus",
   "Title": "Título 日本",
   "Artist": "The Artist",
@@ -164,6 +201,18 @@
   "Albumartist": "Album Artist",
   "TrackNumber": "3/12",
   "Discnumber": "2/2",
+  "Date": "2026-12-26",
+  "Genre": "Jazz",
+  "Composer": "A Composer"
+},
+{
+  "SourceFile": "tagged/music/WavPack.wv",
+  "Title": "Título 日本",
+  "Artist": "The Artist",
+  "Album": "An Album",
+  "AlbumArtist": "Album Artist",
+  "Track": "3/12",
+  "Disc": "2/2",
   "Date": "2026-12-26",
   "Genre": "Jazz",
   "Composer": "A Composer"

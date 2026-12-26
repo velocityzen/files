@@ -272,7 +272,7 @@ Files uses the extension of a file to find its kind, and its content to find the
 | Kind | Formats | Extensions |
 |------|---------|------------|
 | Images | JPEG, HEIC, AVIF, TIFF, PNG, WebP | `jpg`, `jpeg`, `jpe`, `heic`, `heif`, `hif`, `avif`, `tif`, `tiff`, `png`, `webp` |
-| Music | FLAC, MP3, Ogg Vorbis, Opus, WAV, AIFF | `flac`, `mp3`, `ogg`, `oga`, `opus`, `wav`, `aif`, `aiff`, `aifc` |
+| Music | FLAC, MP3, AAC and ALAC in M4A, Ogg Vorbis, Opus, WAV, AIFF, Monkey's Audio, WavPack, WMA | `flac`, `mp3`, `m4a`, `m4b`, `ogg`, `oga`, `opus`, `wav`, `aif`, `aiff`, `aifc`, `ape`, `wv`, `wma` |
 
 A tag never makes a folder or a hidden file. If a tag holds a character that a file name cannot hold, such as `/`, the name gets a `_` in its place.
 

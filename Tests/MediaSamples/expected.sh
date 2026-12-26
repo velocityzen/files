@@ -9,6 +9,6 @@ exiftool=${1:-exiftool}
 
 # ExifTool takes the text of WAV as Latin-1 if it is not told that it is UTF-8
 "$exiftool" -q -json -charset riff=utf8 -Title -Artist -Album -Product -AlbumArtist -Band \
-    -Track -TrackNumber -DiscNumber -PartOfSet -Year -RecordingTime -DateCreated \
+    -Author -AlbumTitle -Track -TrackNumber -Disc -DiscNumber -DiskNumber -PartOfSet -Year -RecordingTime -DateCreated \
     -ContentCreateDate -Date -Genre -Composer exiftool/music/* tagged/music/* \
     > expected/music.json

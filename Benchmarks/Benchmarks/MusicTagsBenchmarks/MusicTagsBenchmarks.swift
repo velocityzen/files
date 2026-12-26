@@ -29,7 +29,8 @@ let benchmarks: @Sendable () -> Void = {
     let samples = [
         ("FLAC", "FLAC.flac"), ("ID3v2.3", "ID3v23.mp3"), ("ID3v2.4", "ID3v24.mp3"),
         ("ID3v1", "ID3v1.mp3"), ("Ogg Vorbis", "Vorbis.ogg"), ("Opus", "Opus.opus"),
-        ("WAV", "RIFF.wav"), ("AIFF", "AIFF.aiff"),
+        ("WAV", "RIFF.wav"), ("AIFF", "AIFF.aiff"), ("M4A", "M4A.m4a"),
+        ("WavPack", "WavPack.wv"), ("WMA", "ASF.wma"),
     ]
     .map { format, name in (format, MediaFixture.sample("tagged/music/\(name)")) }
 

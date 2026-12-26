@@ -29,6 +29,7 @@ Some files need more options:
 | File | Options |
 |------|---------|
 | `AIFF.aiff` | `-write_id3v2 1` |
+| `ASF.wma` | `-c:a wmav2`, and `anullsrc=r=44100:cl=mono` for the silence |
 | `FLAC.ogg` | `-c:a flac` |
 | `ID3v23.mp3`, `ID3v24.mp3` | `-id3v2_version 3`, `-id3v2_version 4` |
 | `Opus.opus` | `-c:a libopus -ar 48000` |

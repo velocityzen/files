@@ -29,7 +29,9 @@ public struct MusicTags: Sendable, Equatable {
         self.composer = composer
     }
 
-    static let formats: [TagFormat<MusicTags>] = [.flac, .ogg, .wav, .aiff, .mp3]
+    static let formats: [TagFormat<MusicTags>] = [
+        .flac, .m4a, .ogg, .wav, .aiff, .ape, .wma, .mp3,
+    ]
 
     /// The extensions of the files this reads, in lower case and without the dot
     public static let fileExtensions = MediaBytes.fileExtensions(of: formats)

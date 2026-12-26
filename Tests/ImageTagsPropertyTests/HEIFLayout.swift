@@ -38,21 +38,17 @@ struct HEIFLayout: Sendable {
             skipped: try tc.draw(.int(in: 0...7), named: "skipped"))
     }
 
-    private static func box(_ name: String, _ content: [UInt8]) -> [UInt8] {
-        big(content.count + 8, 4) + Array(name.utf8) + content
-    }
-
     func file(items: [[UInt8]], exif: [UInt8]?) -> [UInt8] {
         let exifItem = exif.map { big(skipped, 4) + [UInt8](repeating: 7, count: skipped) + $0 }
         let all = items.map { ("hvc1", $0) } + (exifItem.map { [("Exif", $0)] } ?? [])
         let data = all.flatMap(\.1)
-        let type = Self.box("ftyp", Array("heic".utf8) + [0, 0, 0, 0] + Array("mif1".utf8))
+        let type = box("ftyp", Array("heic".utf8) + [0, 0, 0, 0] + Array("mif1".utf8))
 
         // The size of `meta` doesn't depend on the offsets in it, so they can come from a draft
         let draft = metadata(all, dataStart: 0, data: data)
         let dataStart = isInMetadata ? 0 : type.count + draft.count + 8
         return type + metadata(all, dataStart: dataStart, data: data)
-            + Self.box("mdat", isInMetadata ? [] : data)
+            + box("mdat", isInMetadata ? [] : data)
     }
 
     private func metadata(_ items: [(String, [UInt8])], dataStart: Int, data: [UInt8]) -> [UInt8] {
@@ -78,18 +74,18 @@ struct HEIFLayout: Sendable {
                 locations +=
                     big(1, indexWidth) + big(start - base, offsetWidth) + big(length, lengthWidth)
             }
-            names += Self.box(
+            names += box(
                 "infe",
                 [hasWideNumbers ? 3 : 2, 0, 0, 0] + big(number, hasWideNumbers ? 4 : 2) + [0, 0]
                     + Array(type.utf8) + [0])
             offset += content.count
         }
-        let lists = [Self.box("iinf", names), Self.box("iloc", locations)]
-        return Self.box(
+        let lists = [box("iinf", names), box("iloc", locations)]
+        return box(
             "meta",
-            [0, 0, 0, 0] + Self.box("hdlr", [UInt8](repeating: 0, count: 25))
+            [0, 0, 0, 0] + box("hdlr", [UInt8](repeating: 0, count: 25))
                 + (areLocationsFirst ? lists.reversed() : lists).flatMap(\.self)
-                + (isInMetadata ? Self.box("idat", data) : []))
+                + (isInMetadata ? box("idat", data) : []))
     }
 }
 
