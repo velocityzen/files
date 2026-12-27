@@ -16,8 +16,12 @@ package final class ByteReader {
     /// together with the text, so the parser must read both.
     @usableFromInline
     package static let defaultLimit = 16 * 1024 * 1024
-    /// The lowest cost of one read, in bytes. Even a short read takes a system call.
-    package static let minimumCost = 512
+    /// The lowest cost of one read, in bytes. Even a short read takes time.
+    ///
+    /// The default limit permits 262,144 short reads, which take less than a second. A valid file
+    /// can need many of them. For example, ffmpeg divides the pixels of a PNG file into chunks of
+    /// 4 KB, and the parser reads the header of each chunk.
+    package static let minimumCost = 64
 
     /// The size of the file, in bytes.
     package let size: Int

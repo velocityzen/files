@@ -43,4 +43,37 @@ struct ChunksTests {
         #expect(part.read(at: 6, upTo: 1) == .failure(.damaged))
         #expect(try part.section(from: 5).get().size == 0)
     }
+
+    /// A PNG file that has only chunks of pixels, all with the same size. The bytes are made when
+    /// they are read.
+    private func pixels(chunkSize: Int, count: Int) -> ByteSection {
+        let header =
+            withUnsafeBytes(of: UInt32(chunkSize).bigEndian, Array.init) + Array("IDAT".utf8)
+        let step = header.count + chunkSize + 4
+        return ByteSection(
+            ByteReader(size: count * step, limit: ByteReader.defaultLimit, windowSize: 4_096) {
+                buffer, offset in
+                buffer.initializeMemory(as: UInt8.self, repeating: 0)
+                for chunk in offset / step...(offset + buffer.count) / step {
+                    for (index, byte) in header.enumerated() {
+                        let place = chunk * step + index - offset
+                        if buffer.indices.contains(place) { buffer[place] = byte }
+                    }
+                }
+                return .success(buffer.count)
+            })
+    }
+
+    @Test("A large file with the chunks of 4 KB that ffmpeg writes is not over the limit")
+    func manyChunks() {
+        let result = pixels(chunkSize: 4_096, count: 193_000_000 / 4_108).chunk("eXIf", .png)
+        #expect(result.map { $0 == nil } == .success(true))
+    }
+
+    @Test("A file that is made of very many small chunks reaches the limit")
+    func tooManyChunks() {
+        #expect(throws: MediaTagsError.readLimitExceeded) {
+            try pixels(chunkSize: 0, count: 10_000_000).chunk("eXIf", .png).get()
+        }
+    }
 }

@@ -16,11 +16,14 @@ struct ByteReaderProperties {
         var count: Int
     }
 
+    static let least = ByteReader.minimumCost
+
     /// Contents around the least that a read costs. The bytes repeat a short pattern, so a
     /// large size takes few choices.
     static let contents: Gen<[UInt8]> = Hegel.zip(
         Gen.oneOf(
-            .int(in: 0...40), .element(of: [511, 512, 513, 1_024, 4_096, 4_097, 20_000, 60_000]),
+            .int(in: 0...40),
+            .element(of: [least - 1, least, least + 1, 1_024, 4_096, 4_097, 20_000, 60_000]),
             .int(in: 0...5_000)),
         Gen.bytes(count: 1...9)
     )
@@ -46,7 +49,8 @@ struct ByteReaderProperties {
 
     /// Too little for one read, enough for a few, and enough for all
     static let limits: Gen<Int> = .oneOf(
-        .element(of: [0, 511, 512, 513, 1_024, 1_536]), .int(in: 0...20_000),
+        .element(of: [0, least - 1, least, least + 1, 2 * least, 3 * least]),
+        .int(in: 0...20_000),
         .element(of: [ByteReader.defaultLimit]))
 
     static func isInside(_ read: Read, size: Int) -> Bool {
@@ -74,7 +78,7 @@ struct ByteReaderProperties {
             var left = limit
             for read in reads {
                 let result = reader.read(at: read.offset, count: read.count)
-                let cost = read.count < 512 ? 512 : read.count
+                let cost = read.count < Self.least ? Self.least : read.count
                 if !Self.isInside(read, size: contents.count) {
                     #expect(result == .failure(.damaged))
                     try tc.event("outside")

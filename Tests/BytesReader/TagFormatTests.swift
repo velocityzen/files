@@ -61,7 +61,8 @@ struct TagFormatTests {
                 fileExtensions: ["jpg"], recognizes: { _ in true },
                 read: { $0.read(at: 0, count: 600).map(\.count) })
         ]
-        #expect(readTags(at: path, in: twoReads, limit: 1_112) == .success(600))
-        #expect(readTags(at: path, in: twoReads, limit: 1_111) == .failure(.readLimitExceeded))
+        let cost = ByteReader.minimumCost + 600
+        #expect(readTags(at: path, in: twoReads, limit: cost) == .success(600))
+        #expect(readTags(at: path, in: twoReads, limit: cost - 1) == .failure(.readLimitExceeded))
     }
 }
