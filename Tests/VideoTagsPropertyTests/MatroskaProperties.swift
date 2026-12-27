@@ -19,6 +19,7 @@ struct MatroskaProperties {
             reaching: [
                 "beforeVideo", "afterVideo", "inSecondList", "levels", "names of ffmpeg",
                 "unknown sizes", "title of a tag", "date", "a date before 2001",
+                "a large identifier", "all tracks",
             ]
         ) { tc in
             let file = try tc.draw(MatroskaFile.any, named: "file")
@@ -46,12 +47,24 @@ struct MatroskaProperties {
                 ? [("TITLE", 70), ("PART_NUMBER", 60), ("PART_NUMBER", 50)]
                 : [("SHOW", 50), ("Season_Number", 50), ("EPISODE_SORT", 50)]
             let written = [show, season.map(String.init), episode.map { "\($0)/12" }]
-            let ofTrack = element(0x63C5, [7])
+            // A track, an edition, a chapter or an attachment, with an identifier of 1 to 8
+            // bytes, which can come after a target that means all of them
+            let kind = Gen<Int>.element(of: [0x63C5, 0x63C9, 0x63C4, 0x63C6])
+            let target = try tc.draw(kind, named: "target")
+            let identifier = try tc.draw(
+                .bytes(count: 1...8).filter { $0.contains { $0 != 0 } }, named: "identifier")
+            let zeros = try tc.draw(.optional(.int(in: 0...8)), named: "zeros")
+            let all = try zeros.map {
+                element(try tc.draw(kind, named: "target of all"), [UInt8](repeating: 0, count: $0))
+            }
+            let ofPart = (all ?? []) + element(target, identifier)
             let tags =
-                MatroskaFile.tag(level: nil, targets: ofTrack, [("TITLE", "Of a track")])
+                MatroskaFile.tag(level: nil, targets: ofPart, [("TITLE", "Of a part")])
                 + zip(names, written).flatMap { name, value in
                     let level = name.1 == 50 && !isEpisodeGiven ? nil : name.1
-                    return value.map { MatroskaFile.tag(level: level, [(name.0, $0)]) } ?? []
+                    return value.map {
+                        MatroskaFile.tag(level: level, targets: all ?? [], [(name.0, $0)])
+                    } ?? []
                 }
                 + (tagTitle.map { MatroskaFile.tag(level: 50, [("TITLE", $0)]) } ?? [])
 
@@ -68,6 +81,10 @@ struct MatroskaProperties {
             try tc.event("\(file.tagsPlace)")
             try tc.event(hasLevels ? "levels" : "names of ffmpeg")
             if file.hasUnknownSizes { try tc.event("unknown sizes") }
+            if identifier.count == 8, identifier[0] >= 0x80 {
+                try tc.event("a large identifier")
+            }
+            if all != nil { try tc.event("all tracks") }
             if WrittenText.read(title) == nil, expected.title != nil {
                 try tc.event("title of a tag")
             }

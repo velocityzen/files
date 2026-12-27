@@ -95,11 +95,15 @@ struct MatroskaTags {
     /// Reads the level of a tag, or `nil` if the tag is about a part of the file, such as a track.
     private static func level(_ children: [EBMLElement]) -> Result<Int?, MediaTagsError> {
         children.children(of: Identifier.targets)
-            .bind { targets in Identifier.others.traverse { targets.number($0) } }
+            .bind { targets in
+                targets.filter { Identifier.others.contains($0.identifier) }
+                    .traverse { $0.content.readAll() }
+            }
             .bind { targets, _ in targets.number(Identifier.level) }
             .map { _, others, level in
-                // Zero means all tracks, so the tag is about the whole file
-                others.compact().allSatisfy { $0 == 0 } ? level ?? Level.episode : nil
+                // Zero means all tracks, so the tag is about the whole file. Other identifiers
+                // are random, and half of them are too large for `Int`.
+                others.allSatisfy { $0.allSatisfy { $0 == 0 } } ? level ?? Level.episode : nil
             }
     }
 
