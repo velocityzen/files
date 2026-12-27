@@ -8,7 +8,7 @@
 #   * matches any characters except /
 #   ? matches a single character except /
 #   ** matches zero or more directories
-#   / at start means pattern is relative to root
+#   / at start or in the middle means pattern is relative to root
 #   / at end means pattern matches directories only
 #   ! negates a pattern (include files that were previously excluded)
 
@@ -53,7 +53,8 @@ logs/
 *.temp
 .cache/
 
-# Example: Ignore all .txt files in build directory and subdirectories
+# Example: Ignore all .txt files in the build directory at root level and in its
+# subdirectories. For build directories at any level, use **/build/**/*.txt
 build/**/*.txt
 
 # Example: But include important.txt even if it's a .txt file

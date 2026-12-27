@@ -115,8 +115,8 @@ public struct Config: Sendable, CustomStringConvertible {
     ///   - rightPath: The path of the right directory.
     ///   - trustLeft: Pass `false` if the left directory is the source of a sync. The left file
     ///     then cannot change the settings that can cause the loss of files: ``matchPrecision``,
-    ///     ``deletions``, ``twoWay``, ``conflictResolution`` and ``noIgnore``. This function
-    ///     reports them in ``ignoredSettings``.
+    ///     ``sizeTolerance``, ``deletions``, ``twoWay``, ``conflictResolution`` and ``noIgnore``.
+    ///     This function reports them in ``ignoredSettings``.
     /// - Returns: The settings of both directories.
     public static func load(
         leftPath: String,
@@ -173,7 +173,8 @@ public struct Config: Sendable, CustomStringConvertible {
     /// Removes the settings that can cause the loss of files.
     ///
     /// The match precision is one of them. With a low value, files with different names match, and
-    /// a sync writes one over the other.
+    /// a sync writes one over the other. The size tolerance is another one. With a high value, a
+    /// changed file with a similar name counts as the same, and a sync does not copy it.
     ///
     /// - Returns: The removed settings, each as `key = value`.
     private mutating func removeDestructiveSettings() -> [String] {
@@ -181,6 +182,10 @@ public struct Config: Sendable, CustomStringConvertible {
         if let v = matchPrecision {
             removed.append("matchPrecision = \(v)")
             matchPrecision = nil
+        }
+        if let v = sizeTolerance {
+            removed.append("sizeTolerance = \(v)")
+            sizeTolerance = nil
         }
         if let v = deletions {
             removed.append("deletions = \(v)")

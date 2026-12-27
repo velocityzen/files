@@ -315,7 +315,7 @@ public func directoryDifference(
         // First compare the files with a new path from a pattern, and then all other files
         let newPaths = await pathPatterns.newPaths(
             of: scanned.files, in: absolutePath(leftPath),
-            ignoring: { isIgnored($0, by: patterns) }, concurrentReads: concurrentReads,
+            ignoring: { patterns.shouldIgnore($0) }, concurrentReads: concurrentReads,
             onTagsRead: onTagsRead)
         let named = try await namedComparison(
             leftPath: leftPath, rightPath: rightPath, newPaths: newPaths, leftSizes: scanned.sizes,
@@ -949,7 +949,7 @@ private func checkLeftFilesInRight(
             : relativePath
         var rightName: String?
         if !name.unicodeScalars.elementsEqual(relativePath.unicodeScalars) {
-            if isIgnored(name, by: ignore) {
+            if ignore.shouldIgnore(name) {
                 return (relativePath, .onlyInLeft, nil)
             }
             rightName = name
@@ -1182,23 +1182,14 @@ private func ownName(of path: String, in canonicalBase: String?) -> String? {
     return String(canonical.dropFirst(canonicalBase.count + 1))
 }
 
-/// Returns `true` if a rule ignores a file or one of its folders.
-private func isIgnored(_ relativePath: String, by ignore: Ignore) -> Bool {
-    folders(of: relativePath).contains { ignore.shouldIgnore($0, isDirectory: true) }
-        || ignore.shouldIgnore(relativePath, isDirectory: false)
-}
-
 /// Returns all parent folders of a relative path.
 ///
 /// For example, `a/b/c.txt` gives `a` and `a/b`.
+///
+/// This looks for the byte of the slash. A slash and an accent at the start of the next name are
+/// one `Character`, so a search for the character `/` does not find this slash.
 func folders(of path: String) -> [String] {
-    var folders: [String] = []
-    var index = path.startIndex
-    while let slash = path[index...].firstIndex(of: "/") {
-        folders.append(String(path[..<slash]))
-        index = path.index(after: slash)
-    }
-    return folders
+    path.utf8.indices.filter { path.utf8[$0] == UInt8(ascii: "/") }.map { String(path[..<$0]) }
 }
 
 /// Returns the paths of items that are not files or folders, such as symbolic links.
@@ -1385,7 +1376,7 @@ private func scanLeafDirectories(
                 // The rules must see the names of the right side, which can have a different
                 // spelling than on the left side. A full scan does the same.
                 let relativePath = root.relativePath(of: fileURL)
-                if isIgnored(relativePath, by: ignore) {
+                if ignore.shouldIgnore(relativePath) {
                     continue
                 }
                 if resourceValues.isRegularFile == true {
@@ -1440,10 +1431,10 @@ func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
 
             if resourceValues.isDirectory == true {
                 // As with a .gitignore file, everything in an ignored directory is also ignored
-                if ignore.shouldIgnore(relativePath, isDirectory: true) {
+                if ignore.ignoresItem(at: relativePath, isDirectory: true) {
                     enumerator.skipDescendants()
                 }
-            } else if ignore.shouldIgnore(relativePath, isDirectory: false) {
+            } else if ignore.ignoresItem(at: relativePath, isDirectory: false) {
                 continue
             } else if resourceValues.isRegularFile == true {
                 scan.files.insert(relativePath)

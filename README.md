@@ -236,7 +236,7 @@ Thumbs.db
 # Ignore config.json only at the top level
 /config.json
 
-# Ignore all .txt files in the build folder and its subfolders
+# Ignore all .txt files in the build folder at the top level and in its subfolders
 build/**/*.txt
 ```
 
@@ -245,7 +245,7 @@ build/**/*.txt
 | `*` | Any text without a `/` |
 | `?` | One character, but not `/` |
 | `**/` | Any number of folders |
-| `/` at the start | Only at the top level |
+| `/` at the start or in the middle | Only at the top level. For each level, write `**/` first, such as `**/docs/notes.txt` |
 | `/` at the end | Only folders, with everything in them |
 | `!` at the start | Include these files again. This does not work for a file in an ignored folder |
 | `\` | Take the next character as it is, such as `\*` or `\#` |
@@ -283,6 +283,7 @@ Some settings can delete or replace files. `cp` and `sync` read them only from t
 - `twoWay`
 - `conflictResolution`
 - `matchPrecision`
+- `sizeTolerance`
 - `noIgnore`
 
 All commands read `imagePath`, `musicPath` and `videoPath` only from the second folder.
@@ -646,7 +647,7 @@ You can put each option with a setting in a `.files`. For the options that are o
 | `--verbose`, `-v` | `verbose` | All | Lists each file. A dry run does this without the option |
 | `--format` | `format` | All | `text` (default), `json` or `summary` |
 | `--recursive` | `recursive` | `compare`, `sync` | Includes subfolders. This is on by default |
-| `--deletions` | `deletions` | `sync` | Deletes files that are only in the destination |
+| `--deletions` | `deletions` | `sync` | Deletes files that are only in the destination. A two-way sync deletes no files |
 | `--allow-empty-source` | | `sync` | Lets `--deletions` delete all files if the source has no files |
 | `--two-way` | `twoWay` | `sync` | Syncs in both directions |
 | `--conflict-resolution` | `conflictResolution` | `sync` | `newest` (default), `source`, `destination` or `skip` |

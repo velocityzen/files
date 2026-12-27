@@ -389,7 +389,7 @@ struct ConfigProperties {
 
     /// Every setting, in the order the dropped ones are reported in
     static let keys: [(name: String, kind: Kind, destructive: Bool)] = [
-        ("matchPrecision", .fraction, true), ("sizeTolerance", .fraction, false),
+        ("matchPrecision", .fraction, true), ("sizeTolerance", .fraction, true),
         ("concurrentReads", .count, false), ("recursive", .flag, false),
         ("deletions", .flag, true), ("showMoreRight", .flag, false), ("dryRun", .flag, false),
         ("verbose", .flag, false), ("format", .name(["text", "json", "summary"]), false),

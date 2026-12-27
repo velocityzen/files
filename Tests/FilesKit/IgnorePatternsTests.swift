@@ -187,7 +187,9 @@ struct IgnoreTests {
         // "**/" also matches no directories, so its slash is not required
         let nested = Ignore(patterns: ["build/**/*.txt"])
         #expect(nested.shouldIgnore("build/notes.txt"))
-        #expect(nested.shouldIgnore("app/build/a/b/notes.txt"))
+        #expect(nested.shouldIgnore("build/a/b/notes.txt"))
+        #expect(!nested.shouldIgnore("app/build/a/b/notes.txt"))
+        #expect(Ignore(patterns: ["**/build/*.txt"]).shouldIgnore("app/build/notes.txt"))
         #expect(!nested.shouldIgnore("build.txt"))
 
         let escaped = Ignore(patterns: ["\\*.bak", "a\\?b"])
@@ -675,8 +677,8 @@ struct IgnoreProperties {
             if isNegation { text = text.dropFirst() }
             let isDirectoryOnly = text.last == "/"
             if isDirectoryOnly { text = text.dropLast() }
-            let isRooted = text.first == "/"
-            if isRooted { text = text.dropFirst() }
+            let isRooted = text.contains("/")
+            if text.first == "/" { text = text.dropFirst() }
 
             var tokens: [Token] = []
             let characters = Array(text)
@@ -716,7 +718,17 @@ struct IgnoreProperties {
         }
 
         /// true when ignored, false when a negation re-included it, nil when no pattern matched
+        ///
+        /// A path in an ignored folder is ignored, and no negation changes that.
         func ignores(_ path: String, isDirectory: Bool) -> Bool? {
+            let slashes = path.unicodeScalars.indices.filter { path.unicodeScalars[$0] == "/" }
+            let isInIgnored = slashes.contains {
+                ignoresItem(String(path.unicodeScalars[..<$0]), isDirectory: true) == true
+            }
+            return isInIgnored ? true : ignoresItem(path, isDirectory: isDirectory)
+        }
+
+        private func ignoresItem(_ path: String, isDirectory: Bool) -> Bool? {
             let scalars = Array(path.unicodeScalars)
             let folded = scalars.map(Self.fold)
             if alwaysIgnored.contains(where: {
@@ -758,9 +770,7 @@ struct IgnoreProperties {
                 pattern.isRooted
                 ? [0] : [0] + path.indices.filter { path[$0] == "/" }.map { $0 + 1 }
             return starts.contains { start in
-                Self.match(pattern.tokens[...], path, start).contains { end in
-                    end == path.count || path[end] == "/"
-                }
+                Self.match(pattern.tokens[...], path, start).contains(path.count)
             }
         }
 

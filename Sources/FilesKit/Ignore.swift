@@ -6,9 +6,12 @@ import Foundation
 ///
 /// - `*.log` ignores all files with this extension.
 /// - `/build` ignores the item only at the top level.
+/// - `docs/notes.txt` also has a slash before its end, so it ignores this item only in the folder
+///   `docs` at the top level. Use `**/docs/notes.txt` for each level.
 /// - `cache/` ignores only directories.
 /// - `logs/**/debug` ignores the item at any level in `logs`.
-/// - `!keep.log` includes a file that a previous rule ignores.
+/// - `!keep.log` includes a file that a previous rule ignores. This has no effect for a file in
+///   an ignored folder.
 /// - A line that starts with `#` is a comment.
 ///
 /// ```swift
@@ -148,10 +151,11 @@ public struct Ignore: Sendable {
                 runs[runs.count - 1].unicodeScalars.append(scalar)
             }
 
-            // A rule that starts with `/` applies only at the top level
-            let isRooted = glob.first == "/"
+            // A rule with a `/` at its start or in the middle applies only at the top level. A `/`
+            // at the end is not in `glob` any more.
+            let isRooted = glob.contains("/")
             if isRooted {
-                i = 1
+                i = glob.first == "/" ? 1 : 0
                 pattern = "^"
             }
 
@@ -201,14 +205,16 @@ public struct Ignore: Sendable {
                 pattern = "(^|/)" + pattern
             }
 
-            // A match must end at a `/` or at the end of the path. This uses `\z`, because `$` also
-            // matches before a line break at the end.
-            pattern += "(\\z|/)"
+            // A match must end at the end of the path. This uses `\z`, because `$` also matches
+            // before a line break at the end.
+            pattern += "\\z"
 
             return (pattern, runs.max { $0.utf8.count < $1.utf8.count } ?? "")
         }
 
-        /// Returns `true` if the rule applies to a path.
+        /// Returns `true` if the rule applies to the item at a path.
+        ///
+        /// A rule for a folder does not apply to the items in the folder.
         func matches(_ path: String, isDirectory: Bool) -> Bool {
             if isDirectoryOnly && !isDirectory {
                 return false
@@ -319,10 +325,20 @@ public struct Ignore: Sendable {
 
     /// Returns a Boolean value that indicates whether to ignore an item.
     ///
+    /// Everything in an ignored folder is also ignored.
+    ///
     /// - Parameters:
     ///   - relativePath: The path of the item, relative to the compared directory.
     ///   - isDirectory: Pass `true` if the item is a directory.
     public func shouldIgnore(_ relativePath: String, isDirectory: Bool = false) -> Bool {
+        folders(of: relativePath).contains { ignoresItem(at: $0, isDirectory: true) }
+            || ignoresItem(at: relativePath, isDirectory: isDirectory)
+    }
+
+    /// Returns `true` if the rules ignore the item itself. This does not look at its folders.
+    ///
+    /// A scan uses this, because it never looks into an ignored folder.
+    func ignoresItem(at relativePath: String, isDirectory: Bool) -> Bool {
         if alwaysIgnored.contains(where: { $0.matches(relativePath, isDirectory: isDirectory) }) {
             return true
         }

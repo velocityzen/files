@@ -165,6 +165,11 @@ extension Files {
 
             OutputFormatter.printConfig(config, ignore: ignore, verbose: verbose)
             let patterns = try patternOptions.patterns(config, twoWay: twoWay).orExit()
+            if twoWay && deletions {
+                OutputFormatter.printDiagnostic(
+                    "Warning: a two-way sync deletes no files, so 'deletions' has no effect. A file that only one side has is copied to the other side"
+                )
+            }
 
             if dryRun {
                 OutputFormatter.printDiagnostic("🔍 DRY RUN - No changes will be made", "")

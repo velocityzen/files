@@ -24,7 +24,7 @@ struct ConfigPrecedenceTests {
     func untrustedLeftDropsDestructiveSettings() async throws {
         let leftFiles = [
             ".files":
-                "deletions = true\ntwoWay = true\nconflictResolution = left\nnoIgnore = true\nmatchPrecision = 0.8\n"
+                "deletions = true\ntwoWay = true\nconflictResolution = left\nnoIgnore = true\nmatchPrecision = 0.8\nsizeTolerance = 0.5\n"
         ]
 
         let leftDir = try TestHelpers.createTestDirectory(files: leftFiles)
@@ -46,13 +46,63 @@ struct ConfigPrecedenceTests {
         #expect(config.conflictResolution == nil)
         #expect(config.noIgnore == nil)
         #expect(config.matchPrecision == nil)
+        #expect(config.sizeTolerance == nil)
         #expect(
             config.ignoredSettings.map(\.setting) == [
-                "matchPrecision = 0.8", "deletions = true", "twoWay = true",
+                "matchPrecision = 0.8", "sizeTolerance = 0.5", "deletions = true",
+                "twoWay = true",
                 "conflictResolution = left",
                 "noIgnore = true",
             ])
         #expect(config.ignoredSettings.allSatisfy { $0.file.hasSuffix("/.files") })
+    }
+
+    @Test("The README and the example name each setting that only the destination can set")
+    func documentedSettings() async throws {
+        let values: [ConfigKey: String] = [
+            .matchPrecision: "0.8", .sizeTolerance: "0.5", .concurrentReads: "2",
+            .format: "json", .conflictResolution: "skip", .imagePath: "{file}",
+            .musicPath: "{file}", .videoPath: "{file}",
+        ]
+        let settings = ConfigKey.allCases.map { "\($0.rawValue) = \(values[$0] ?? "true")" }
+        let left = try TestHelpers.createTestDirectory(files: [
+            ".files": settings.joined(separator: "\n")
+        ])
+        defer { try? TestHelpers.cleanupTestDirectory(left) }
+        let config = await Config.load(
+            leftPath: left.path(percentEncoded: false), rightPath: "/missing", trustLeft: false)
+        let expected = Set(
+            config.ignoredSettings.compactMap {
+                $0.setting.split(separator: " ").first.map(String.init)
+            })
+        #expect(expected.count == 9)
+
+        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let names = Set(ConfigKey.allCases.map(\.rawValue))
+        let named = { (text: Substring) in
+            Set(text.split { !$0.isLetter }.map(String.init)).intersection(names)
+        }
+        let readme = try String(contentsOf: root.appending(path: "README.md"), encoding: .utf8)
+        let part = try #require(
+            readme.firstMatch(of: /Some settings can delete[\s\S]*?only from the second folder/))
+        #expect(named(part.output) == expected)
+        let example = try String(
+            contentsOf: root.appending(path: ".files.example"), encoding: .utf8)
+        let comment = try #require(example.firstMatch(of: /For sync and cp,[\s\S]*?videoPath\./))
+        #expect(named(comment.output) == expected)
+    }
+
+    @Test("A two-way sync says that deletions have no effect", arguments: [true, false])
+    func deletionsInTwoWaySync(isTwoWay: Bool) throws {
+        let directory = try TestHelpers.createTestDirectory(files: [
+            "left/a.txt": "a", "right/a.txt": "a", "right/.files": "deletions = true\n",
+        ])
+        defer { try? TestHelpers.cleanupTestDirectory(directory) }
+        let result = try TestHelpers.runFiles(
+            ["sync", "left", "right"] + (isTwoWay ? ["--two-way"] : []), in: directory)
+        #expect(result.status == 0)
+        #expect(result.stderr.contains("'deletions' has no effect") == isTwoWay)
     }
 
     @Test("Untrusted left .files does not affect right .files")
