@@ -1,319 +1,365 @@
-# Code Audit Report — `Files` (FilesKit + `files` CLI) v1.6.0
+# Code Audit Report
 
-Audit date: 2026-10-31 · Commit: `1947d51` · Thoroughness: Standard, plus empirical reproduction of every High/Critical finding.
+Date: 2026-12-26. Commit: `22b47a6` on `main`. Scope: the full repository, in all six areas of the audit.
 
-**Status update:** all Critical and High findings are fixed in the working tree (not yet committed), plus Q1 and P2 along the way. Each fix is marked **Fixed** below. Regression tests are in `Tests/FilesKit/`: `ConfigPrecedenceTests`, `ScanIgnoreTests`, `FuzzyPairTests`, `CopySafetyTests`, `CLIOutputTests` (158 tests, all passing).
-
-Legend: ✅ **Verified** = reproduced against the built binary (scripts in the Appendix). 🔍 **Code review** = found by reading the code, not reproduced.
+This report replaces the report of 2026-10-31. Git keeps the old text at commit `bbb09ef`.
 
 ## Executive Summary
 
-**Overall health: 6 / 10 (C+).** The structure is clean: a library/CLI split, Swift 6 language mode, Result-based APIs, one pinned dependency, and 128 fast passing tests. But this tool's job is to move and delete files, and several paths silently do the wrong thing with user data. The worst bugs are in the CLI option handling, which has no tests at all.
+Overall health of `main`: 7.5 of 10. The report of October gave 6 of 10.
+
+Of the 11 critical and high findings of October, 9 are fixed on `main` and 2 are fixed in part. The tests are strong, the code is well documented, and all checks pass. Two problems lower the score. The published release still has the old bugs that lose data. A build of `main` passed the same three tests. The command `files cut` can lose audio and still report success.
 
 | Severity | Count |
 |---|---|
-| 🔴 Critical | 2 |
-| 🟠 High | 9 |
-| 🟡 Medium | 15 |
-| ⚪ Low | 12 |
+| Critical | 1 |
+| High | 3 |
+| Medium | 13 |
+| Low | 13 |
 
-**Top 3 priorities**
-1. **Make CLI flags actually override `.files`, and stop honoring destructive settings from configs inside data directories** (C1, C2). Right now a `.files` file in the *source* folder can turn off `--dry-run` and turn on `deletions`.
-2. **Make updates atomic and preserve metadata** (H1, H4). An update currently deletes the destination before copying. Files ≥10 MB lose their permissions and mtime.
-3. **Fix directory ignore patterns, and move diagnostics to stderr** (H2, H3). Both are quick fixes. Together they fix `node_modules/`-style ignores and the documented `compare --format json > snapshot.json` workflow.
+Top 3 priorities:
 
----
+1. Publish a new release (F1). The download that the README names can delete files, also with `--dry-run`.
+2. Make `files cut` complete, or make it fail (F2, F3). At this time it prints "0 failed" when audio is missing.
+3. Keep the old backup until the new copy is complete (F4). A mirror can delete the only copy in the destination before a copy that fails.
+
+### All findings
+
+"Seen" means that the problem occurred in a test run. "Read" means that it comes only from the code. The effort is the time that Claude needs for the change, its tests and the test runs. It does not include your review. S is about 10 minutes, M is about 30 minutes, and L is one hour or more.
+
+| ID | Severity | Finding | Proof | Effort |
+|---|---|---|---|---|
+| F1 | Critical | Release 1.6.1 still has the known bugs that lose data | Seen | S |
+| F2 | High | `cut` drops the end of tracks from mono WAV files | Seen | S |
+| F3 | High | `cut` reports success for a damaged or incomplete album | Seen | M |
+| F4 | High | A mirror deletes the old copy before the new copy exists | Seen | M |
+| F5 | Medium | Ctrl-C leaves hidden files and a running ffmpeg | Seen | M |
+| F6 | Medium | One unreadable file stops the whole command | Seen | M |
+| F7 | Medium | Large copies to another volume lose Finder tags | Seen | S |
+| F8 | Medium | A mirror of an empty source deletes everything | Seen | S |
+| F9 | Medium | One damaged part hides all good tags of a file | Seen | M |
+| F10 | Medium | A tag of one Matroska track becomes the title of the file | Seen | S |
+| F11 | Medium | A 54 KB video file uses 819 MB of memory | Seen | M |
+| F12 | Medium | A large valid PNG gives an error | Seen | S |
+| F13 | Medium | `cut` lowers 32-bit audio to 24 bits without a message | Seen | S |
+| F14 | Medium | `cutTracks` does not stop when its reader stops | Seen | S |
+| F15 | Medium | A release runs no tests | Read | S |
+| F16 | Medium | Two files hold too much, and three commands repeat code | Read | L |
+| F17 | Medium | Tests miss the cases behind F2, F3, F4 and F7 | Read | M |
+| F18 | Low | `--conflict-resolution skip` does not list the conflicts | Seen | S |
+| F19 | Low | File names can send control codes to the terminal | Seen | S |
+| F20 | Low | JSON output has debug text and a random order | Seen | S |
+| F21 | Low | Settings and rules differ from their documentation | Seen | S |
+| F22 | Low | A copy does not wait until the disk has the data | Read | S |
+| F23 | Low | `cut` ends a title at a quote inside it | Seen | S |
+| F24 | Low | Some letters and emoji become `_` in file names | Seen | S |
+| F25 | Low | `cut --overwrite` can replace a folder or a new track | Seen | S |
+| F26 | Low | Smaller cue sheet problems | Seen | S |
+| F27 | Low | Smaller tag parser problems | Seen | M |
+| F28 | Low | Unused and doubled code | Read | S |
+| F29 | Low | The repository has no license file | Seen | S |
+| F30 | Low | The release program is not signed or notarized | Read | M |
 
 ## Findings by Category
 
-### 1. Architecture & Design
+### Architecture and Design
 
-**Strengths:** Clear `FilesKit` (library) / `files` (CLI) separation. Typed `Result<_, Error>` returns. `AsyncStream<OperationResult>` progress model. Strict Swift 6 concurrency. A single dependency (`swift-argument-parser` 1.6.2, pinned).
+The structure is clear. `FilesKit` has the logic, `files` has the commands, and three separate libraries read tags. Errors are typed, and all modules use Swift 6 language mode. The sources have no `try!`, `as!`, `fatalError` or `@unchecked`.
 
-#### 🟠 High
-- **A1. `DirectoryDifference` cannot represent fuzzy matches.** **Fixed:** it now carries `matches` (left → right path), which is encoded in snapshots and optional on decode. `compare -v` shows "(matched with: …)". `DirectoryDifference.swift:4-11` stores four `Set<String>` of *left*-relative names. When `left/notes1.txt` fuzzy-matches `right/notes2.txt`, the right-hand name is thrown away (`:305-311`).
-  - Impact: this lossy model is the root cause of H6. It is also why a fuzzy "update" really creates a new file next to the old one (the README even documents this at `README.md:338-340`).
-  - Recommendation: add a pair type (`matched: [MatchedPair(left:right:)]`) and plan operations from it.
-  - Effort: 2–3 days (public API change).
+#### Medium Priority
 
-#### 🟡 Medium
-- **A2. Option resolution is copy-pasted into three commands.** See `CompareCommand.swift:58-74`, `CopyCommand.swift:63-80`, `SyncCommand.swift:85-109`. That is why the C1 precedence bug exists three times.
-  - Recommendation: one `ResolvedOptions.resolve(cli:config:)` function with a single precedence rule, unit-tested.
-  - Effort: 0.5 day.
-- **A3. The three comparison strategies share no core.** `fullComparison` / `optimizedComparison` / `leafFoldersComparison` each reimplement the exact-vs-fuzzy classification (`DirectoryDifference.swift:257-517`). They have already drifted apart (see H5a).
-  - Recommendation: one strategy decides *which right files to consider*, and one shared `classify(left:right:)` does the rest.
-  - Effort: 1 day.
-- **A4. Two-way sync keeps no baseline or state.** Without a record of the last sync, a deletion on one side can't propagate: the file comes back from the other side. When both copies have the same mtime, the conflict is skipped silently (`DirectorySync.swift:407-409`).
-  - Recommendation: document the limitation now. Long term, keep a state file (path → hash/mtime at the last sync).
-  - Effort: >5 days.
+- F16. Two files hold too much, and three commands repeat code.
+  - Where: `Sources/FilesKit/DirectoryDifference.swift` has 1,977 lines, and had 981 in October. It has the model, the JSON form, the scan, four comparisons and the search for similar names. `Sources/FilesKit/DirectorySync.swift` has 997 lines.
+  - Where: `SyncCommand.swift:111-223` and `CopyCommand.swift:85-185` are almost the same. The `run` functions differ in 22 lines. `CompareCommand.swift` repeats the same options and the same `validate`.
+  - Impact: a change to one option needs three edits. In October, the same bug was in all three commands for this reason.
+  - Recommendation: move the shared options to one `ParsableArguments` type with one function that resolves them. Split the comparison file into scan, comparison, similar names and snapshot.
 
-### 2. Code Quality
+### Code Quality
 
-#### 🔴 Critical
-- **C1. `.files` overrides CLI flags, the opposite of what's documented.** ✅ Verified (repro B). **Fixed:** all config-backed flags are now `Bool?` with `--no-` inversions (`--ignore/--no-ignore` replaces the plain `--no-ignore`), resolved as `cli ?? config ?? default`.
-  - Where: `SyncCommand.swift:90,95-101,104`, `CopyCommand.swift:68-72,75`, `CompareCommand.swift:63-66,69`. Each uses `config.x ?? cliFlag`. Bool flags with defaults can't tell "not passed" from `false`, so the config always wins. Same for `--format`.
-  - Impact: with `dryRun = false` in a `.files`, **`files sync a b --dry-run` performs a real sync.** It also contradicts `README.md:124` and every command's help text ("CLI flags override .files settings").
-  - Recommendation: declare the flags as `Bool?` with `inversion: .prefixedNo` (ArgumentParser supports optional Bool flags with inversion). Then resolve as `cli ?? config ?? default`.
-  - Effort: 2–3 h including tests.
+#### High Priority
 
-#### 🟠 High
-- **H2. Directory-only ignore patterns (`node_modules/`, `.git/`, `__pycache__/`…) never match.** ✅ Verified (repro A). **Fixed:** scans check each directory with `isDirectory: true` and skip ignored ones entirely, as `.gitignore` does. This also fixes P2.
-  - Where: the scanners always call `shouldIgnore(path, isDirectory: false)` (`DirectoryDifference.swift:656,719`), and `Ignore.swift:130-132` rejects directory-only patterns for anything that isn't a directory.
-  - Impact: every `dir/` line in `.filesignore.example` and in the README example (`README.md:80`) does nothing. The tests only call `shouldIgnore("node_modules", isDirectory: true)` directly (`IgnorePatternsTests.swift:31,124`) and never go through a scan.
-  - Recommendation: test each ancestor directory of the path with `isDirectory: true`. Better: prune during enumeration (see P2).
-  - Effort: 2–4 h.
-- **H5. Fuzzy matching silently skips files.** All four parts below end with a file that should be synced being treated as "common". **Fixed:** (a) and (c). For (b), basename matching across folders stays, because the README documents it, but ties now go to the same folder. (d) is the documented purpose of `--size-tolerance`, so it is unchanged.
-  - a) ✅ In optimized (`cp` / one-way) mode the right side is scanned with an **empty `Ignore()` and `recursive: true`**, ignoring the caller's settings (`DirectoryDifference.swift:349-350`). In repro F, `report1.txt` isn't copied because it "matched" an *ignored* `report2.txt`. In repro M, under `--no-recursive` it matched `sub/report2.txt`.
-  - b) 🔍 Matching compares basenames only (`:949,958`), so `a/x.txt` can pair with `z/y/x.txt` in an unrelated folder.
-  - c) ✅ **The result is non-deterministic.** Matching is greedy, first come first served, over `Set` iteration order, which Swift randomizes per process (`:948-978`). In repro I, the same input gave two different results across 20 runs (6 vs 14).
-  - d) 🔍 With `sizeTolerance > 0`, file contents are never compared (`:296-302`). Two different files with similar names and sizes count as identical and are skipped.
-  - Recommendation: pass `ignore`/`recursive` through. Match only within the same parent directory, or make cross-directory matching opt-in. Score all pairs, sort by (similarity desc, path asc), then assign. Keep a content check (or at least a hash of the first and last chunks) when `sizeTolerance > 0`.
-  - Effort: 1 day.
-- **H6. Two-way sync combined with fuzzy matching aborts, and the failure is hidden in dry-run.** ✅ Verified (repros G, G2). **Fixed:** conflicts are resolved between the matched pair, and the losing file is overwritten in place. Dry-run now lists failures and exits 1.
-  - Where: `resolveModifiedFiles` builds the right-hand path from the *left* name (`DirectorySync.swift:341-347`). For fuzzy pairs that file doesn't exist, so `attributesOfItem` throws and planning fails for the whole sync: "Planning failed … notes1.txt no such file", 0 operations.
-  - Dry-run: the same failure prints "Would perform 1 operation(s)" with nothing listed and **exits 0**. Failures are only printed and only change the exit code when not in dry-run (`OutputFormatter.swift:108`, `SyncCommand.swift:158`, `CopyCommand.swift:124`), and `.compare` operations are left out of the grouped lists (`OutputFormatter.swift:303-308`).
-  - Recommendation: short term, reject `--two-way` together with `--match-precision < 1` in `validate()`, and show planning failures in dry-run. Long term, fix via A1.
-  - Effort: 1 h short term.
+- F2. `cut` drops the end of tracks from mono WAV files.
+  - Where: `Sources/FilesKit/Cue/CueCutter.swift:207-221`.
+  - Cause: a read from `AVAudioFile` can return fewer frames than the request, also in the middle of a file. The code never compares the two numbers, and it plans the number of reads in advance.
+  - Test: a mono 16-bit WAV of 4 minutes, cut into 3 tracks. The tracks lost 0.5, 46 and 92 milliseconds at the end. The command printed "3 cut, 0 failed" and gave the exit code 0. The same album in stereo was correct.
+  - Impact: there are gaps between tracks. The audio is lost if the user then deletes the album. The README promises that WAV files keep their quality.
+  - Recommendation: read in a loop until the range is complete, and fail if a read returns no frames. Report the number of frames that were written, not the planned number (line 133).
 
-#### 🟡 Medium
-- **Q1. The fuzzy classification loop is copied three times** (**Fixed:** now one `classifyFuzzyMatches` helper, and the scanners share their path helpers) (`DirectoryDifference.swift:288-312`, `:378-401`, `:485-509`). The scanner's relative-path logic is copied twice (`:604-665` vs `:669-727`). The URL path-join idiom appears about 12 times.
-  - Impact: this duplication already caused a divergence (H5a).
-  - Recommendation: extract the loop into one helper and add a `joinPath(_:_:)` helper.
-  - Effort: 0.5 day.
-- **Q2. Error types don't conform to `LocalizedError` and are misused.** ✅ Verified (seen in repro G output).
-  - The CLI prints "The operation couldn't be completed. (FilesKit.DirectorySyncError error 1.)" (`Progress.swift:42`).
-  - `loadJSONFile` reports a missing *file* as `.invalidDirectory` and a decode error as `.accessDenied` (`DirectoryDifference.swift:849,862`). Every unknown error becomes `.accessDenied` (`:122,174`).
-  - Recommendation: add `.fileNotFound` / `.decodingFailed`, and conform both error types to `LocalizedError`.
-  - Effort: 2 h.
-- **Q3. No input validation.** ✅ Verified (repro O).
-  - `--match-precision=-5` is accepted and matches everything.
-  - `--deletions` with `--two-way`, and `--show-more-right` with `--deletions`, are silently ignored (`DirectorySync.swift:114-120`).
-  - Unknown `.files` keys and invalid values are dropped without a warning (`Config.swift:125-147`). So are invalid `format` values (`CompareCommand.swift:66`).
-  - Recommendation: add a `validate()` to each command, and warn about unrecognized config lines.
-  - Effort: 2 h.
-- **Q4. Docs and behavior disagree.** ✅ Verified (repro N).
-  - Help and README advertise `--conflict-resolution source|destination` (`SyncCommand.swift:18-19,37`; `README.md:21,247,275-276`). The parser only accepts `left|right` (`SyncCommand.swift:164-168`).
-  - `README.md:213` mentions a `--no-deletions` flag that doesn't exist.
-  - The `sync --format` help omits `summary`.
-  - Effort: 1 h.
-- **Q5. `--no-ignore` also drops the built-in `.files`/`.filesignore` exclusions.** ✅ Verified (repro H).
-  - Where: `Ignore()` (`Ignore.swift:140-142`) skips the default patterns that `init(patterns:)` adds (`:146-149`).
-  - Impact: config files get copied into the destination, contradicting `README.md:62`. A copied `.files` can carry C2's dangerous settings along with it.
-  - Effort: 15 min.
+- F3. `cut` reports success for a damaged or incomplete album.
+  - Where: `CueCutter.swift:213-221` and `Sources/FilesKit/Cue/FFmpeg.swift:49-72`.
+  - Test: a stereo WAV that ends at 90 percent of its length. The last track lost 24 seconds. The result was "3 cut, 0 failed" with the exit code 0.
+  - Test: 16 damaged bytes in the middle of a FLAC file and of a WavPack file. In both, 4,096 frames were missing and the later audio moved forward. The result was again "0 failed".
+  - Cause: ffmpeg gives the exit code 0 after decoding errors, and the code ignores its messages in this case.
+  - Recommendation: the loop from F2 finds the damaged FLAC file. For ffmpeg, add `-xerror`, and treat each message as a failure. For WAV, compare the length in the header with the size of the file.
 
-#### ⚪ Low
-- **Q6. Dead code.** `SyncProgress.swift` (public struct plus `ProgressHandler`, 0% covered, never used) and `Sequence+Async.swift` (`asyncCompactMap`, never used). Effort: 10 min.
-- **Q7. The snapshot JSON schema is defined twice.** Once in `DirectoryDifference.encode` (`DirectoryDifference.swift:49-67`) and again as a hand-built dictionary (`OutputFormatter.swift:248-265`). `printJSON` swallows serialization errors silently (`:282-289`). Use `JSONEncoder` with `.sortedKeys`. Effort: 30 min.
-- **Q8. Odd constructs:**
-  - `getFileStatus` returns a String status instead of an enum (`DirectoryDifference.swift:918-929`).
-  - `try?` around a value that is discarded anyway (`:46`).
-  - `… as String?` on a value that is never nil (`Ignore.swift:156-157`).
-  - `compareOperation` puts an error message into `relativePath` (`DirectorySync.swift:31-40`).
-  - `OperationError.localizedDescription` shadows `Error`'s (`:65-67`).
-- **Q9. Ignore semantics differ from `.gitignore`.** Patterns with a slash in the middle aren't anchored to the root (`Ignore.swift:117-120`), but the docs say "Similar to .gitignore". Document the difference or match git.
-- **Q10. `cp` hardcodes `recursive: true`** (`CopyCommand.swift:95`), so it has no `--no-recursive` and ignores `recursive` from `.files`.
+- F4. A mirror deletes the old copy before the new copy exists.
+  - Where: `Sources/FilesKit/DirectorySync.swift:529-556` and `:578-581`.
+  - Condition: `--deletions`, and the name of a file differs only in letter case, or is similar with `--match-precision`.
+  - Test: the source has `Photo.jpg`, which cannot be read. The destination has `photo.jpg` with an older version. After `files sync source backup --deletions`, the destination is empty. The copy failed after the deletion.
+  - Impact: the backup is lost at the moment when the source has a problem. The same occurs if the user stops the command, or if the drive disconnects, between the two steps.
+  - Recommendation: for such a pair, write the new file to its temporary path first. Then delete the old file and move the new file into place.
 
-### 3. Security
+#### Medium Priority
 
-No secrets in the repo. The JSON snapshot paths are never used for filesystem access. Relative paths come from enumerating real directories, and I found no path-traversal vector.
+- F6. One unreadable file stops the whole command.
+  - Where: `DirectoryDifference.swift:927-966` and `:1566-1574`. The first error ends the comparison of all files.
+  - Test: the source has `new.txt` and `locked.txt`. The file `locked.txt` has no read permission and has the same size on both sides. `files cp` copied nothing, and `files compare` gave only an error.
+  - Impact: one bad sector or one wrong permission stops the backup of all other files. A folder that cannot be opened is only skipped, so the two cases are not consistent.
+  - Recommendation: put such a file in `skipped` with a reason, as for a closed folder. Keep the exit code 1 for `cp` and `sync`.
 
-#### 🔴 Critical
-- **C2. Configs inside untrusted data directories can enable destructive behavior.** ✅ Verified (repro C). **Fixed:** `sync` and `cp` load config with `trustLeft: false`, which drops `deletions`, `twoWay`, `conflictResolution` and `noIgnore` from the source `.files` and prints a warning to stderr. The destination `.files` is still trusted. One gap remains through Q5: an explicit `--no-ignore` copies the source `.files` into the destination, and the next run trusts that copy.
-  - Where: `Config.load` reads `.files` from **both** the source and the destination (`Config.swift:44-79`). `deletions`, `twoWay`, and `dryRun` are honored from either one (`SyncCommand.swift:90,96,98`).
-  - Impact: in repro C, a `.files` containing `deletions = true` in the **source** folder deleted `precious.txt` from the destination, with no flag passed. Because of C1, and because there is no `--no-deletions`, the user has no CLI way to turn it off. Threat model: syncing from a downloaded archive, a USB stick, a shared or cloud folder, or a repo checkout.
-  - Recommendation: never accept `deletions`, `twoWay`, `conflictResolution`, or `dryRun=false` from the source-side config, or accept them only together with an explicit CLI confirmation flag. Print a warning naming the file that changed a destructive setting. Consider loading config from `~/.config/files` plus the destination only.
-  - Effort: 0.5–1 day.
+- F8. A mirror of an empty source deletes everything.
+  - Where: `DirectorySync.swift:547-556`.
+  - Test: `files sync empty full --deletions` deleted all files in `full` without a question or a warning.
+  - Impact: the folder of a drive that is not connected can exist and be empty. A scheduled mirror then deletes the backup.
+  - Recommendation: stop if the source has no files and the destination has some. Add an option such as `--allow-empty-source` for the rare case in which this is correct.
 
-#### ⚪ Low
-- **S1. File symlinks are followed while comparing.** `contents(atPath:)` follows them (`DirectoryDifference.swift:777-778`), so it can read outside the tree. This only affects comparison, since `copyItem` copies links as links. It is related to P4.
-- **S2. Release binaries are unsigned and not notarized, and no checksum is published** (`.github/workflows/release.yml`).
+- F9. One damaged part hides all good tags of a file.
+  - Where: `Sources/VideoTags/Matroska.swift:72` and `:138`, `Sources/MusicTags/ID3v2.swift:34`, `ID3v2Frame.swift:36`, `MusicFormats.swift:71-86`, `Sources/BytesReader/Movie.swift:69` and `:125`, `Sources/ImageTags/EXIF.swift:34-41`.
+  - Test: eight crafted files gave "its tags are damaged". This audit compared three of them with ExifTool, which reads the good values. One example is a JPEG with a wrong offset for the lens only. Its date and camera are lost.
+  - Impact: patterns skip these files, and a mirror then deletes nothing in that run.
+  - Decision for you: the README says that Files skips damaged tags, so a part of this is a policy. Three cases are clear bugs. They are a cut MKV, an old position in an MKV seek list, and a damaged ID3v2 tag before a valid ID3v1 tag. The comment at `Matroska.swift:133-134` promises a different result.
 
-### 4. Performance & Resource Safety
+- F10. A tag of one Matroska track becomes the title of the file.
+  - Where: `Sources/VideoTags/MatroskaTags.swift:98-102` and `Sources/BytesReader/Data+Values.swift:75-79`.
+  - Cause: the identifier of a track has 64 bits. If its first bit is set, it does not fit in `Int` and becomes `nil`. The tag then looks like a tag of the whole file.
+  - Test: a file with a track tag "Director commentary track" got this title. The same file with a small identifier got no title, which is correct. Half of all random identifiers have this bit.
+  - Impact: `--video-path '{title}'` gives the file a wrong name.
+  - Recommendation: do not convert the identifier. A target is present if one of its bytes is not zero.
 
-#### 🟠 High
-- **H1. An update deletes the destination before copying, so a failure loses data.** ✅ Verified (repro K). **Fixed:** every copy goes to a hidden `.<name>.<uuid>.files-tmp` file next to the destination first. It is then swapped in with `replaceItemAt(…, .usingNewMetadataOnly)` or moved into place. The temp file is removed on failure.
-  - Where: `DirectorySync.swift:525-531` runs `removeItem(right)` and then `copyItem`. The chunked path also writes straight to the final path (`:578`).
-  - Impact: in repro K the source was unreadable. The destination `a.txt` ("old but precious") was deleted, the copy failed, and **the file is gone**. Ctrl-C or a full disk during a large copy leaves a truncated file under the real name.
-  - Recommendation: copy to a temp file in the same directory, then `FileManager.replaceItemAt(_:withItemAt:)` or `rename(2)`.
-  - Effort: 0.5 day.
-- **H4. Large-file copies (≥10 MB) drop permissions and mtime, and that path has no tests.** ✅ Verified (repro E). **Fixed:** after a chunked copy, the source's permissions and mtime are applied to the temp file before it is swapped in. `copyFileWithProgress` now throws, so it no longer reports success and then failure for the same operation.
-  - Where: `copyFileWithProgress` (`DirectorySync.swift:558-640`) streams bytes and sets no attributes.
-  - Impact: in repro E, `big.bin` went from `-rwxr-xr-x`, 2020 to `-rw-r--r--`, now, while a small file kept both. Executables lose `+x`, and the "newest" strategy sees fresh mtimes.
-  - The same function also yields `.success` progress updates and then a `.failure` for the same operation (`:622-638`), and leaves the partial file behind when the size doesn't match.
-  - Recommendation: use `copyfile(3)` with `COPYFILE_ALL` and a progress callback (or `clonefile` on APFS), or apply the source attributes after the stream copy. Combine with H1.
-  - Effort: 0.5 day.
+- F12. A large valid PNG gives an error.
+  - Where: `Sources/ImageTags/ImageFormats.swift:26` and `Sources/BytesReader/ByteReader.swift:18-20`.
+  - Test: ffmpeg wrote a PNG of 8,000 by 8,000 pixels (193 MB). `files tags` printed "finding its tags takes too much reading". The correct result is a file without tags.
+  - Cause: each chunk costs at least 512 bytes of the limit. A PNG from ffmpeg reaches the limit at about 134 MB.
+  - Recommendation: charge less for a chunk header that the parser only steps over.
 
-#### 🟡 Medium
-- **P1. Comparison uses unbounded concurrency and reads whole files into memory.**
-  - Where: one task per file (`DirectoryDifference.swift:527-545`, `:736-748`). `filesAreDifferent` loads **both files entirely** before comparing (`:777-783`).
-  - Impact: a tree with many large, same-size files (video, disk images) can run out of memory.
-  - Recommendation: compare in chunks (`FileHandle`, 1 MB, stop at the first difference) and cap concurrency (a sliding window of about 2 × cores).
-  - Effort: 0.5–1 day.
-- **P2. Ignored directories are still fully walked.** (**Fixed** together with H2.) `enumerator.allObjects` loads every entry into memory, and filtering happens per file (`DirectoryDifference.swift:688-723`). A 100k-file `node_modules` is enumerated and resource-valued in full.
-  - Recommendation: iterate lazily and call `skipDescendants()` on ignored directories. This fixes H2 at the same time.
-  - Effort: 2–3 h.
-- **P3. Leaf-folders mode compares files twice.** `checkLeftFilesInRight` already compares the content of every left file that exists on the right (`DirectoryDifference.swift:432-436`). Then `findModifiedFiles(commonInLeaves)` reads the same files again (`:442-447`). Drop the second pass. Effort: 30 min.
-- **P4. Symlinks aren't handled, which can abort a compare.** ✅ Verified (repro P2).
-  - Impact: a symlink to a directory is treated as a file. When both trees contain `link -> real`, `compare` aborts with "Access denied: Could not read file contents" (exit 2). The cause is that the size check uses lstat while `contents(atPath:)` follows the link.
-  - Recommendation: read `.isSymbolicLinkKey`, compare link targets, and copy links as links.
-  - Effort: 0.5 day.
-- **P5. The sync stream can't be cancelled.** `executeFileOperationsStream` starts an unstructured `Task {}` and sets no `onTermination` (`DirectorySync.swift:459-463`). Every operation also runs in `Task.detached` (`:483`). A consumer that stops reading doesn't stop the work.
-  - Recommendation: keep a handle to the task, cancel it in `onTermination`, and check `Task.isCancelled` between operations and chunks.
-  - Effort: 2 h.
-- **P6. A silent fallback flattens the tree.** If the base-path prefix doesn't match, the relative path becomes just `lastPathComponent` (`DirectoryDifference.swift:650-654,712-716`). Files from different directories would then collide silently. The comment at `:690` says "resolve symlinks", but `standardizedFileURL` doesn't do that. Throw instead, or resolve both sides the same way. Effort: 1 h. 🔍
+- F13. `cut` lowers 32-bit audio to 24 bits without a message.
+  - Where: `FFmpeg.swift:68-72` and `Sources/FilesKit/Cue/OpenSource.swift:75-80`.
+  - Test: a WavPack file with 32 bits became FLAC with 24 bits, and the command reported success. A WAV file with 64-bit numbers becomes 32-bit.
+  - Impact: the documentation of `cutTracks` promises that the samples do not change.
+  - Recommendation: refuse such files, as the code already does for FLAC with 32 bits.
 
-#### ⚪ Low
-- **P7. Fuzzy matching is O(L·R) with avoidable costs.** It rebuilds a `URL` for every right-hand file inside the inner loop (`DirectoryDifference.swift:958`), and Levenshtein allocates a full m×n matrix (`StringDistance.swift:19`). Precompute the basenames and use a two-row DP. Effort: 1 h.
-- **P8. The order of the failed-operations list is random** because it comes from dictionary iteration (`SyncCommand.swift:149`, `CopyCommand.swift:115`). Sort it before printing.
+- F14. `cutTracks` does not stop when its reader stops.
+  - Where: `CueCutter.swift:59-69`. The documentation at lines 42-43 promises that it stops.
+  - Test: the reader stopped after 1 track, and the library then wrote 10 more tracks.
+  - Recommendation: use `continuation.onTermination`, as `DirectorySync.swift:746-756` does.
 
-### 5. Testing
+#### Low Priority
 
-**Measured:** 128 tests in 8 suites (Swift Testing), all passing in 0.09 s. Library line coverage is **85.6%** (1869/2184), with 111/127 functions covered. **CLI target: 0%** (no tests).
+- F18. `--conflict-resolution skip` does not list the conflicts. The output is "No operations needed", also in JSON (`DirectorySync.swift:712-713`). For two files with equal dates, the command lists the conflict. Return an operation of the type `skip` with a reason.
+- F20. JSON output has debug text and a random order.
+  - A failed operation has the text `nestedDirectories("a", "b")` in `error`, not the message for the user (`OutputFormatter.swift:219`).
+  - The operations and the list of failures have a different order in each run, because they come from a dictionary (`SyncCommand.swift:194-210`, `CopyCommand.swift:156-172`).
+  - If the JSON cannot be made, `printJSON` prints nothing and reports no error (`OutputFormatter.swift:409-416`).
+  - The JSON form of a comparison is defined twice (`OutputFormatter.swift:365-390`, `DirectoryDifference.swift:129-149`).
+- F21. Settings and rules differ from their documentation.
+  - The README says that `.filesignore` works like `.gitignore`. A rule with a slash in the middle, such as `docs/n.txt`, matches at each level in Files. In Git, it matches only at the top level. Files therefore leaves `x/docs/n.txt` out of a copy.
+  - The source folder can set `sizeTolerance` (`Config.swift:179-202`). With similar names, a changed file then counts as the same and is not copied.
+  - `.files.example:5-8` does not name `matchPrecision` in the list of settings that only the destination can set.
+  - `--two-way` with `--deletions` ignores the second option without a message.
+- F23. `cut` ends a title at a quote inside it (`Sources/FilesKit/Cue/CueCommand.swift:107-113`). `TITLE "The "Best" Song"` gives the file name `01 - The`. Use the last quote on the line.
+- F24. Some letters and emoji become `_` in file names (`Sources/FilesKit/FileName.swift:39-55`). An emoji of a family becomes `_`, and some Persian words lose a letter. Keep the invisible joiners U+200C and U+200D between visible characters.
+- F25. `cut --overwrite` can replace a folder or a new track.
+  - A folder with the name of a track is replaced together with its files (`CueCutter.swift:141-147`, `FileSystem.swift:690-704`). Replace only regular files.
+  - Two titles that only APFS sees as equal, such as `Straße` and `STRASSE`, can write to one file. This needs the same track number twice (`TrackFileName.swift:63-82`).
+- F26. Smaller cue sheet problems.
+  - `PERFORMER ""` in a track removes the artist. The artist of the album is the better value (`CueSheet+Plan.swift:110`).
+  - There is no size limit for a cue sheet. With a WAV of 10 MB in place of the cue sheet, the command ran for 6 seconds before the error.
+  - An audio file that cannot be read gives the exit code 1, but the README says 2.
+- F27. Smaller tag parser problems.
+  - A crafted HEIC file with an apparent size of 128 TiB stops the program (`ByteSection+Joined.swift:29`). This is the only crash that the audit found in the parsers.
+  - ID3v2.3 tags with the short frame names of old programs lose the later tags (`ID3v2Frame.swift:34`).
+  - An unsynchronized ID3v2 tag larger than 16 MB gives an error (`ID3v2.swift:67`).
+  - A WAV file with a data length of 0 and silence after it gives an error (`Chunks.swift:141-144`).
+  - RF64 files, old Monkey's Audio files, and MP3 files with only APE tags are not supported.
 
-| File | Line coverage |
+### Security
+
+There are no secrets in the repository. In the tests, titles, tags and patterns never wrote outside the destination. The program gives ffmpeg a list of arguments, so a file name cannot add a command. The source folder cannot turn on deletions. `zizmor` reports no problem in the workflows, and each external action has a fixed commit.
+
+#### Medium Priority
+
+- F11. A 54 KB video file uses 819 MB of memory.
+  - Where: `Sources/VideoTags/Matroska.swift:71-73` and `Sources/VideoTags/EBMLElement+Children.swift:10-12`.
+  - Cause: a seek list can name the same element many times, and each entry is read again. Each part in memory also starts with a new limit.
+  - Test: a file with 330 such entries used 819 MB and 2 seconds. A file with 1 entry used 9 MB.
+  - Impact: a few files from an unknown source can use all memory of the computer.
+  - Recommendation: read each position only once. Then count the parts in memory against the limit of the file.
+
+#### Low Priority
+
+- F19. File names can send control codes to the terminal. In the test, the output contained the escape codes of a name without a change. Such codes can change the title of the terminal or clear it. The function `printable` exists, but these places do not use it: `OutputFormatter.swift:110`, `:166`, `:194-197` and `:329-357`, `CutCommand.swift:77`, `TagsReport.swift:76`, and `Progress.swift:77-79`.
+- F30. The release program is not signed or notarized (`.github/workflows/release.yml`). macOS can block a program that a browser downloaded, and the README does not explain this. The new workflow adds a checksum and a proof of origin, which is an improvement.
+
+### Performance and Resources
+
+The speed is good. The release build compared two folders with 50,000 files each in 1.2 seconds with 53 MB of memory. It compared 5,000 names with 5,000 other names in 0.1 seconds.
+
+#### Medium Priority
+
+- F5. Ctrl-C leaves hidden files and a running ffmpeg.
+  - Where: `Sources/FilesKit/FileSystem+Bracket.swift:10-52`, `Sources/FilesKit/Ignore.swift:253-255` and `FFmpeg.swift:46-59`. The program has no code for signals.
+  - Test: three stops during the copy of a 250 MB file left three hidden files with 262 MB in total. `compare` did not show them, and a mirror did not delete them, because all commands ignore these names.
+  - Test: after Ctrl-C during `cut`, the ffmpeg process continued, and its temporary folder stayed.
+  - Impact: a backup drive fills up, and no command shows the reason. The README does not mention these files.
+  - Recommendation: delete the current temporary file and stop ffmpeg on `SIGINT` and `SIGTERM`. Also delete old files with this name in the destination at the start of `cp` and `sync`, or list them.
+
+- F7. Large copies to another volume lose Finder tags.
+  - Where: `DirectorySync.swift:940-944`. The code sets only the permissions and the date.
+  - Test: two files with the same attributes, copied to a second volume. The file of 12 KB kept its Finder tags and other extended attributes, and stayed hidden. The file of 12 MB lost all of them.
+  - Condition: the file has 10 MiB or more, and the volume cannot clone it. This is the usual case for a backup drive.
+  - Recommendation: after the copy, call `copyfile` with `COPYFILE_METADATA`.
+
+#### Low Priority
+
+- F22. A copy does not wait until the disk has the data. There is no `fsync` before the new file replaces the old one (`DirectorySync.swift:895-903`). After a power failure, the new file can be incomplete although the old one is gone. Call `F_FULLFSYNC` or `F_BARRIERFSYNC` before the move, and measure the cost for many small files.
+
+### Testing
+
+All 496 tests in 93 suites pass in 62 seconds, build included. The line coverage is 97.4 percent. Property tests read damaged files, and a nightly run gives them ten times more inputs. The last eight nightly runs passed. No test is turned off.
+
+| Module | Line coverage |
 |---|---|
-| StringDistance.swift | 100% |
-| AsyncStream+OperationResult.swift | 100% |
-| Ignore.swift | 94.0% |
-| DirectoryDifference.swift | 91.9% |
-| Config.swift | 91.5% |
-| DirectorySync.swift | **72.4%** |
-| Array+OperationResult.swift | 68.2% |
-| SyncProgress.swift / Sequence+Async.swift | 0% (dead code) |
+| BytesReader | 98.6% |
+| FilesKit | 97.0% |
+| ImageTags | 97.8% |
+| MusicTags | 99.8% |
+| VideoTags | 99.8% |
+| files | 95.7% (0% in October) |
 
-**Strengths:** the tests use real temp directories with UUID names. `Ignore`'s glob-to-regex conversion and Levenshtein have good unit coverage. Fuzzy matching and size tolerance have many scenario tests.
+#### Medium Priority
 
-#### 🟠 High
-- **T1. The CLI layer has no tests, and that is where C1, C2, H3, Q3, Q4, and the dry-run half of H6 live.** **Fixed for C1, C2, H3 and H6:** in-process command tests, plus end-to-end tests that run the built `files` binary. Q3 and Q4 are still untested.
-  - Recommendation: extract option resolution (A2) and unit-test the precedence rules. Add a few end-to-end tests that call `Files.parseAsRoot([...])` against temp directories, including the `--format json` | `compare-snapshot` round trip.
-  - Effort: 1 day.
-- **T2. Risky paths that coverage shows are never run** (`DirectorySync.swift`). **Fixed** except the planning-failure path, which is hard to trigger now that fuzzy two-way sync works:
-  - `copyFileWithProgress` (`:562-640`) is entirely untested. H4 would have been caught.
-  - The left-newer branch of `keepNewest`, the default strategy, is untested (`:389-398`), as are the equal-mtime and error branches (`:407-413`).
-  - The `showMoreRight` info operations are untested at the sync level (`:176-187`), and so is the planning-failure path (`:163-173`).
-  - Recommendation: make `minSizeToChunk` injectable, or use an 11 MB fixture.
-  - Effort: 0.5 day.
+- F17. Tests miss the cases behind the main findings. The coverage is high, but these inputs never occur:
+  - Mono audio. All files in `CueCutterTests.swift` have two channels (F2).
+  - Damaged or incomplete audio, and an ffmpeg that fails (F3).
+  - A mirror in which the copy of a renamed file fails (F4).
+  - Extended attributes without a clone. `CopySafetyTests.swift:94-97` tests large files only with clones, and the test above it tests only the permissions and the date (F7).
+  - An unreadable file with the same size on both sides (F6).
+  - An empty source with `--deletions` (F8).
+  - A signal during a copy or a cut (F5), and the end of a `cutTracks` reader (F14).
+  - Matroska identifiers with 8 bytes (F10), and a limit for memory (F11).
 
-#### 🟡 Medium
-- **T3. Missing scenarios**, each tied to a finding above:
-  - a `.filesignore` with `dir/` running through a real scan (H2)
-  - fuzzy matching combined with ignore patterns or `--no-recursive` (H5a)
-  - a determinism test that runs fuzzy matching N times (H5c)
-  - two-way sync with fuzzy matching (H6)
-  - symlinks (P4)
-  - a failure partway through an update leaving the destination intact (H1)
-  - `--no-ignore` keeping `.files` out (Q5)
-  - Effort: 1 day.
+### Maintainability
 
-### 6. Maintainability & Tooling
+The README is complete, each public symbol has documentation, and the dependencies are up to date. The format check of `swift format` gives no warning. The build gives no warning.
 
-#### 🟠 High
-- **H3. Status lines on stdout corrupt the JSON output.** ✅ Verified (repro D, D2). **Fixed:** "Using config/ignore", source-config warnings and the DRY RUN banner all go to stderr.
-  - Where: `printConfig` prints "Using config: …" plus a blank line to stdout (`OutputFormatter.swift:19,29,35`). "🔍 DRY RUN" also goes to stdout (`CopyCommand.swift:85`, `SyncCommand.swift:114`).
-  - Impact: with any `.files` present, the documented workflow `files compare a b --format json > snap.json` produces invalid JSON, and `compare-snapshot` then fails with exit 2 (`CompareSnapshotCommand.swift:20-23`). Separately, `format = summary` in `.files` overrides an explicit `--format json` (C1).
-  - Recommendation: send all diagnostics to stderr.
-  - Effort: 1 h.
+#### Critical
 
-#### ⚪ Low
-- **M1. CI and release process:**
-  - `release.yml` publishes binaries without running the tests, and declares no `permissions: contents: write`.
-  - The workflows use three different `actions/checkout` versions (v4, v5, v6).
-  - The Linux job installs whatever Swift version swiftly picks, not the 6.2.0 pinned in `.tool-versions`.
-  - CI has no `swift format lint` step (6 lint warnings today, 1 of them in Sources).
-- **M2. The `release` script** has no `set -e`, so it tags and pushes even if the commit fails. It also has no clean-tree or test gate, and `sed -i ''` only works on macOS.
-- **M3. Complexity hotspots:**
-  - `DirectoryDifference.swift` (981 lines, mixing 4 concerns: models, scanning, strategies, snapshot diff, fuzzy matching)
-  - `leafFoldersComparison` (~105 lines)
-  - `optimizedComparison` (~87 lines)
-  - `copyFileWithProgress` (~82 lines)
-  - `SyncCommand.run` (~77 lines)
-  - Splitting the file into `Scanner`, `Comparison`, `FuzzyMatcher`, and `Snapshot` would help onboarding.
-- **M4. Onboarding is good.** The README is thorough (setup, examples, config tables), and the example config files are well commented. Fix Q4 so the docs can be trusted.
+- F1. Release 1.6.1 still has the known bugs that lose data.
+  - Where: the tag `1.6.1` is commit `1947d51`, the same commit as `1.6.0`. The report of October audited this commit. `main` has 63 commits after it.
+  - Test: a build of this tag did a real sync with `--dry-run`, because the source had `dryRun = false`. It deleted a file in the destination, because the source had `deletions = true`. It also deleted the old file when an update failed.
+  - Impact: `README.md:49` sends each new user to this download. The README also describes `cut`, `tags`, `check` and patterns, which this release does not have.
+  - Recommendation: fix F2, F3 and F4, publish a new version, and add a warning to the notes of release 1.6.1.
 
----
+#### Medium Priority
+
+- F15. A release runs no tests.
+  - Where: `.github/workflows/release.yml` builds and publishes each tag, from any commit. The script `release` does not stop after an error, because it has no `set -e`. It also does not look for a clean folder or passed tests.
+  - Impact: the script can push a tag after a failed commit. The tag `1.6.1` has a program that reports the version `1.6.0`.
+  - Recommendation: run the tests in the release workflow before the build. Compare the tag with the version in `Sources/files/files.swift`, and stop if they differ.
+
+#### Low Priority
+
+- F28. Unused and doubled code. Nothing uses `SyncProgress` and `ProgressHandler`, but they are public (`Sources/FilesKit/SyncProgress.swift`, 0% coverage). `FilesKit` and `MusicTags` each have a parser for Vorbis comments.
+- F29. The repository has no license file. The README says MIT, but GitHub shows no license. Add the text as `LICENSE`.
+
+## Status of the October Report
+
+| October | Status now |
+|---|---|
+| C1, C2 (settings override options, source can delete) | Fixed on `main`, not in the release (F1) |
+| H1 (update deletes before the copy) | Fixed for updates. A renamed file in a mirror still has the problem (F4) |
+| H2, H3, H5, H6, A1, T1, T2 | Fixed |
+| H4 (large copies lose attributes) | Permissions and date are fixed. Other attributes are still lost (F7) |
+| Q1 to Q5, P1 to P5, P7, S1 | Fixed. One part of Q3 is open (F21, last item) |
+| A2, M3 (repeated options, large files) | Open, and the files are larger (F16) |
+| A3 (three comparisons) | Partly fixed. They share more functions now |
+| A4 (two-way sync has no memory of the last run) | Open. The README says that a two-way sync never deletes |
+| Q6, Q7, Q9, P8 | Open or partly open (F28, F20, F21, F20) |
+| P6 (path falls back to the file name) | Almost fixed. The last fallback stays at `DirectoryDifference.swift:1544` |
+| M1, M2, S2 (release process) | Partly fixed (F15, F30) |
 
 ## Prioritized Action Plan
 
-### 1. Quick wins (< 1 day total ≈ 1 day)
-| # | Fix | Effort |
-|---|---|---|
-| C1 | Optional Bool flags + `cli ?? config ?? default` in all 3 commands | 2–3 h |
-| H3 | Diagnostics → stderr | 1 h |
-| H2 | Directory-pattern matching on ancestors | 2–4 h |
-| H6 (short) | Reject `--two-way` + fuzzy; surface failures and exit non-zero in dry-run | 1 h |
-| Q5 | `Ignore()` keeps default `.files`/`.filesignore` patterns | 15 min |
-| Q4 | Fix help/README (`left/right`, `--no-deletions`, override claim) | 1 h |
-| P3 | Remove duplicate leaf-folder content comparison | 30 min |
-| Q6 | Delete `SyncProgress.swift`, `Sequence+Async.swift` | 10 min |
-| M1 | Run tests in `release.yml`, add `permissions`, add a lint step | 1 h |
+### 1. Quick wins (S)
 
-### 2. Medium-term (1–5 days)
-- C2: config trust model for destructive settings (0.5–1 d)
-- H1 + H4: atomic temp-file-then-replace copies that preserve metadata (`copyfile`/`clonefile`) (1 d)
-- H5: deterministic, scoped, ignore-aware fuzzy matching (1 d)
-- P1 + P2: streaming chunked compare, bounded concurrency, pruned enumeration (1 d)
-- P4 symlinks (0.5 d), P5 cancellation (2 h), Q2 error types (2 h), Q3 validation (2 h)
-- A2 + T1: shared option resolution plus CLI tests (1.5 d)
-- Q1/A3: deduplicate the comparison strategies (1 d)
-- T2/T3: fill the coverage gaps listed above (1.5 d)
+1. F2: read the audio in a loop.
+2. F7: copy all attributes of large files.
+3. F8: stop a mirror with an empty source.
+4. F10, F12, F13, F14: four small corrections in the parsers and in `cut`.
+5. F15 and F29: tests before a release, and the license file.
+6. F18 to F26, without F22: small corrections of output, settings and names.
 
-### 3. Long-term (> 5 days)
-- A1: redesign `DirectoryDifference` to carry left↔right match pairs, so fuzzy matching works correctly for sync and two-way.
-- A4: a two-way sync state file, so deletions propagate and real conflicts are detected (both sides changed since the last sync).
-- Signed/notarized releases with published checksums (S2), and Linux CI pinned to the toolchain in `.tool-versions`.
+### 2. Medium-term improvements (M)
 
----
+1. F3: find damaged and incomplete audio.
+2. F4: keep the old backup until the new copy is complete.
+3. F1: publish the new release after F2, F3 and F4.
+4. F5 and F6: signals, old temporary files, and unreadable files.
+5. F11 and F9: memory limit and damaged tags.
+6. F17: add each missing test together with its correction.
+7. F22, F27 and F30.
+
+### 3. Long-term initiatives (L)
+
+1. F16: one type for the shared options, and smaller files.
+2. A4 of October: a file with the state of the last two-way sync, so that deletions and real conflicts are known.
 
 ## Metrics
-- **Files analyzed:** 22 Swift files (16 source, 6 test) plus CI, release script, README, and example configs
-- **Lines of code:** 3,074 source (FilesKit 2,202 · CLI 872) · 3,514 test · 6,588 total
-- **Tests:** 128 in 8 suites, 100% passing, 0.09 s
-- **Test coverage:** 85.6% lines in FilesKit (1869/2184) · 0% in CLI target
-- **Complexity hotspots:** 5 (listed in M3)
-- **Build:** clean, with Swift 6 language mode in every target · `swift format lint`: 6 warnings
-- **Dependencies:** 1 (swift-argument-parser 1.6.2, pinned)
-- **Not verified:** the Linux build and tests (the audit ran on macOS only); P6 and the H5b/H5d edge cases are from code review only.
 
----
+- Files analyzed: 347 tracked files, with 126 Swift source files in 6 modules
+- Lines of code: 16,078 in the sources (10,805 without comments and empty lines), and 19,655 in the tests
+- Test coverage: 97.4% of the lines (11,605 of 11,913)
+- Complexity hotspots: 12 functions above a complexity of 10. The highest are `FileSystemError.classify` and `directorySync`, each with 16
+- Warnings: 0 from the build, 0 from `swift format lint`, 0 from `zizmor`
+- Dependencies: 5 direct packages, all at their latest release
 
-## Appendix — Reproductions
+## How This Audit Was Done
 
-Built from `1947d51` with `swift build` (`.build/debug/files`). Each case ran in fresh temp directories. My `~/.filesignore` contained only `.DS_Store`.
+- One agent read the tag libraries and one read the cue and pattern code. The main session read the comparison, copy, settings and command code.
+- The main session repeated the tests for all critical, high and medium findings with the proof "Seen", but not the test for F14. For F14, it read the code.
+- For the low findings, some tests ran only in the agents: parts of F19, F25, F26 and F27. The same is true for the WAV file with 64-bit numbers in F13.
+- The commands ran on macOS 27.3.1 with Swift 6.4.4 and ffmpeg 9.1, only in temporary folders.
+- Not tested: Linux (only the results of the CI), network drives, volumes that see letter case, Monkey's Audio files, and the published download itself. The test of F1 used a build from the source of the tag.
+
+## Appendix: How to Repeat the Main Tests
+
+F1, with a build of the tag `1.6.1`:
 
 ```bash
-# A — dir-only ignore pattern doesn't apply (H2)
-mkdir -p l/node_modules r; echo x > l/node_modules/a.js; printf 'node_modules/\n' > l/.filesignore
-files compare l r -v            # → lists node_modules/a.js under "Only in LEFT"
+mkdir -p l r; echo x > l/a.txt; echo precious > r/precious.txt; echo 'deletions = true' > l/.files
+files sync l r; ls r    # precious.txt is gone
+```
 
-# B — .files overrides --dry-run (C1)
-mkdir -p l r; echo x > l/new.txt; printf 'dryRun = false\n' > l/.files
-files sync l r --dry-run; ls r  # → new.txt was really copied
+F2, with `mono.wav` as a 16-bit mono WAV of 4 minutes and a cue sheet with three tracks:
 
-# C — source-side .files enables deletions (C2)
-mkdir -p l r; echo x > l/a.txt; echo precious > r/precious.txt; printf 'deletions = true\n' > l/.files
-files sync l r; ls r            # → precious.txt deleted
+```bash
+files cut mono.cue --output out    # "3 cut, 0 failed", but each track is too short
+```
 
-# D — JSON corrupted by "Using config:" (H3)
-printf 'recursive = true\n' > l/.files
-files compare l r --format json > snap.json; files compare-snapshot snap.json snap.json  # → exit 2, invalid JSON
+F4, on a volume that ignores letter case:
 
-# E — ≥10 MB copy loses mode/mtime (H4)
-dd if=/dev/urandom of=l/big.bin bs=1m count=11; chmod 755 l/big.bin; touch -t 202001010000 l/big.bin
-files cp l r; stat -f "%Sp %Sm" r/big.bin   # → -rw-r--r--, current time
+```bash
+mkdir -p l r; echo 'new version' > l/Photo.jpg; echo old > r/photo.jpg; chmod 000 l/Photo.jpg
+files sync l r --deletions; ls r    # the folder is empty
+```
 
-# F / M — fuzzy matches an ignored file / a nested file under --no-recursive (H5a)
-echo same > l/report1.txt; echo same > r/report2.txt; printf 'report2.txt\n' > r/.filesignore
-files cp l r --dry-run --match-precision 0.8   # → "No operations needed" (report1.txt never copied)
+F6:
 
-# G — two-way + fuzzy aborts; dry-run exits 0 (H6)
-echo aaaa > l/notes1.txt; echo bbbbbbbb > r/notes2.txt
-files sync l r --two-way --match-precision 0.8   # → "Planning failed … no such file", 0 ops
+```bash
+mkdir -p l r; echo aaaa > l/locked.txt; echo bbbb > r/locked.txt; echo new > l/new.txt; chmod 000 l/locked.txt
+files cp l r; ls r    # new.txt is missing
+```
 
-# H — --no-ignore copies .filesignore (Q5)
-# I — non-determinism: l/{file_ab.txt,file_abcd.txt}, r/file_abc.txt, 20× compare → 6 vs 14 split (H5c)
-# K — unreadable source on update: destination deleted, copy fails, file lost (H1)
-chmod 000 l/a.txt; files cp l r   # r/a.txt existed before → gone after
-# N — --conflict-resolution source → "invalid value" (Q4)
-# O — --match-precision=-5 accepted (Q3)
-# P2 — identical trees each containing `link -> real` → compare exits 2 (P4)
+F7, with a second volume at `/Volumes/Test`:
+
+```bash
+mkdir l; dd if=/dev/urandom of=l/big.bin bs=1m count=12; xattr -w user.note hello l/big.bin
+files cp l /Volumes/Test; xattr /Volumes/Test/big.bin    # user.note is missing
+```
+
+F8:
+
+```bash
+mkdir -p empty full; echo 1 > full/a
+files sync empty full --deletions; ls full    # the folder is empty
 ```
