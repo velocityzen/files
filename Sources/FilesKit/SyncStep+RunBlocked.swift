@@ -42,11 +42,13 @@ private struct BlockedCopy {
         if case .success = result { true } else { false }
     }
 
-    /// Copies the left file to the temporary file.
+    /// Copies the left file to the temporary file, and waits until it is on the disk.
     func completed() -> BlockedCopy {
         with(
             result: SourceFile.load(replacement.copy.left ?? "").flatMap { source in
-                copyFile(source, to: temporary) { _ in }.map { source.attributes.size }
+                copyFile(source, to: temporary) { _ in }
+                    .flatMap { _ in storeOnDisk(temporary) }
+                    .map { source.attributes.size }
             })
     }
 

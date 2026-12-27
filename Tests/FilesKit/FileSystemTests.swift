@@ -468,3 +468,34 @@ struct FileContentsProperties {
         }
     }
 }
+
+@Suite("Files on the disk")
+struct StoreOnDiskTests {
+    @Test("A file goes to the disk, and a missing file is an error")
+    func store() throws {
+        let directory = try TestHelpers.createTestDirectory(files: ["a.txt": "a", "empty": ""])
+        defer { try? TestHelpers.cleanupTestDirectory(directory) }
+        for name in ["a.txt", "empty"] {
+            try storeOnDisk(directory.appending(path: name).path(percentEncoded: false)).get()
+        }
+        #expect(throws: FileSystemError.self) {
+            try storeOnDisk(directory.appending(path: "none").path(percentEncoded: false)).get()
+        }
+    }
+
+    @Test(
+        "A copy that its owner cannot read still replaces the old file",
+        .enabled(if: Closed.canClose))
+    func unreadableCopy() throws {
+        let directory = try TestHelpers.createTestDirectory(files: ["new": "new", "old": "old"])
+        defer { try? TestHelpers.cleanupTestDirectory(directory) }
+        let (new, old) = (
+            directory.appending(path: "new").path(percentEncoded: false),
+            directory.appending(path: "old").path(percentEncoded: false)
+        )
+        #expect(chmod(new, 0) == 0)
+        try moveReplacingItem(at: new, to: old).get()
+        #expect(chmod(old, 0o600) == 0)
+        #expect(try TestHelpers.contents(of: directory) == ["old": Data("new".utf8)])
+    }
+}

@@ -85,6 +85,10 @@ func deleteOldFile(
         case .replaced:
             continuation.success(operation: replacement.deletion, bytesTransferred: 0)
         case .copied:
-            continuation.yield(deleteOperation(for: replacement.deletion))
+            // After a power failure, the new file must not be incomplete if the old one is gone
+            continuation.yield(
+                storeOnDisk(replacement.copy.right)
+                    .mapError { OperationError(operation: replacement.deletion, error: $0) }
+                    .flatMap { _ in deleteOperation(for: replacement.deletion) })
     }
 }

@@ -68,7 +68,7 @@ enum FLACTags {
                         .flatMap { _ in output.writeChunk(header) }
                         .flatMap { _ in copyContents(from: input, to: output) }
                 }
-                .flatMap { _ in moveReplacingItem(at: temporary, to: path) }
+                .flatMap { _ in renameItem(at: temporary, to: path) }
             }
             .mapError(FLACTagsError.fileSystem)
         }

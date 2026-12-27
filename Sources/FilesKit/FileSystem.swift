@@ -410,6 +410,34 @@ struct OpenFile {
         lseek(descriptor, off_t(offset), SEEK_SET) >= 0
             ? .success(()) : .failure(posixFailure(.read, path: path))
     }
+
+    /// Waits until the bytes of the file are on the disk.
+    ///
+    /// On macOS, this uses a barrier: the disk stores these bytes before all later changes. This is
+    /// much faster than `F_FULLFSYNC` and enough to replace a file safely. Some volumes, for
+    /// example of a server, support neither the barrier nor `fsync`. This is not an error.
+    func synchronize() -> Result<Void, FileSystemError> {
+        #if canImport(Darwin)
+        if fcntl(descriptor, F_BARRIERFSYNC) == 0 {
+            return .success(())
+        }
+        #endif
+        return fsync(descriptor) == 0 || [EINVAL, ENOTSUP, ENOTTY].contains(errno)
+            ? .success(()) : .failure(posixFailure(.write, path: path))
+    }
+}
+
+/// Waits until the bytes of a new file are on the disk.
+///
+/// Call this before the old copy of the file is deleted or replaced. If the power fails after that,
+/// there is always one complete copy.
+func storeOnDisk(_ path: String) -> Result<Void, FileSystemError> {
+    let withFile = openForReading(path)
+    return withFile { $0.synchronize() }
+        .flatMapError { error in
+            // The permissions of a copy can prevent that its owner reads it
+            error.reason == .permissionDenied ? .success(()) : .failure(error)
+        }
 }
 
 /// Opens a file to read it. This follows symbolic links.
@@ -688,21 +716,23 @@ func renameItem(at source: String, to destination: String) -> Result<Void, FileS
 
 /// Moves a file, and replaces a file that already exists at the destination.
 ///
-/// The change occurs in one step, so there is always a complete file at the destination. The new
-/// file keeps its own attributes.
+/// The change occurs in one step, so there is always a complete file at the destination, also after
+/// a power failure. The new file keeps its own attributes.
 func moveReplacingItem(at source: String, to destination: String) -> Result<
     Void, FileSystemError
 > {
     guard fileExists(at: destination) else {
         return moveItem(at: source, to: destination)
     }
-    return perform(.move, path: source, destination: destination) {
-        _ = try $0.replaceItemAt(
-            URL(fileURLWithPath: destination),
-            withItemAt: URL(fileURLWithPath: source),
-            backupItemName: nil,
-            options: [.usingNewMetadataOnly]
-        )
+    return storeOnDisk(source).flatMap { _ in
+        perform(.move, path: source, destination: destination) {
+            _ = try $0.replaceItemAt(
+                URL(fileURLWithPath: destination),
+                withItemAt: URL(fileURLWithPath: source),
+                backupItemName: nil,
+                options: [.usingNewMetadataOnly]
+            )
+        }
     }
 }
 
