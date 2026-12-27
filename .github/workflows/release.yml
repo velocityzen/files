@@ -1,23 +1,65 @@
 name: Release
 
+# Pushing a version tag, such as 1.7.0, releases its commit. The script `release`
+# in this repository makes such a tag. The release stops before the build if the
+# tag is not the version in the code, or if a test fails.
+#
+# If the commit has a release.md, its text becomes the notes of the release, and
+# the last job removes the file from the default branch. Otherwise GitHub writes
+# the notes.
 on:
   push:
     tags:
-      - "*"
+      - "[0-9]+.[0-9]+.[0-9]+*"
 
 permissions: {}
 
+# A release finishes once started. A second push of the same tag waits.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build-and-release:
-    name: Build and Upload Release Assets
+  version:
+    name: Compare the tag with the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The program of tag 1.6.1 said that it was version 1.6.0
+      - name: Compare
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's/^ *version: "\([^"]*\)",$/\1/p' Sources/files/files.swift)
+          if [ "$TAG" != "$version" ]; then
+            echo "::error file=Sources/files/files.swift::The tag is $TAG, but the version in the code is $version"
+            exit 1
+          fi
+
+  # The same audit and tests as for a push to main, on macOS and Linux
+  tests:
+    name: Tests
+    needs: version
+    permissions:
+      contents: read
+    uses: $/.github/workflows/tests.yml
+
+  build:
+    name: Build
+    needs: tests
     # The package needs macOS 27, which only the xcode-27 image (a public preview) runs
     runs-on: xcode-27
+    timeout-minutes: 30
     permissions:
-      # To create the release and upload its files
-      contents: write
-      # To attest the files' build provenance
-      id-token: write
-      attestations: write
+      contents: read
 
     steps:
       - name: Checkout code
@@ -33,28 +75,74 @@ jobs:
       - name: Check Swift Version
         run: swift --version
 
+      # The stripped program must still start and give the version of the tag
       - name: Build Release Binary
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          swift build -c release --arch arm64 -Xswiftc -O -Xswiftc -whole-module-optimization
-          strip .build/release/files
-
-      - name: Prepare Binary
-        run: |
+          swift build -c release --arch arm64 --product files -Xswiftc -O -Xswiftc -whole-module-optimization
           mkdir -p export
-          cp .build/release/files export/files
-          chmod +x export/files
-          cd export
-          tar -czf ../files.tar.gz files
+          cp "$(swift build -c release --arch arm64 --show-bin-path)/files" export/files
+          strip export/files
+          test "$(export/files --version)" = "$TAG"
+
+      - name: Keep the binary for the release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary
+          path: export/files
+          if-no-files-found: error
+          retention-days: 1
+
+  # Only this job can write to the repository, and it runs no code of the repository
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # To create the release, upload its files and remove release.md
+      contents: write
+      # To attest the files' build provenance
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Checkout release.md
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: release.md
+          sparse-checkout-cone-mode: false
+
+      - name: Look for the notes
+        id: notes
+        uses: velocityzen/actions/release-notes@2c9692c9cc281d73291483a8af2f604a2e28e5f3 # v1.5.0
+        with:
+          required: "false"
+
+      - name: Fetch the binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binary
+          path: bin
+
+      # Artifacts do not keep the executable bit
+      - name: Pack the binary
+        run: |
+          chmod +x bin/files
+          tar --owner=0 --group=0 --numeric-owner -czf files.tar.gz -C bin files
 
       # Puts files.tar.gz.sha256 beside the archive and attests the archive's build
-      # provenance. A new release gets the notes GitHub writes. A release made by hand
-      # first, with its own notes, gets the files added to it.
+      # provenance. A release made by hand first, with its own notes, gets the files
+      # added to it.
       - name: Release
         uses: velocityzen/actions/github-release@2c9692c9cc281d73291483a8af2f604a2e28e5f3 # v1.5.0
         with:
           tag: ${{ github.ref_name }}
           files: files.tar.gz
-          notes-file: ""
+          notes-file: ${{ steps.notes.outputs.found == 'true' && 'release.md' || '' }}
+          remove-notes: "true"
           existing: upload
           checksums: "true"
           attest: "true"
