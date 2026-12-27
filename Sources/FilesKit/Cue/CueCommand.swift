@@ -104,9 +104,12 @@ extension CueLine {
     }
 
     /// Returns a value without its quotes. A value without quotes continues to the end of the line.
+    ///
+    /// The last quote of the line ends the value, because the value itself can contain quotes, such
+    /// as `"The "Best" Song"`.
     private static func value(_ text: Substring) -> String {
         let scalars = text.trimmingWhitespace().unicodeScalars
-        guard scalars.first == "\"", let close = scalars.dropFirst().firstIndex(of: "\"") else {
+        guard scalars.first == "\"", let close = scalars.dropFirst().lastIndex(of: "\"") else {
             return String(Substring(scalars))
         }
         return String(Substring(scalars[scalars.index(after: scalars.startIndex)..<close]))

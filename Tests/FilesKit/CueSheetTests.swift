@@ -70,6 +70,30 @@ struct CueSheetTests {
         #expect(sheet.files == ["My Album.wav"])
     }
 
+    @Test("The last quote of a line ends a value, so the value can contain quotes")
+    func quotesInValues() throws {
+        let sheet = try CueSheet.parse(
+            """
+            TITLE "The "Best" Album"
+            FILE "The "Best" Album.wav" WAVE
+              TRACK 01 AUDIO
+                TITLE "The "Best" Song"
+                PERFORMER ""Weird Al" Yankovic"
+                INDEX 01 00:00:00
+              TRACK 02 AUDIO
+                TITLE "No end
+                PERFORMER ""
+                INDEX 01 01:00:00
+            """
+        ).get()
+        #expect(sheet.title == "The \"Best\" Album")
+        #expect(sheet.files == ["The \"Best\" Album.wav"])
+        #expect(sheet.tracks[0].title == "The \"Best\" Song")
+        #expect(sheet.tracks[0].performer == "\"Weird Al\" Yankovic")
+        #expect(sheet.tracks[1].title == "\"No end")
+        #expect(sheet.tracks[1].performer == "")
+    }
+
     @Test("Tracks remember which FILE each index is in")
     func multipleFiles() throws {
         let sheet = try CueSheet.parse(
@@ -597,15 +621,11 @@ struct CueSheetParsingProperties {
         return !isBlank(first) && !isBlank(last) && first != "\""
     }
 
-    /// What a cue sheet can hold: no CR or LF, which end the line, and a quote only in a value
-    /// that can be written bare, since a quoted value ends at its first quote. Other line
-    /// separators, such as U+0085 and U+2028, are text.
+    /// What a cue sheet can hold: no CR or LF, which end the line. Other line separators, such as
+    /// U+0085 and U+2028, are text. A quote is text too, since a quoted value ends at the last
+    /// quote of its line.
     static func expressible(_ value: String) -> String {
-        func without(_ value: String, _ unwanted: Set<Unicode.Scalar>) -> String {
-            String(String.UnicodeScalarView(value.unicodeScalars.filter { !unwanted.contains($0) }))
-        }
-        let line = without(value, ["\n", "\r"])
-        return line.unicodeScalars.contains("\"") && !canBeBare(line) ? without(line, ["\""]) : line
+        String(String.UnicodeScalarView(value.unicodeScalars.filter { $0 != "\n" && $0 != "\r" }))
     }
 
     /// Values with quotes, whitespace of every kind, and scalars that join the character before
@@ -710,8 +730,7 @@ struct CueSheetParsingProperties {
             }
         }
         func quoted(_ value: String) -> String {
-            let mustBeBare = value.unicodeScalars.contains("\"")
-            return mustBeBare || (canBeBare(value) && next(spelling.bare)) ? value : "\"\(value)\""
+            canBeBare(value) && next(spelling.bare) ? value : "\"\(value)\""
         }
         func line(_ words: String...) -> String {
             next(spelling.indentation) + words.joined(separator: next(spelling.separators))
