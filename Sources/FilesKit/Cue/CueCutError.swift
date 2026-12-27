@@ -1,16 +1,27 @@
 import Foundation
 
+/// An error that occurs while a track is cut from an audio file.
 public enum CueCutError: Error, Sendable, Equatable, LocalizedError {
+    /// A file already exists at this path, and the caller did not permit to replace it.
     case outputExists(String)
+    /// The track has the same path as an audio file from which tracks are cut.
     case outputIsSource(String)
+    /// The track starts after the end of its audio file.
     case startPastEnd(track: Int)
+    /// The audio file at this path has an encoding or a bit depth that cannot be cut without loss.
     case unsupportedAudio(String)
+    /// The audio file cannot be read or written.
     case audio(path: String, reason: String)
+    /// A file system operation failed.
     case fileSystem(FileSystemError)
+    /// The tags of the track cannot be written.
     case tags(FLACTagsError)
+    /// The audio file at this path needs FFmpeg, but FFmpeg is not installed.
     case ffmpegNotFound(String)
-    case ffmpegFailed(String, String)
+    /// FFmpeg cannot decode the audio file.
+    case ffmpegFailed(path: String, reason: String)
 
+    /// A description of the error for the user.
     public var errorDescription: String? {
         switch self {
             case .outputExists(let path):
@@ -29,30 +40,36 @@ public enum CueCutError: Error, Sendable, Equatable, LocalizedError {
                 error.localizedDescription
             case .ffmpegNotFound(let path):
                 "\(path) needs ffmpeg to decode; install it with `brew install ffmpeg`"
-            case .ffmpegFailed(let path, let message):
-                "ffmpeg could not decode \(path): \(message)"
+            case .ffmpegFailed(let path, let reason):
+                "ffmpeg could not decode \(path): \(reason)"
         }
     }
 }
 
-/// A track that was cut and written
+/// A track that was cut from its audio file and written to a new file.
 public struct CueTrackOutput: Sendable, Equatable {
+    /// The track.
     public let track: CueTrack
-    /// Where the track was written
+    /// The path of the new file.
     public let path: String
-    /// Length in sample frames
+    /// The length of the track, in sample frames.
+    ///
+    /// Divide it by the sample rate of the file to get the length in seconds.
     public let frames: Int64
 }
 
-/// A track that could not be cut
+/// An error that belongs to one track of a cue sheet.
 public struct CueTrackError: Error, Sendable, Equatable, LocalizedError {
+    /// The track that cannot be cut.
     public let track: CueTrack
+    /// The reason why the track cannot be cut.
     public let error: CueCutError
 
+    /// A description of the error for the user.
     public var errorDescription: String? {
         error.localizedDescription
     }
 }
 
-/// The outcome of cutting one track
+/// The result of cutting one track.
 public typealias CueTrackResult = Result<CueTrackOutput, CueTrackError>

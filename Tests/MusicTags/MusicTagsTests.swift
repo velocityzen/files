@@ -10,6 +10,6 @@ struct MusicTagsTests {
             MusicTags.read(from: "/missing/file")
                 == .failure(.unreadable("no such file or directory")))
         // This source file is text
-        #expect(MusicTags.read(from: #filePath) == .failure(.wrongKind))
+        #expect(MusicTags.read(from: #filePath) == .failure(.unsupportedFormat))
     }
 }

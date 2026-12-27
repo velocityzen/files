@@ -321,10 +321,10 @@ struct CommandLineProperties {
                 "/a", "/b", "--two-way", "--conflict-resolution=\(name)",
             ])
 
-            #expect(parsed?.conflictResolution?.toConflictResolution() == expected)
+            #expect(parsed?.conflictResolution?.resolution == expected)
             #expect((parsed != nil) == (expected != nil))
             #expect(
-                Files.ConflictResolutionOption(argument: name)?.toConflictResolution() == expected)
+                Files.ConflictResolutionOption(argument: name)?.resolution == expected)
             if expected != nil {
                 try tc.event("a strategy")
             } else if Self.strategies.keys.contains(where: {
@@ -337,7 +337,7 @@ struct CommandLineProperties {
     }
 
     /// `--match-precision` and `--size-tolerance` take a value from 0.0 to 1.0, as the README
-    /// gives, in every command that has them, and nothing else; an accepted value is the one
+    /// gives, in every command that has them, and nothing else. An accepted value is the one
     /// written.
     @Test(.hegel(testCases: 500))
     func fractionsAreFromZeroToOne() throws {
@@ -380,7 +380,7 @@ struct CommandLineProperties {
     }
 
     /// `--concurrent-reads` takes 1 or more, as the README gives, in every command that has
-    /// it, and nothing else; an accepted value is the one written.
+    /// it, and nothing else. An accepted value is the one written.
     @Test(.hegel(testCases: 500))
     func concurrentReadsAreOneOrMore() throws {
         try property(reaching: ["accepted", "refused"]) { tc in
@@ -413,7 +413,8 @@ struct CommandLineProperties {
     func theToolsOwnFilesNeverReachTheDestination() async throws {
         try await property(
             examples: [
-                // `--no-ignore` once let a mirror write the source's `.files` over the destination's
+                // `--no-ignore` once let a mirror write the source's `.files` over the
+                // destination's
                 [
                     "command": "sync", "ignoreOff": "--no-ignore", "settingsName": ".files",
                     "ignoreName": ".filesignore", "destinationHasOwn": true,

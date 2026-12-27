@@ -4,6 +4,10 @@ import FilesKit
 import Foundation
 
 extension Files {
+    /// Prints the tags of media files.
+    ///
+    /// The exit code is 0 if all files are read, 1 if one of them cannot be read, and 2 if the
+    /// pattern is not valid.
     struct TagsCommand: ParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "tags",
@@ -20,6 +24,7 @@ extension Files {
                 """
         )
 
+        /// The values of the option `--format`.
         enum Format: String, ExpressibleByArgument, CaseIterable {
             case text
             case json
@@ -34,7 +39,6 @@ extension Files {
         @Option(name: .long, help: "Output format: text, json")
         var format: Format = .text
 
-        /// Ends with 2 for a pattern that is not valid, and with 1 if a file could not be read
         func run() throws {
             let patterns = try patterns().get()
             let reports = TagsReport.all(paths, patterns: patterns)
@@ -45,8 +49,10 @@ extension Files {
             if reports.contains(where: \.isFailed) { throw ExitCode(1) }
         }
 
-        /// The pattern for each kind among the files. The kinds have different tags, so a
-        /// pattern can be right for one of them and wrong for another.
+        /// Parses the pattern for each kind of media among the files.
+        ///
+        /// Each kind has different tags, so a pattern can be valid for one kind and not for
+        /// another.
         private func patterns() -> Result<PathPatterns, ExitCode> {
             guard let pattern else {
                 return .success(PathPatterns())

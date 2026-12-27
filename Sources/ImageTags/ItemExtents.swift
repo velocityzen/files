@@ -2,25 +2,35 @@ import FP
 import Foundation
 import MediaBytes
 
-/// Where the bytes of one HEIF item are
+/// The places of the bytes of one item in a HEIF file.
 struct ItemExtents {
+    /// The point from which the offsets of an item count.
     enum Source {
-        /// Offsets count from the start of the file
+        /// The start of the file.
         case file
-        /// They count from the start of the `idat` box
+        /// The start of the content of the `idat` box.
         case data
     }
 
+    /// One part of an item.
     struct Piece {
+        /// The offset of the first byte, from the start of the source.
         let offset: Int
+        /// The number of bytes.
         let length: Int
     }
 
     let source: Source
+    /// The parts of the item, in the order in which they belong together.
     let pieces: [Piece]
 
-    /// Reads the content of an `iloc` box up to the item. It is damaged if the item is not in
-    /// it, if it ends too early, or if it keeps the item in another file.
+    /// Finds the places of an item in an `iloc` box.
+    ///
+    /// - Parameters:
+    ///   - item: The number of the item.
+    ///   - bytes: The content of the `iloc` box.
+    /// - Returns: The places, or ``MediaTagsError/damaged`` if the box does not contain the item,
+    ///   if it ends too early, or if the item is in another file.
     static func find(_ item: UInt32, in bytes: Data) -> Result<ItemExtents, MediaTagsError> {
         Result.fromOptional(ItemLocations.read(bytes), error: .damaged).flatMap { locations in
             unfold(from: (locations.fields, left: locations.count), until: { $0.item == item }) {
@@ -34,7 +44,10 @@ struct ItemExtents {
         .flatMap { .fromOptional($0, error: .damaged) }
     }
 
-    /// Nil if the bytes are in another file, or in another item, which no EXIF block is
+    /// Converts a location in the box to places in the file.
+    ///
+    /// The result is `nil` if the bytes are in another file or in another item. No program writes
+    /// an EXIF block in this way.
     private init?(_ location: ItemLocations.Location) {
         guard location.otherFile == 0 else {
             return nil

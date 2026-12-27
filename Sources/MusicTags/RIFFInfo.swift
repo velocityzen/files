@@ -2,13 +2,15 @@ import FP
 import Foundation
 import MediaBytes
 
-/// The tags of a WAV file without ID3: a list of small chunks, one for each value
+/// Reads the `INFO` list of a WAV file, which is a list of small chunks with one value each.
 enum RIFFInfo {
+    /// The names of the chunks. The list has no album artist and no disc.
     static let names = TagNames(
         title: ["INAM"], artist: ["IART"], album: ["IPRD"], albumArtist: [],
         track: ["ITRK", "IPRT"], disc: [], date: ["ICRD"], genre: ["IGNR"], composer: ["IMUS"])
     private static let wanted = names.all
 
+    /// Reads the tags in the chunks of a file. Each tag is `nil` if the file has no `INFO` list.
     static func tags(in chunks: [Chunk]) -> Result<MusicTags, MediaTagsError> {
         chunks.list("INFO")
             .map { $0 ?? [] }

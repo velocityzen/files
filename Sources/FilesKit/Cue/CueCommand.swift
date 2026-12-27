@@ -1,7 +1,7 @@
 import FP
 import Foundation
 
-/// A cue sheet line that affects the parsed sheet
+/// A command in a cue sheet that this library uses.
 enum CueCommand: Equatable {
     case file(String)
     case track(Int)
@@ -16,25 +16,31 @@ enum CueCommand: Equatable {
     case totalDiscs(String)
 }
 
-/// A command with the number of the line it came from, for error messages
+/// A command and the number of its line, for error messages.
 struct CueLine: Equatable {
     let number: Int
     let command: CueCommand
 }
 
 extension CueLine {
-    /// The command on a line, or nil for a line that doesn't affect the sheet: CATALOG,
-    /// FLAGS, PREGAP, POSTGAP, CDTEXTFILE, other REM fields, and unknown keywords.
+    /// Parses one line of a cue sheet.
     ///
-    /// Quotes and whitespace are found a scalar at a time. A cue sheet is a line of bytes, and
-    /// a quote or a space followed by a combining accent, or one after a scalar that joins the
-    /// next one, such as U+0D4E, is one `Character` but still a quote or a space.
+    /// The parser compares Unicode scalars, not characters. In Swift, a quote or a space can
+    /// combine with an accent after it, or with some letters before it, to one `Character`. The
+    /// parser must still find the quote or the space.
+    ///
+    /// - Parameters:
+    ///   - line: The text of the line.
+    ///   - number: The number of the line, counted from 1.
+    /// - Returns: The command, or `nil` for a line that this library ignores. These are `CATALOG`,
+    ///   `FLAGS`, `PREGAP`, `POSTGAP`, `CDTEXTFILE`, most `REM` fields, and unknown commands.
     static func parse(_ line: Substring, number: Int) -> Result<CueLine?, CueSheetError> {
         let (keyword, rest) = splitWord(line)
         return command(keyword.uppercased(), rest, line: number)
             .map { $0.map { CueLine(number: number, command: $0) } }
     }
 
+    /// Parses the rest of a line after its keyword.
     private static func command(
         _ keyword: String,
         _ rest: Substring,
@@ -53,13 +59,13 @@ extension CueLine {
         }
     }
 
-    /// A track number as written, so an error shows the text on the line
+    /// Parses the number of a `TRACK` line. An error contains the text as it is in the line.
     private static func trackNumber(_ rest: Substring, line: Int) -> Result<Int, CueSheetError> {
         let text = splitWord(rest).word
         return .fromOptional(number(text), error: .invalidTrackNumber(line: line, String(text)))
     }
 
-    /// "nn mm:ss:ff"
+    /// Parses the number and the time of an `INDEX` line, such as `01 03:25:40`.
     private static func index(_ rest: Substring, line: Int) -> Result<CueCommand, CueSheetError> {
         let (numberText, timeText) = splitWord(rest)
         guard let number = number(numberText), let time = CueTime(timeText) else {
@@ -68,7 +74,7 @@ extension CueLine {
         return .success(.index(number, time))
     }
 
-    /// A number of ASCII digits only, like a time's fields; `Int` would also take a sign
+    /// Parses a number that has only the digits from 0 to 9. `Int` also accepts a sign.
     private static func number(_ text: Substring) -> Int? {
         guard !text.isEmpty, text.unicodeScalars.allSatisfy(\.isASCIIDigit) else {
             return nil
@@ -76,7 +82,7 @@ extension CueLine {
         return Int(text)
     }
 
-    /// The REM fields that end up in tags
+    /// Parses the `REM` fields that become tags.
     private static func remark(_ rest: Substring) -> CueCommand? {
         let (field, text) = splitWord(rest)
         return switch field.uppercased() {
@@ -88,7 +94,7 @@ extension CueLine {
         }
     }
 
-    /// Splits "WORD rest of line" at the first whitespace after the word, as written
+    /// Splits a line into its first word and the rest.
     private static func splitWord(_ line: Substring) -> (word: Substring, rest: Substring) {
         let scalars = line.unicodeScalars
         let start = scalars.firstIndex { !$0.properties.isWhitespace } ?? scalars.endIndex
@@ -97,7 +103,7 @@ extension CueLine {
         return (Substring(scalars[start..<end]), Substring(scalars[rest...]))
     }
 
-    /// A value that may be quoted; unquoted values run to the end of the line
+    /// Returns a value without its quotes. A value without quotes continues to the end of the line.
     private static func value(_ text: Substring) -> String {
         let scalars = text.trimmingWhitespace().unicodeScalars
         guard scalars.first == "\"", let close = scalars.dropFirst().firstIndex(of: "\"") else {
@@ -106,7 +112,7 @@ extension CueLine {
         return String(Substring(scalars[scalars.index(after: scalars.startIndex)..<close]))
     }
 
-    /// The file name of a FILE line, without its trailing type (WAVE, MP3, ...)
+    /// Returns the file name of a `FILE` line, without the type after it, such as `WAVE`.
     private static func fileName(_ text: Substring) -> String {
         let text = text.trimmingWhitespace()
         let scalars = text.unicodeScalars

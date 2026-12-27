@@ -2,9 +2,10 @@ import Benchmark
 import BenchmarkSupport
 import FilesKit
 
-// The cue pipeline: parsing a sheet, planning its tracks against the files next to it, and
-// cutting an album image into tracks (see AlbumFixture). Sheets have 12 tracks, a typical
-// album, and 99, the most a CD holds.
+// These benchmarks measure the steps to cut an album: parse the cue sheet, plan the tracks, and cut
+// the audio file. They use the album that AlbumFixture makes.
+//
+// A typical album has 12 tracks. The maximum on a CD is 99 tracks.
 
 let benchmarks: @Sendable () -> Void = {
     for tracks in [12, 99] {
@@ -18,7 +19,7 @@ let benchmarks: @Sendable () -> Void = {
             }
         }
 
-        // Planning looks for each track's audio file, so it touches the disk once per track
+        // The plan looks for the audio file of each track, so it reads the disk
         Benchmark("CueSheet.plan", configuration: .files(tags)) {
             (benchmark: Benchmark, sheet: CueSheet) in
             for _ in benchmark.scaledIterations {
@@ -33,15 +34,16 @@ let benchmarks: @Sendable () -> Void = {
     }
 
     #if canImport(AVFoundation)
-    // SwiftPM's sandbox blocks the audio services AVAudioFile needs, so the cut benchmarks
-    // only run with `swift package --disable-sandbox benchmark`. They are left out quietly
-    // otherwise, since the plugin starts this executable once per benchmark.
+    // The sandbox of SwiftPM blocks the audio services that AVAudioFile needs. The benchmarks for
+    // cuts therefore run only with `swift package --disable-sandbox benchmark`. There is no message
+    // without this option, because the plugin starts this program once for each benchmark.
     guard AlbumFixture.canWriteAudio else {
         return
     }
 
-    // 30 seconds of audio in 10 tracks: WAV only copies samples, FLAC also decodes, encodes
-    // and tags. Every call replaces the tracks the one before it wrote.
+    // The audio has 30 seconds and 10 tracks. A cut of a WAV file only copies samples. A cut of a
+    // FLAC file also decodes, encodes and writes tags. Each call replaces the tracks of the
+    // previous one.
     for format in ["wav", "flac"] {
         let album = AlbumFixture(tracks: 10, format: format)
         Benchmark("cutTracks", configuration: .files(["format": format])) {

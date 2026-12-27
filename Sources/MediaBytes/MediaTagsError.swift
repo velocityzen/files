@@ -1,23 +1,31 @@
 import Foundation
 
-/// Why the tags of a file could not be read. The descriptions leave out the path, so they can
-/// follow it: "a.jpg: its tags are damaged".
+/// The reason why the tags of a file cannot be read.
+///
+/// The descriptions do not contain the path of the file. They are worded so that they can follow
+/// it, for example `a.jpg: its tags are damaged`.
 public enum MediaTagsError: Error, Sendable, Equatable, LocalizedError {
-    /// The file could not be opened or read
+    /// The file cannot be opened or read. The text gives the reason, such as
+    /// `permission denied`.
     case unreadable(String)
-    /// The content is in none of the formats the library reads, whatever the name says
-    case wrongKind
-    /// A length or an offset in the file points outside it, or a value can't be what it claims
+    /// The library does not support the format of the file.
+    ///
+    /// The content decides the format, not the file extension.
+    case unsupportedFormat
+    /// The file contains a length, an offset or a value that is not valid.
     case damaged
-    /// Finding the tags takes more reading than any sound file needs
-    case tooCostly
+    /// The library stopped, because it read more of the file than an undamaged file needs.
+    ///
+    /// The limit protects your app from files that are made to keep a parser busy.
+    case readLimitExceeded
 
+    /// A description that can follow the path of the file.
     public var errorDescription: String? {
         switch self {
             case .unreadable(let reason): "it could not be read: \(reason)"
-            case .wrongKind: "its content is not in a supported format"
+            case .unsupportedFormat: "its content is not in a supported format"
             case .damaged: "its tags are damaged"
-            case .tooCostly: "finding its tags takes too much reading"
+            case .readLimitExceeded: "finding its tags takes too much reading"
         }
     }
 }

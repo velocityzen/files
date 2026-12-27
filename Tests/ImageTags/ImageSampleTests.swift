@@ -20,15 +20,15 @@ struct ImageSampleTests {
     func matchExifTool(sample: MediaSamples.Expected) throws {
         // This newer form of AVIF has no boxes to look in
         guard sample.file != "exiftool/image/Mini.avif" else {
-            #expect(ImageTags.read(from: sample.path) == .failure(.wrongKind))
+            #expect(ImageTags.read(from: sample.path) == .failure(.unsupportedFormat))
             return
         }
         let tags = try ImageTags.read(from: sample.path).get()
-        #expect(tags.make == sample.values["Make"])
-        #expect(tags.camera == sample.values["Model"])
+        #expect(tags.cameraMake == sample.values["Make"])
+        #expect(tags.cameraModel == sample.values["Model"])
         #expect(tags.lens == sample.values["LensModel"])
         #expect(
-            tags.captured.map(Self.text)
+            tags.captureDate.map(Self.text)
                 == sample.values["DateTimeOriginal"] ?? sample.values["CreateDate"])
     }
 
@@ -71,6 +71,6 @@ struct ImageSampleTests {
         let start = try Data(contentsOf: URL(filePath: MediaSamples.path(name, kind)))
         let photo = start + Data(count: 20_000_000)
         let reader = ByteReader(photo, limit: 20_000)
-        #expect(try readTags(from: reader, in: ImageTags.formats).get().captured != nil)
+        #expect(try readTags(from: reader, in: ImageTags.formats).get().captureDate != nil)
     }
 }

@@ -1,66 +1,90 @@
 import FP
 import Foundation
 
-/// Represents the differences between two directories
+/// The differences between two directories.
+///
+/// All paths are relative to their directory. Use `directoryDifference(left:right:)` to compare two
+/// directories.
+///
+/// You can save a difference as JSON and compare it with a later one. See
+/// `compareSnapshots(left:right:)`.
 public struct DirectoryDifference: Sendable, Codable {
+    /// The files that exist only in the left directory.
     public let onlyInLeft: Set<String>
+    /// The files that exist only in the right directory.
     public let onlyInRight: Set<String>
+    /// The files that are the same in both directories, by their left paths.
     public let common: Set<String>
 
-    /// Files that exist in both but have different content
+    /// The files that exist in both directories but have different content, by their left paths.
     public let modified: Set<String>
 
-    /// Pairs of files with different names: left relative path (as listed in `common` or
-    /// `modified`) to the right relative path it was matched with. A pair is a fuzzy match,
-    /// two names the volume takes as one, such as `a` and `A` on a case-insensitive volume, or
-    /// two names that differ only in Unicode form, such as "\u{E9}" and "e\u{301}". Each side's
-    /// path is that side's own spelling. A comparison that skips right-only files finds each
-    /// left file on the right by the left's name, as the volume looks it up, and pairs it with
-    /// the right's own spelling of that name.
+    /// The right path for each left file whose match has a different name.
+    ///
+    /// The left paths are also in ``common`` or ``modified``. Two different names can match in
+    /// these cases:
+    ///
+    /// - The names are similar, and the comparison accepts similar names.
+    /// - The volume uses both names for one file, such as `a` and `A` if the letter case does not
+    ///   matter.
+    /// - The names differ only in their Unicode form. For example, "é" can be one scalar, or an "e"
+    ///   and an accent.
+    /// - A pattern gives the left file a new path.
     public let matches: [String: String]
 
-    /// Items on either side that are neither files nor folders, such as symbolic links and
-    /// named pipes. They are left out of the comparison on both sides, with everything at or
-    /// inside their paths on the other side, also under another spelling that the volume
-    /// takes as the same name, so a sync neither copies over them nor deletes what faces them.
-    /// A comparison that doesn't scan the whole right lists a right item it meets by the
-    /// left's name for it.
+    /// The items that are not part of the comparison.
     ///
-    /// Also files that patterns name but that got no path of their own, for a reason in
-    /// `skipReasons`.
+    /// These are items that are not files or folders, such as symbolic links and named pipes, and
+    /// folders that cannot be read. If one side has such an item, everything at the same path on
+    /// the other side is also not part of the comparison. A sync therefore never replaces or
+    /// deletes it.
+    ///
+    /// This set also contains files for which a pattern gives no usable path. Use
+    /// ``skipReason(for:)`` to find the reason for each item.
     public let skipped: Set<String>
 
-    /// Why an item in `skipped` was left out. One that is not here is neither a file nor a
-    /// folder.
+    /// The reasons for the items in ``skipped``.
+    ///
+    /// An item without a reason here is not a file or a folder. ``skipReason(for:)`` returns a
+    /// reason for each item.
     public let skipReasons: [String: SkipReason]
 
-    /// Left files that a pattern gives a path on the right: left relative path to that path.
-    /// Such a file is compared with the right file at its new path, and with no other.
+    /// The new right path for each left file to which a pattern applies.
+    ///
+    /// Such a file is compared only with the right file at its new path.
     public let newPaths: [String: String]
 
-    /// Returns true if there are any differences between the directories
+    /// A Boolean value that indicates whether the directories have different files.
+    ///
+    /// Items in ``skipped`` do not count.
     public var hasDifferences: Bool {
         !onlyInLeft.isEmpty || !onlyInRight.isEmpty || !modified.isEmpty
     }
 
-    /// Right relative path for a left file: that of its pair in `common` or `modified`, or
-    /// where a copy of it goes
+    /// Returns the right path for a left file.
+    ///
+    /// This is the path of the right file that matches. If there is none, it is the path at which a
+    /// sync creates the copy.
+    ///
+    /// - Parameter leftPath: The path of the file, relative to the left directory.
     public func rightPath(for leftPath: String) -> String {
         matches[leftPath] ?? newPaths[leftPath] ?? leftPath
     }
 
-    /// Why an item in `skipped` was left out
+    /// Returns the reason why an item is not part of the comparison.
+    ///
+    /// - Parameter path: The relative path of an item in ``skipped``.
     public func skipReason(for path: String) -> SkipReason {
         skipReasons[path] ?? .notFileOrFolder
     }
 
-    // Custom coding keys to maintain JSON compatibility
+    /// The keys of the JSON form. Do not change them, because saved files use them.
     private enum CodingKeys: String, CodingKey {
         case onlyInLeft, onlyInRight, common, modified, matches, skipped, skipReasons, newPaths
         case summary
     }
 
-    // Helper struct for JSON encoding/decoding summary
+    /// The number of files in each group, which helps people who read the JSON form.
     private struct Summary: Codable {
         let onlyInLeftCount: Int
         let onlyInRightCount: Int
@@ -69,10 +93,12 @@ public struct DirectoryDifference: Sendable, Codable {
         let identical: Bool
     }
 
+    /// Creates a difference from its JSON form.
+    ///
+    /// Files from earlier versions are also valid. They have no matches, reasons or new paths.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
 
-        // Decode arrays and convert to sets
         let leftArray = try container.decode([String].self, forKey: .onlyInLeft)
         let rightArray = try container.decode([String].self, forKey: .onlyInRight)
         let commonArray = try container.decode([String].self, forKey: .common)
@@ -83,26 +109,26 @@ public struct DirectoryDifference: Sendable, Codable {
         self.common = Set(commonArray)
         self.modified = Set(modifiedArray)
 
-        // Snapshots written before fuzzy pairs were recorded have no matches
+        // Files from the first versions have no matches
         self.matches =
             try container.decodeIfPresent([String: String].self, forKey: .matches) ?? [:]
         self.skipped = Set(try container.decodeIfPresent([String].self, forKey: .skipped) ?? [])
 
-        // Snapshots written before patterns have neither
+        // Files from versions without patterns have no reasons and no new paths
         self.skipReasons =
             try container.decodeIfPresent([String: String].self, forKey: .skipReasons)?
             .mapValues(SkipReason.recorded) ?? [:]
         self.newPaths =
             try container.decodeIfPresent([String: String].self, forKey: .newPaths) ?? [:]
 
-        // Summary is optional and we don't need to store it
+        // The summary is only for people who read the file
         _ = try? container.decodeIfPresent(Summary.self, forKey: .summary)
     }
 
+    /// Writes the JSON form of the difference. The paths are sorted, and there is also a summary.
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
 
-        // Encode sets as sorted arrays
         try container.encode(Array(onlyInLeft).sorted(), forKey: .onlyInLeft)
         try container.encode(Array(onlyInRight).sorted(), forKey: .onlyInRight)
         try container.encode(Array(common).sorted(), forKey: .common)
@@ -112,7 +138,6 @@ public struct DirectoryDifference: Sendable, Codable {
         try container.encode(skipReasons.mapValues(\.description), forKey: .skipReasons)
         try container.encode(newPaths, forKey: .newPaths)
 
-        // Add summary for better readability
         let summary = Summary(
             onlyInLeftCount: onlyInLeft.count,
             onlyInRightCount: onlyInRight.count,
@@ -123,6 +148,17 @@ public struct DirectoryDifference: Sendable, Codable {
         try container.encode(summary, forKey: .summary)
     }
 
+    /// Creates a difference from known values.
+    ///
+    /// - Parameters:
+    ///   - onlyInLeft: The files that exist only in the left directory.
+    ///   - onlyInRight: The files that exist only in the right directory.
+    ///   - common: The files that are the same in both directories.
+    ///   - modified: The files that have different content.
+    ///   - matches: The right path for each left file whose match has a different name.
+    ///   - skipped: The items that are not part of the comparison.
+    ///   - skipReasons: The reasons for the items in `skipped`.
+    ///   - newPaths: The new right path for each left file to which a pattern applies.
     public init(
         onlyInLeft: Set<String>, onlyInRight: Set<String>, common: Set<String>,
         modified: Set<String>, matches: [String: String] = [:], skipped: Set<String> = [],
@@ -138,7 +174,7 @@ public struct DirectoryDifference: Sendable, Codable {
         self.newPaths = newPaths
     }
 
-    /// Both differences in one. No file is in both.
+    /// Returns a combination of two differences that have no file in common.
     fileprivate func merging(_ other: DirectoryDifference) -> DirectoryDifference {
         DirectoryDifference(
             onlyInLeft: onlyInLeft.union(other.onlyInLeft),
@@ -150,7 +186,7 @@ public struct DirectoryDifference: Sendable, Codable {
             newPaths: newPaths.merging(other.newPaths) { own, _ in own })
     }
 
-    /// The same difference, with these items skipped
+    /// Returns the same difference with more skipped items.
     fileprivate func skipping(
         _ items: Set<String>, _ reasons: [String: SkipReason] = [:]
     ) -> DirectoryDifference {
@@ -161,10 +197,14 @@ public struct DirectoryDifference: Sendable, Codable {
     }
 }
 
+/// An error that occurs while two directories are compared.
 public enum DirectoryDifferenceError: Error, Sendable, LocalizedError {
+    /// There is no directory at this path.
     case invalidDirectory(String)
+    /// A directory or a file cannot be read. The text gives the reason.
     case accessDenied(String)
 
+    /// A description of the error for the user.
     public var errorDescription: String? {
         switch self {
             case .invalidDirectory(let path): "Invalid directory: \(path)"
@@ -173,44 +213,57 @@ public enum DirectoryDifferenceError: Error, Sendable, LocalizedError {
     }
 }
 
-/// Specifies what files from the right directory to include in the comparison result
+/// The files to report that exist only in the right directory.
 public enum IncludeOnlyInRight: Sendable {
-    /// Include all files from the right directory (full comparison)
+    /// Report all files that exist only in the right directory.
     case all
-    /// Don't include any files only in right (most optimized). Each left file is found on
-    /// the right by its name, as the volume looks it up: a volume that keeps names in another
-    /// case apart finds no file in the other case. A right file in the other Unicode form is
-    /// found on any volume, when its whole path is in that one form.
+    /// Report no files that exist only in the right directory.
+    ///
+    /// This is the fastest choice, because the comparison looks only for the left files on the
+    /// right side. It does not have to list the whole right directory if only equal names match.
     case none
-    /// Include only files in right's leaf directories that match left's leaf directories
+    /// Report only files in certain folders of the right directory.
+    ///
+    /// These are the folders that have files but no subfolders in the left directory.
     case leafFoldersOnly
 }
 
-/// Compares two directories and returns their differences. A left file and a right file
-/// whose names differ but that the volume takes as one name, such as `a` and `A` on a
-/// case-insensitive volume, are one file in every mode: a copy of either would replace the
-/// other. So are two names that differ only in Unicode form, which compare equal as Swift
-/// strings: each side's file is read by its own spelling, so a volume that keeps the forms
-/// apart finds both.
+/// Compares two directories.
+///
+/// Two files match if they have the same relative path. If the content of two files that match is
+/// different, the file is in ``DirectoryDifference/modified``.
+///
+/// ```swift
+/// switch await directoryDifference(left: "Camera", right: "Backup") {
+///     case .success(let difference):
+///         print("\(difference.onlyInLeft.count) new files")
+///     case .failure(let error):
+///         print(error.localizedDescription)
+/// }
+/// ```
+///
+/// Two different names also match if the volume uses both for one file, for example because it
+/// ignores the letter case. Names that differ only in their Unicode form always match.
+///
 /// - Parameters:
-///   - leftPath: Path to the left directory
-///   - rightPath: Path to the right directory
-///   - recursive: Whether to compare subdirectories recursively (default: true)
-///   - includeOnlyInRight: Specifies what files from the right directory to include (default: .all)
-///   - ignore: Optional ignore patterns to skip certain files (default: nil, will auto-load from .filesignore files)
-///   - matchPrecision: Similarity threshold for fuzzy file matching (0.0 to 1.0, default: 1.0).
-///                     1.0 means exact matches only. Lower values enable fuzzy matching based on Levenshtein distance.
-///   - sizeTolerance: Maximum allowed file size difference ratio for fuzzy-matched files (0.0 to 1.0, default: 0.0).
-///                    Only applies to fuzzy-matched pairs. 0.0 means exact content comparison.
-///                    Higher values allow more size difference (e.g., 0.2 allows 20% size difference).
-///   - concurrentReads: How many pairs of files are read and compared at once; below 1 counts
-///                      as 1 (default: `defaultConcurrentReads`). Raise it for volumes where
-///                      each read waits on the network.
-///   - patterns: Where the left's images, music and videos are on the right, by their tags
-///               (default: none, so every file is at its own path). A file that a pattern
-///               names is compared by its exact new path, never by a fuzzy match.
-///   - onTagsRead: Told how far the reading of tags is, which comes before the comparison
-/// - Returns: A `Result` containing either the `DirectoryDifference` or a `DirectoryDifferenceError`
+///   - leftPath: The path of the left directory.
+///   - rightPath: The path of the right directory.
+///   - recursive: Pass `false` to ignore subdirectories.
+///   - includeOnlyInRight: The files to report that exist only in the right directory.
+///   - ignore: The rules for the files to ignore. If it is `nil`, the function loads the rules from
+///     the `.filesignore` files.
+///   - matchPrecision: The minimum similarity of two file names that match, from 0.0 to 1.0. With
+///     1.0, only equal names match.
+///   - sizeTolerance: The maximum difference in size between two files with similar names, as a
+///     part of the smaller size. If it is larger than 0.0, the function does not compare the
+///     content of these files. For example, with 0.2 the sizes can differ by 20 percent.
+///   - concurrentReads: The maximum number of pairs of files to compare at the same time. A larger
+///     number can be faster on a network volume.
+///   - patterns: The patterns that make new paths for images, music and videos from their tags. A
+///     file with a new path is compared only with the right file at that path.
+///   - onTagsRead: A function that receives the progress while the tags are read. This occurs
+///     before the comparison.
+/// - Returns: The differences, or an error if a directory cannot be read.
 public func directoryDifference(
     left leftPath: String,
     right rightPath: String,
@@ -223,14 +276,13 @@ public func directoryDifference(
     patterns pathPatterns: PathPatterns = PathPatterns(),
     onTagsRead: TagsReadHandler? = nil
 ) async -> Result<DirectoryDifference, DirectoryDifferenceError> {
-    // A concurrent traverse needs at least one transform in flight
+    // At least one read must run
     let concurrentReads = max(1, concurrentReads)
 
     if case .failure(let error) = validateDirectories(leftPath: leftPath, rightPath: rightPath) {
         return .failure(error)
     }
 
-    // Load ignore patterns
     let patterns =
         if let ignore { ignore } else {
             await Ignore.load(leftPath: leftPath, rightPath: rightPath)
@@ -239,7 +291,6 @@ public func directoryDifference(
         return .failure(.accessDenied(error.localizedDescription))
     }
 
-    // Scan left directory and choose comparison strategy
     do {
         let scanned = try await scanDirectory(
             at: leftPath,
@@ -247,8 +298,7 @@ public func directoryDifference(
             ignore: patterns
         )
 
-        // Files that a pattern names are found on the right by their new paths, and then only
-        // the others are left to compare by their own
+        // First compare the files with a new path from a pattern, and then all other files
         let newPaths = await pathPatterns.newPaths(
             of: scanned.files, in: absolutePath(leftPath),
             ignoring: { isIgnored($0, by: patterns) }, concurrentReads: concurrentReads,
@@ -258,7 +308,6 @@ public func directoryDifference(
             ignore: patterns, concurrentReads: concurrentReads)
         let left = scanned.without(named)
 
-        // Choose the appropriate comparison strategy based on includeOnlyInRight mode
         let diff =
             switch includeOnlyInRight {
                 case .all:
@@ -310,12 +359,11 @@ public func directoryDifference(
     }
 }
 
-/// Compares the files that patterns name with the right files at their new paths. Each path is
-/// looked up on the right, so this costs the same in every mode.
+/// Compares the left files that have a new path from a pattern with the right files at these paths.
 ///
-/// Two left files can get one path. If the right has a file there, each is compared with it.
-/// If not, the first by its own path gets it, and the others are skipped: they would replace
-/// the first, or are the same as it.
+/// A pattern can give several left files the same new path. If the right directory has a file at
+/// that path, each left file is compared with it. If it has none, only the first left file gets the
+/// path. The others are skipped, because their copies replace the first copy.
 @concurrent
 private func namedComparison(
     leftPath: String,
@@ -333,7 +381,7 @@ private func namedComparison(
     let leftBase = absolutePath(leftPath)
     let rightBase = absolutePath(rightPath)
     let ignoresCase = volumeIgnoresCase(at: rightBase)
-    // The left files that get one name on the right's volume, the first one first
+    // Each group has the left files with the same new path, sorted by their own paths
     let groups = Dictionary(grouping: newPaths.paths.keys) { path in
         let newPath = newPaths.paths[path] ?? path
         return ignoresCase ? newPath.folding(options: .caseInsensitive, locale: nil) : newPath
@@ -348,8 +396,8 @@ private func namedComparison(
         ignore: ignore,
         leftSizes: owners.compactMapValues { leftSizes[$0] }, concurrentReads: concurrentReads)
 
-    // What the files after the first of each group are compared with: the right file that has
-    // the path, or else the first, which gets it
+    // Compare the other files of each group with the right file at the new path. If there is none,
+    // compare them with the first file of the group, which gets the path.
     let others = groups.flatMap { group -> [(path: String, other: String, size: Int64?)] in
         guard let first = group.first, let newPath = newPaths.paths[first] else {
             return []
@@ -380,8 +428,8 @@ private func namedComparison(
         }
         if found.common.contains(newPath) || found.modified.contains(newPath) {
             let rightName = found.pairs[newPath] ?? newPath
-            // Also a file that has the right's name already, if its new path is another
-            // spelling of it: without the pair, the right file looks like one of its own
+            // A pair is also necessary if a file already has the right name but its new path is
+            // spelled differently. Without the pair, the right file looks like a separate file.
             for path in group where path != rightName || newPaths.paths[path] != rightName {
                 matches[path] = rightName
             }
@@ -389,7 +437,7 @@ private func namedComparison(
             common.formUnion(same.filter { !different.contains($0) })
             modified.formUnion(group.filter { !common.contains($0) })
         } else if Set([newPath]).excluding(found.skipped).isEmpty {
-            // A link or another such item is in the way, on the right
+            // The right side has an item at this path that is not a file, such as a symbolic link
             skipped.formUnion(group)
         } else {
             onlyInLeft.insert(first)
@@ -406,7 +454,7 @@ private func namedComparison(
         matches: matches, skipped: skipped, skipReasons: skipReasons, newPaths: newPaths.paths)
 }
 
-/// Validates that both paths are valid directories
+/// Makes sure that both paths are directories.
 private func validateDirectories(leftPath: String, rightPath: String) -> Result<
     Void, DirectoryDifferenceError
 > {
@@ -419,7 +467,9 @@ private func validateDirectories(leftPath: String, rightPath: String) -> Result<
     return .success(())
 }
 
-/// Full comparison mode: scans both directories completely
+/// Compares two directories and reports all files that exist only on the right side.
+///
+/// This lists both directories completely.
 @concurrent
 private func fullComparison(
     leftPath: String,
@@ -463,7 +513,7 @@ private func fullComparison(
     return diff.skipping(left.skipped.union(right.skipped), right.closedReasons)
 }
 
-/// Compares directories using exact filename matching
+/// Compares files that match only if their names are equal.
 @concurrent
 private func exactComparison(
     leftPath: String,
@@ -502,7 +552,9 @@ private func exactComparison(
     )
 }
 
-/// Compares directories using fuzzy filename matching for unmatched files
+/// Compares files that match if their names are equal or similar.
+///
+/// Files with equal names always match. This looks for similar names only among the other files.
 @concurrent
 private func fuzzyComparison(
     leftPath: String,
@@ -557,12 +609,13 @@ private func fuzzyComparison(
     )
 }
 
-/// Pairs left and right files whose names differ but that the volume takes as one name,
-/// such as `a` and `A` on a case-insensitive volume: the left's name finds the right file
-/// on the right, or the right's name finds the left file on the left. The file system
-/// decides, so its own rules for case and Unicode forms apply. A file that two names
-/// reach, such as a hard link, pairs with neither.
-/// - Returns: Left relative path to right relative path, each file in one pair at most
+/// Finds files with different names that a volume treats as the same name, such as `a` and `A`.
+///
+/// This looks for each left name on the right side, and for each right name on the left side. The
+/// file system does the search, so its own rules for letter case and Unicode apply. A file with
+/// several names, such as a hard link, is in no pair.
+///
+/// - Returns: The right path for each left path. A file is in one pair at most.
 private func namesakes(left: Set<String>, right: Set<String>, leftPath: String, rightPath: String)
     -> [String: String]
 {
@@ -588,8 +641,8 @@ private func namesakes(left: Set<String>, right: Set<String>, leftPath: String, 
 
     var pairs: [String: String] = [:]
     var pairedRight = Set<String>()
-    // Most names find nothing on the other side, so each side's identities are read only
-    // once a name finds something
+    // Most names do not exist on the other side. Read the identities of all files of a side only
+    // after a search finds the first item.
     var rightIdentities: [ItemIdentity: String]?
     for file in left.sorted() {
         guard let identity = itemIdentity(at: joinPath(rightBase, file)) else {
@@ -615,12 +668,14 @@ private func namesakes(left: Set<String>, right: Set<String>, leftPath: String, 
     return pairs
 }
 
-/// Pairs the names both sides have that are one name as Swift strings compare, but spelled
-/// in another Unicode form, such as "\u{E9}" and "e\u{301}": a volume that keeps the forms
-/// apart finds each file only by its own spelling.
-/// - Returns: Left relative path to right relative path
+/// Finds paths that are equal as Swift strings but have a different Unicode form on each side.
+///
+/// For example, "é" can be one scalar, or an "e" and an accent. Some volumes find a file only by
+/// the form in which its name is stored, so the comparison must know both forms.
+///
+/// - Returns: The right path for each left path.
 private func otherForms(of left: Set<String>, in right: Set<String>) -> [String: String] {
-    // Only a name with a scalar beyond ASCII has another form
+    // A name with only ASCII characters has no other form
     let isPlain = { (name: String) in name.utf8.allSatisfy { $0 < 0x80 } }
     let spellings = Dictionary(right.filter { !isPlain($0) }.map { ($0, $0) }) { first, _ in first }
     guard !spellings.isEmpty else {
@@ -635,8 +690,16 @@ private func otherForms(of left: Set<String>, in right: Set<String>) -> [String:
     return pairs
 }
 
-/// Compares the content of fuzzy-matched pairs, up to `concurrentReads` pairs at once
-/// - Returns: Left paths of pairs treated as the same file, and of pairs that differ
+/// Compares pairs of files that have different names.
+///
+/// - Parameters:
+///   - fuzzyMatches: The right path for each left path.
+///   - leftPath: The path of the left directory.
+///   - rightPath: The path of the right directory.
+///   - sizeTolerance: The maximum difference in size. With 0, this compares the content.
+///   - sizes: The known sizes of the files.
+///   - concurrentReads: The maximum number of pairs to compare at the same time.
+/// - Returns: The left paths of the pairs that are the same, and of the pairs that are different.
 @concurrent
 private func classifyFuzzyMatches(
     _ fuzzyMatches: [String: String],
@@ -648,8 +711,7 @@ private func classifyFuzzyMatches(
 ) async throws -> (common: Set<String>, modified: Set<String>) {
     let leftBase = absolutePath(leftPath)
     let rightBase = absolutePath(rightPath)
-    // The tasks get indices and give back only whether each pair differs, so no path is
-    // retained on the way in or out
+    // The tasks receive indexes and not paths, because this is faster for many pairs
     let pairs = Array(fuzzyMatches)
     let differs = try await Array(pairs.indices).traverseAsync(concurrency: concurrentReads) {
         index -> Result<Bool, FileSystemError> in
@@ -678,7 +740,9 @@ private func classifyFuzzyMatches(
     return (common, modified)
 }
 
-/// Optimized comparison mode: only checks if left files exist in right
+/// Compares two directories and does not report files that exist only on the right side.
+///
+/// If only equal names match, this does not list the right directory. It looks for each left file.
 @concurrent
 private func optimizedComparison(
     leftPath: String,
@@ -691,7 +755,6 @@ private func optimizedComparison(
     sizeTolerance: Double,
     concurrentReads: Int
 ) async throws -> DirectoryDifference {
-    // If matchPrecision is 1.0, use exact matching
     if matchPrecision >= 1.0 {
         let (common, modified, skipped, pairs) = try await checkLeftFilesInRight(
             leftFiles: left.files,
@@ -712,8 +775,7 @@ private func optimizedComparison(
         )
     }
 
-    // For fuzzy matching in optimized mode, we need to scan the right directory
-    // because we don't know which files might be similar
+    // To find similar names, the names of all right files are necessary
     let right = try await scanDirectory(
         at: rightPath, recursive: recursive, ignore: ignore)
     let full = try await fuzzyComparison(
@@ -739,7 +801,9 @@ private func optimizedComparison(
     )
 }
 
-/// Leaf folders comparison mode: scans left's leaf directories on the right side
+/// Compares two directories and reports files that exist only on the right side in leaf folders.
+///
+/// A leaf folder is a folder that has files but no subfolders on the left side.
 @concurrent
 private func leafFoldersComparison(
     leftPath: String,
@@ -751,20 +815,18 @@ private func leafFoldersComparison(
     sizeTolerance: Double,
     concurrentReads: Int
 ) async throws -> DirectoryDifference {
-    // Derive leaf directories from the files we already scanned
     let leftLeafDirs = findLeafDirectoriesFromFiles(left.files.union(named.newPaths.values))
     let rightLeaves = try await scanLeafDirectories(
         at: rightPath,
         leafDirs: leftLeafDirs,
         ignore: ignore
     )
-    // The lookup of each left file on the right finds the items the left's files face
+    // The search for each left file finds the other right items that are not files
     let filesLeft = left.files.excluding(rightLeaves.skipped)
     let filesInRightLeaves = rightLeaves.files.subtracting(named.rightFiles)
         .clear(of: left.skipped, on: leftPath)
 
-    // Every left file is looked for on the right first, since the leaf folders scanned hold
-    // only some of them
+    // The leaf folders contain only some of the files, so look for each left file first
     let (found, foundModified, skipped, lookedUp) = try await checkLeftFilesInRight(
         leftFiles: filesLeft,
         leftPath: leftPath,
@@ -774,8 +836,8 @@ private func leafFoldersComparison(
         concurrentReads: concurrentReads
     )
     let sizes = FileSizes(left: left.sizes, right: rightLeaves.sizes)
-    // A volume that keeps the Unicode forms apart finds no file by the other form: one in a
-    // leaf folder is read by each side's spelling
+    // Some volumes find a file only by the Unicode form of its own name. The list of the leaf
+    // folders contains this form.
     let forms = otherForms(
         of: filesLeft.subtracting(found).subtracting(foundModified), in: filesInRightLeaves)
     let paired = try await classifyFuzzyMatches(
@@ -788,7 +850,6 @@ private func leafFoldersComparison(
         skipped)
     let unmatchedRight = filesInRightLeaves.subtracting(filesLeft).subtracting(pairs.values)
 
-    // With exact names, the files the left doesn't have in its leaf folders are right-only
     guard matchPrecision < 1.0 else {
         return DirectoryDifference(
             onlyInLeft: unmatchedLeft,
@@ -800,8 +861,7 @@ private func leafFoldersComparison(
         )
     }
 
-    // With fuzzy matching, the files with no namesake are paired with the right files in the
-    // leaf folders
+    // Look for similar names among the files that have no match
     let fuzzyMatches = await findFuzzyMatches(
         leftFiles: unmatchedLeft,
         rightFiles: unmatchedRight,
@@ -827,10 +887,21 @@ private func leafFoldersComparison(
     )
 }
 
-/// Checks which files from left exist in right and which are modified, and which face an
-/// item on the right that is neither a file nor a folder, such as a symbolic link
-/// This is an optimization that avoids scanning the entire right directory
-/// - Parameter leftNames: The left's own path for each of `leftFiles` that has another one
+/// Looks for each left file on the right side, without a list of the whole right directory.
+///
+/// - Parameters:
+///   - leftFiles: The paths to look for on the right side.
+///   - leftNames: The left path for each path in `leftFiles` that is different on the left side.
+///   - leftPath: The path of the left directory.
+///   - rightPath: The path of the right directory.
+///   - ignore: The rules for the files to ignore.
+///   - leftSizes: The known sizes of the left files.
+///   - concurrentReads: The maximum number of files to compare at the same time.
+/// - Returns: These groups of files:
+///   - `common`: The files that are the same on both sides.
+///   - `modified`: The files with different content.
+///   - `skipped`: The paths at which the right side has an item that is not a file or a folder.
+///   - `pairs`: The right path for each file that is spelled differently there.
 @concurrent
 private func checkLeftFilesInRight(
     leftFiles: Set<String>,
@@ -847,7 +918,7 @@ private func checkLeftFilesInRight(
     let rightBase = absolutePath(rightPath)
     let canonicalRight = canonicalPath(rightBase)
     let ignoresCase = volumeIgnoresCase(at: rightBase)
-    // The full scan doesn't look inside a symbolic link to a folder, so neither does this
+    // Do not look inside a symbolic link to a folder, because a full scan does not do so either
     let blocked = otherItems(among: Set(leftFiles.flatMap(folders(of:))), in: rightBase)
     let lookUps = Array(leftFiles.excluding(blocked))
     let listed = await listedRightItems(
@@ -857,7 +928,7 @@ private func checkLeftFilesInRight(
         concurrency: concurrentReads
     ) {
         relativePath, listedItem -> Result<(String, FileStatus, String?), FileSystemError> in
-        // A path its right folder listed is found by the left's spelling, and has it
+        // A path from the list of a right folder has the same spelling on both sides
         let (spelling, kind) =
             listedItem.map { (relativePath, $0.kind) } ?? lookUp(relativePath, in: rightBase)
         switch kind {
@@ -866,12 +937,11 @@ private func checkLeftFilesInRight(
             case .other:
                 return .success((relativePath, .skipped, nil))
             case .folder, nil:
-                // A folder where the left has a file is not that file
+                // A right folder does not match a left file
                 return .success((relativePath, .onlyInLeft, nil))
         }
-        // The volume can find the file under the right's own spelling, in another case or
-        // Unicode form. That is a pair, unless a pattern ignores that spelling: the full scan
-        // finds no such file then.
+        // The name on the right side can have a different letter case or Unicode form. The files
+        // then match, unless a rule ignores the right name. A full scan does the same.
         let name =
             listedItem == nil
             ? ownSpelling(
@@ -908,27 +978,35 @@ private func checkLeftFilesInRight(
             case .skipped:
                 skipped.insert(file)
             case .onlyInLeft:
-                break  // Will be in onlyInLeft by subtraction
+                // The caller finds these files, because they are in no other group
+                break
         }
         pairs[file] = rightName
     }
     return (common, modified, skipped, pairs)
 }
 
-/// The fewest of the left's files a right folder must hold to be listed: one file is looked up
-/// for less than a listing costs
+/// The minimum number of files in a folder for which it is faster to list the folder.
+///
+/// For fewer files, it is faster to look for each file.
 private let fewestFilesToList = 2
 
-/// The kinds of the right's items for the left paths that a listing of their right folder
-/// settles, in the order of the paths, each folder listed once: a path whose folder the
-/// volume spells as the left does, and whose name the folder holds byte for byte. Such a path
-/// needs no look-up of its own, and the right's own spelling of it is the left's. A folder is
-/// read only so far, so a large one costs no more than looking its paths up. Every path a
-/// listing doesn't settle, nil here, is looked up on its own.
+/// Finds right items with a list of each folder, which is faster than a search for each path.
 ///
-/// The paths are compared by their bytes where they are, through hashes, so the cost is a few
-/// arrays in all and one for each folder, never one for each path or item, and the paths are
-/// touched only where a hash matches.
+/// An item is in the result only if its folder and its name have the same bytes on both sides. The
+/// caller must look for each other path separately. This also stops early in a very large folder,
+/// so that the list never takes more time than the separate searches.
+///
+/// To save memory and time, this compares hashes of the paths first. It compares the bytes only if
+/// the hashes are equal.
+///
+/// - Parameters:
+///   - paths: The relative paths to look for.
+///   - base: The path of the right directory.
+///   - canonicalBase: The path of the right directory without symbolic links.
+///   - ignoresCase: Pass `true` if the volume ignores the letter case of names.
+///   - concurrentReads: The maximum number of folders to list at the same time.
+/// - Returns: The item for each path in `paths`, in the same order, or `nil` if it is not known.
 @concurrent
 private func listedRightItems(
     of paths: [String], in base: String, canonicalBase: String?, ignoresCase: Bool,
@@ -937,8 +1015,9 @@ private func listedRightItems(
     guard !paths.isEmpty else {
         return []
     }
-    // By folder hash, then by name hash: each folder's paths are one run. Two folders that
-    // only share a hash share a run, and a name is found only in its own folder's listing.
+    // Sort by the hash of the folder and then by the hash of the name, so that the paths of one
+    // folder are together. Two folders with the same hash are in one run. This is safe, because the
+    // bytes of the folder are compared later.
     let keys = paths.indices.map { index in
         let (folder, name) = folderAndName(of: paths[index])
         return ListedKey(folderHash: byteHash(folder), nameHash: byteHash(name), index: index)
@@ -961,7 +1040,7 @@ private func listedRightItems(
         let folder = folderAndName(of: paths[keys[run.lowerBound].index]).folder
         let relativeFolder = String(Substring(folder))
         let path = relativeFolder.isEmpty ? base : joinPath(base, relativeFolder)
-        // In a folder the volume spells another way, every file has another spelling too
+        // If the folder is spelled differently on the right side, all its files are too
         guard
             relativeFolder.isEmpty
                 || itemKind(at: path) == .folder
@@ -974,7 +1053,7 @@ private func listedRightItems(
         var found: [(index: Int, item: ListedItem)] = []
         var read = 0
         let limit = max(1024, 64 * run.count)
-        // Through a buffer, as each read of the captured array would retain it
+        // A buffer is faster here than the array, which the closure retains for each access
         keys.withUnsafeBufferPointer { keys in
             _ = listItems(in: path) { name, kind, size in
                 read += 1
@@ -1013,23 +1092,25 @@ private func listedRightItems(
     return items
 }
 
-/// A right item a folder listing found, and its size if it is a file and the listing gives
-/// sizes
+/// An item from the list of a right folder.
 private struct ListedItem: Sendable {
     let kind: ItemKind
+    /// The size of a file, or `nil` if the system does not report it in a list.
     let size: Int64?
 }
 
-/// A left path by its index, with hashes of the bytes of its folder and of its name. It holds
-/// no string, so sorting and searching these retains nothing.
+/// The hashes of a path, with the index of the path.
+///
+/// This has no string, so it is fast to sort and to copy.
 private struct ListedKey: Sendable {
     let folderHash: UInt64
     let nameHash: UInt64
     let index: Int
 }
 
-/// The bytes of a path's folder and name, split at its last "/" byte, as the volume splits
-/// it. Strings that differ only in Unicode form are equal, so paths are compared as bytes.
+/// Splits a path at its last slash into the bytes of the folder and the bytes of the name.
+///
+/// Bytes are necessary here, because two Swift strings with different Unicode forms are equal.
 private func folderAndName(of path: String) -> (
     folder: Substring.UTF8View, name: Substring.UTF8View
 ) {
@@ -1040,7 +1121,7 @@ private func folderAndName(of path: String) -> (
     return (utf8[..<slash], utf8[utf8.index(after: slash)...])
 }
 
-/// The FNV-1a hash of some bytes
+/// Returns the FNV-1a hash of bytes.
 func byteHash(_ bytes: some Sequence<UInt8>) -> UInt64 {
     var hash: UInt64 = 0xcbf2_9ce4_8422_2325
     for byte in bytes {
@@ -1049,10 +1130,14 @@ func byteHash(_ bytes: some Sequence<UInt8>) -> UInt64 {
     return hash
 }
 
-/// The right's item for a left path, and the spelling that found it: the left's, or, for a
-/// path beyond ASCII the volume doesn't find, the same path in the composed or decomposed
-/// Unicode form. A volume that keeps the forms apart, as on Linux, holds the right's file
-/// only under its own. The other forms are tried only through real folders, never a link.
+/// Looks for the right item of a left path.
+///
+/// If the volume does not find the path, this also tries the other Unicode forms of the path. This
+/// is necessary on Linux, where a volume finds a file only by the form of its own name. It does not
+/// follow a symbolic link to a folder.
+///
+/// - Returns: The spelling with which the item was found, and the kind of the item, or `nil` if
+///   there is none.
 private func lookUp(_ relativePath: String, in base: String) -> (spelling: String, kind: ItemKind?)
 {
     let kind = itemKind(at: joinPath(base, relativePath))
@@ -1074,9 +1159,10 @@ private func lookUp(_ relativePath: String, in base: String) -> (spelling: Strin
     return (relativePath, nil)
 }
 
-/// The name the right's item found by `spelling` has. Only macOS tells, and only a volume that
-/// ignores case, or a name beyond ASCII, which its volumes find in either Unicode form, can
-/// give the item another one.
+/// Returns the relative path of a right item with the names that are stored on the volume.
+///
+/// The stored names can differ from the names that found the item in letter case or Unicode form.
+/// Only macOS can report them. On Linux, this returns `spelling`.
 private func ownSpelling(
     of spelling: String, at path: String, in canonicalBase: String?, ignoresCase: Bool
 ) -> String {
@@ -1088,12 +1174,14 @@ private func ownSpelling(
     return spelling
 }
 
+/// Returns `true` if a path has only ASCII characters.
 private func isASCII(_ path: String) -> Bool {
     path.utf8.allSatisfy { $0 < 0x80 }
 }
 
-/// Whether the volume of a folder finds a name in another case, as macOS volumes usually do.
-/// Elsewhere this can't tell, and a name's own spelling is the one looked up.
+/// Returns `true` if the volume of a folder ignores the letter case of names.
+///
+/// This is usual on macOS. On Linux, the result is always `false`.
 private func volumeIgnoresCase(at path: String) -> Bool {
     #if canImport(Darwin)
     return pathconf(path, _PC_CASE_SENSITIVE) != 1
@@ -1102,8 +1190,9 @@ private func volumeIgnoresCase(at path: String) -> Bool {
     #endif
 }
 
-/// The path of an item relative to a folder, by the names the volume has for it, or nil when
-/// the volume can't tell
+/// Returns the relative path of an item with the names that are stored on the volume.
+///
+/// The result is `nil` if the item is not in the folder or does not exist.
 private func ownName(of path: String, in canonicalBase: String?) -> String? {
     guard let canonicalBase, let canonical = canonicalPath(path),
         canonical.hasPrefix(canonicalBase + "/")
@@ -1113,13 +1202,13 @@ private func ownName(of path: String, in canonicalBase: String?) -> String? {
     return String(canonical.dropFirst(canonicalBase.count + 1))
 }
 
-/// Whether a scan skips the file at this relative path: the file, or a folder it is in, is
-/// ignored
+/// Returns `true` if a rule ignores a file or one of its folders.
 private func isIgnored(_ relativePath: String, by ignore: Ignore) -> Bool {
     folders(of: relativePath).contains { ignore.shouldIgnore($0, isDirectory: true) }
         || ignore.shouldIgnore(relativePath, isDirectory: false)
 }
 
+/// The result of the search for a left file on the right side.
 private enum FileStatus {
     case same
     case modified
@@ -1127,7 +1216,9 @@ private enum FileStatus {
     case skipped
 }
 
-/// The folders a relative path is in, outermost first
+/// Returns all parent folders of a relative path.
+///
+/// For example, `a/b/c.txt` gives `a` and `a/b`.
 func folders(of path: String) -> [String] {
     var folders: [String] = []
     var index = path.startIndex
@@ -1138,28 +1229,30 @@ func folders(of path: String) -> [String] {
     return folders
 }
 
-/// The paths among these whose items are neither files nor folders, such as symbolic links
+/// Returns the paths of items that are not files or folders, such as symbolic links.
 private func otherItems(among paths: Set<String>, in base: String) -> Set<String> {
     paths.filter { itemKind(at: joinPath(base, $0)) == .other }
 }
 
-/// What a scan found: the files, and the items that are neither files nor folders, such as
-/// symbolic links and named pipes, which are left out of the comparison
+/// The content of a directory. All paths are relative to it.
 struct Scan {
     var files = Set<String>()
+    /// The items that are not part of the comparison, such as symbolic links.
     var skipped = Set<String>()
-    /// Why a folder in `skipped` can't be listed. Such a folder is not an empty one: a mirror
-    /// that took it as empty would delete what the other side has there.
+    /// The folders that cannot be listed, each with the reason.
+    ///
+    /// They are also in ``skipped``. The comparison must not treat such a folder as empty, because
+    /// a sync with deletions then deletes the files on the other side.
     var closed: [String: String] = [:]
-    /// The files' sizes as the scan read them, so comparing a pair needs no lstat
+    /// The sizes of the files, so that the comparison does not have to read them again.
     var sizes: [String: Int64] = [:]
 
-    /// The reasons for the right side, where a closed folder hides no file that has a new path
+    /// The reasons for the folders on the right side that cannot be listed.
     var closedReasons: [String: SkipReason] {
         closed.mapValues { .closedFolder($0, hasPatterns: false) }
     }
 
-    /// The scan without the files that a comparison by pattern settled
+    /// Returns the scan without the files that have a new path from a pattern.
     func without(_ named: DirectoryDifference) -> Scan {
         guard !named.newPaths.isEmpty || !named.skipped.isEmpty else {
             return self
@@ -1171,31 +1264,33 @@ struct Scan {
 }
 
 extension DirectoryDifference {
-    /// The right files that are paired with a left one
+    /// The right files that match a left file.
     var rightFiles: [String] {
         common.union(modified).map(rightPath(for:))
     }
 }
 
-/// Sizes of the left's and the right's files that a scan read, each by its side's own
-/// relative path
+/// The known sizes of the files on both sides, by their relative paths.
 private struct FileSizes: Sendable {
     var left: [String: Int64] = [:]
     var right: [String: Int64] = [:]
 }
 
 extension Set<String> {
-    /// The paths that meet none of the other side's skipped items: not at one's path nor
-    /// inside it, by the same name or by another spelling that the volume on the other side
-    /// takes as that name
+    /// Returns the paths that are not at or inside a skipped item of the other side.
+    ///
+    /// An item can have a different spelling on the other side, so this also asks the volume there.
+    ///
+    /// - Parameters:
+    ///   - skipped: The relative paths of the skipped items.
+    ///   - otherSide: The path of the directory that contains these items.
     fileprivate func clear(of skipped: Set<String>, on otherSide: String) -> Set<String> {
         let paths = excluding(skipped)
         guard !skipped.isEmpty else {
             return paths
         }
-        // Only the volume can tell which other spellings name an item, but only a path at or
-        // inside one that folds to an item's path in case and Unicode form can, so only those
-        // are looked up: one item doesn't cost a look-up for every file
+        // Only the volume knows whether two spellings are the same item. Ask it only about paths
+        // that are equal without their letter case and Unicode form, because this is slow.
         let folded = Set(skipped.map(Self.folded))
         let candidates = paths.filter { path in
             (folders(of: path) + [path]).contains { folded.contains(Self.folded($0)) }
@@ -1205,7 +1300,7 @@ extension Set<String> {
         }
         let base = absolutePath(otherSide)
         let among = Set(candidates.flatMap { folders(of: $0) + [$0] })
-        // A folder that can't be listed is one of them too, by whatever name it is found
+        // `otherItems` does not find folders that cannot be listed, so compare the identities too
         let items = Set<ItemIdentity>(skipped.compactMap { itemIdentity(at: joinPath(base, $0)) })
         let named = among.filter { path in
             itemIdentity(at: joinPath(base, path)).map(items.contains) ?? false
@@ -1213,13 +1308,14 @@ extension Set<String> {
         return paths.excluding(otherItems(among: among, in: base).union(named))
     }
 
-    /// A path with its letters case-folded. Strings that differ only in Unicode form are
-    /// already equal.
+    /// Returns a form of a path that is the same for all letter cases.
+    ///
+    /// Swift strings with different Unicode forms are already equal.
     private static func folded(_ path: String) -> String {
         path.folding(options: .caseInsensitive, locale: nil)
     }
 
-    /// The paths that are not one of `skipped`, nor inside one
+    /// Returns the paths that are not at or inside one of the skipped paths.
     fileprivate func excluding(_ skipped: Set<String>) -> Set<String> {
         guard !skipped.isEmpty else {
             return self
@@ -1239,23 +1335,20 @@ extension Set<String> {
     }
 }
 
-/// Derives leaf directories from a set of file paths
-/// A leaf directory is one that contains files but has no subdirectories
+/// Finds the folders that have files but no subfolders, from the paths of all files.
 private func findLeafDirectoriesFromFiles(_ files: Set<String>) -> Set<String> {
     var allDirectories = Set<String>()
     var directoriesWithSubdirs = Set<String>()
 
-    // Extract all directories from file paths
     for filePath in files {
         let components = (filePath as NSString).pathComponents
 
-        // Build directory path incrementally
-        for i in 0..<(components.count - 1) {  // Exclude the file name
+        // The last component is the name of the file
+        for i in 0..<(components.count - 1) {
             let dirPath = components[0...i].joined(separator: "/")
             if !dirPath.isEmpty && dirPath != "." {
                 allDirectories.insert(dirPath)
 
-                // Mark parent directories as having subdirectories
                 if i > 0 {
                     let parentPath = components[0..<i].joined(separator: "/")
                     if !parentPath.isEmpty && parentPath != "." {
@@ -1266,11 +1359,15 @@ private func findLeafDirectoriesFromFiles(_ files: Set<String>) -> Set<String> {
         }
     }
 
-    // Leaf directories are those without subdirectories
     return allDirectories.subtracting(directoriesWithSubdirs)
 }
 
-/// Scans only files within specified leaf directories
+/// Lists only the files that are directly in the given folders.
+///
+/// - Parameters:
+///   - path: The path of the right directory.
+///   - leafDirs: The relative paths of the folders.
+///   - ignore: The rules for the files to ignore.
 @concurrent
 private func scanLeafDirectories(
     at path: String,
@@ -1281,14 +1378,12 @@ private func scanLeafDirectories(
         let baseURL = URL(fileURLWithPath: path)
         let root = ScanRoot(baseURL)
 
-        // A leaf folder on the right that is, or is in, a symbolic link is not scanned: the
-        // full scan doesn't look inside one
+        // Do not look inside a symbolic link, because a full scan does not do so either
         var scan = Scan()
         scan.skipped = otherItems(
             among: Set(leafDirs.flatMap { folders(of: $0) + [$0] }),
             in: baseURL.path(percentEncoded: false))
 
-        // Scan each leaf directory
         for leafDir in leafDirs.excluding(scan.skipped) {
             let leafURL = baseURL.appendingPathComponent(leafDir)
 
@@ -1308,9 +1403,8 @@ private func scanLeafDirectories(
                     continue
                 }
 
-                // The path by the right's own names, so a pattern that ignores one of its
-                // folders hides it, as in the full scan, also when the left spells it
-                // another way
+                // The rules must see the names of the right side, which can have a different
+                // spelling than on the left side. A full scan does the same.
                 let relativePath = root.relativePath(of: fileURL)
                 if isIgnored(relativePath, by: ignore) {
                     continue
@@ -1328,11 +1422,19 @@ private func scanLeafDirectories(
     }.value
 }
 
-/// What a scan reads of each item, read ahead with the listing. One set serves every item: a
-/// set built for each would cost an allocation and its keys' retains every time.
+/// The attributes to read for each item in a directory.
+///
+/// This is one constant, because a new set for each item is slow.
 private let scannedKeys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .fileSizeKey]
 
-/// Scans a directory and returns relative paths of all files
+/// Lists all files in a directory.
+///
+/// - Parameters:
+///   - path: The path of the directory.
+///   - recursive: Pass `true` to include subdirectories.
+///   - ignore: The rules for the files to ignore.
+/// - Throws: ``DirectoryDifferenceError`` if the directory itself cannot be listed. A subdirectory
+///   that cannot be listed is not an error. It is in ``Scan/closed``.
 @concurrent
 func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
     async throws -> Scan
@@ -1358,8 +1460,7 @@ func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
             let relativePath = root.relativePath(of: fileURL)
 
             if resourceValues.isDirectory == true {
-                // Like .gitignore, an ignored directory hides everything inside it,
-                // so there is no need to walk it
+                // As with a .gitignore file, everything in an ignored directory is also ignored
                 if ignore.shouldIgnore(relativePath, isDirectory: true) {
                     enumerator.skipDescendants()
                 }
@@ -1369,13 +1470,13 @@ func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
                 scan.files.insert(relativePath)
                 scan.sizes[relativePath] = resourceValues.fileSize.map(Int64.init)
             } else {
-                // A symbolic link or named pipe: reading one can fail or never end
+                // A symbolic link or a named pipe. A read of a named pipe can wait forever.
                 scan.skipped.insert(relativePath)
             }
         }
 
         for (url, problem) in failures {
-            // A volume can go away while it is read
+            // A volume can disappear while the scan runs
             guard !root.isRoot(url) else {
                 throw DirectoryDifferenceError.accessDenied(
                     "\(path) cannot be listed: \(problem)")
@@ -1383,7 +1484,7 @@ func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
             scan.closed[root.relativePath(of: url)] = problem
         }
         if !scan.closed.isEmpty {
-            // Part of a folder can be listed before the listing fails
+            // The scan can find some files of a folder before the error occurs, so remove them
             scan.skipped.formUnion(scan.closed.keys)
             scan.files = scan.files.excluding(Set(scan.closed.keys))
         }
@@ -1391,7 +1492,7 @@ func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
     }.value
 }
 
-/// Standardized path of a URL without a trailing slash
+/// Returns the standardized path of a URL, without a slash at the end.
 private func standardizedPath(of url: URL) -> String {
     var path = url.standardizedFileURL.path(percentEncoded: false)
     if path.hasSuffix("/") {
@@ -1400,10 +1501,12 @@ private func standardizedPath(of url: URL) -> String {
     return path
 }
 
-/// The directory a scan starts from, for finding the relative paths of what it enumerates
+/// The directory at which a scan starts. It makes the relative paths of the items.
 private struct ScanRoot {
-    /// How enumerated paths may start, each ending in a slash: the directory's canonical
-    /// path, which the enumerator on macOS builds its URLs from, then the path it was given
+    /// The possible starts of the path of an item, each with a slash at the end.
+    ///
+    /// The enumerator on macOS uses the path without symbolic links. On other platforms, it uses
+    /// the path that it was given.
     let prefixes: [String]
     let standardizedPath: String
 
@@ -1414,20 +1517,22 @@ private struct ScanRoot {
         self.standardizedPath = FilesKit.standardizedPath(of: url)
     }
 
+    /// Returns `true` if the URL is the directory itself.
     func isRoot(_ url: URL) -> Bool {
         let path = url.path(percentEncoded: false)
         return prefixes.contains(path.hasSuffix("/") ? path : path + "/")
             || FilesKit.standardizedPath(of: url) == standardizedPath
     }
 
-    /// Path of an enumerated URL relative to the root. The root is cut off as text;
-    /// standardizing each URL checks the disk twice, and is only the fallback for a URL that
-    /// starts with neither prefix.
+    /// Returns the path of an item, relative to the directory.
+    ///
+    /// This removes the start of the path as text. It standardizes the URL only if the path has no
+    /// known start, because this reads the disk twice for each item.
     func relativePath(of url: URL) -> String {
         let path = url.path(percentEncoded: false)
-        // A loop, as a closure over `path` would retain it for each item
+        // A loop is faster here than a closure, which retains `path` for each item
         for prefix in prefixes where path.hasPrefix(prefix) {
-            // Directory URLs end in a slash, which standardizing drops
+            // The URL of a directory has a slash at the end
             let relative = path.dropFirst(prefix.count)
             return String(relative.hasSuffix("/") ? relative.dropLast() : relative)
         }
@@ -1440,7 +1545,14 @@ private struct ScanRoot {
     }
 }
 
-/// Finds files that exist in both directories but have different content
+/// Finds the files that have different content on both sides.
+///
+/// - Parameters:
+///   - common: The relative paths of files that exist on both sides.
+///   - leftPath: The path of the left directory.
+///   - rightPath: The path of the right directory.
+///   - sizes: The known sizes of the files.
+///   - concurrentReads: The maximum number of files to compare at the same time.
 @concurrent
 private func findModifiedFiles(
     common: Set<String>,
@@ -1463,18 +1575,24 @@ private func findModifiedFiles(
     return Set(modified.compactMap(\.self))
 }
 
-/// How many pairs of files are compared at once unless a caller says otherwise. Opening files
-/// is where comparing small files spends its time, and on an SSD opens contend in the kernel:
-/// past a few at once, more threads only burn CPU. On a network volume each open waits on the
-/// server instead, so more at once can be faster there.
+/// The default number of pairs of files to compare at the same time.
+///
+/// This is a good value for an SSD, where more reads at the same time are not faster. On a network
+/// volume, a larger number can be faster, because each read waits for the server.
 public let defaultConcurrentReads = 4
 
-/// Compares two files to determine if they have different content. It reads in place, so it
-/// is called from `@concurrent` code, which runs off any actor.
+/// Returns `true` if two files have different content.
+///
+/// This compares the sizes first and reads the files only if the sizes are equal. It blocks the
+/// thread, so call it only from `@concurrent` code.
+///
+/// - Parameters:
+///   - path1: The path of the first file.
+///   - path2: The path of the second file.
+///   - sizes: The sizes of the files, if they are known.
 private func filesAreDifferent(
     _ path1: String, _ path2: String, sizes: (Int64?, Int64?) = (nil, nil)
 ) -> Result<Bool, FileSystemError> {
-    // First compare file sizes for quick check, then content
     flatten(fileSize(at: path1, known: sizes.0), fileSize(at: path2, known: sizes.1))
         .flatMap { left, right in
             left != right
@@ -1482,12 +1600,18 @@ private func filesAreDifferent(
         }
 }
 
-/// A file's size: the one a scan or listing read, or else the one lstat reads now
+/// Returns the known size of a file, or reads it if it is not known.
 private func fileSize(at path: String, known: Int64?) -> Result<Int64, FileSystemError> {
     known.map { .success($0) } ?? fileAttributes(at: path).map(\.size)
 }
 
-/// Compares two files to determine if they have similar sizes within a tolerance
+/// Returns `true` if the difference in size between two files is within the tolerance.
+///
+/// - Parameters:
+///   - left: The path of the first file.
+///   - right: The path of the second file.
+///   - tolerance: The maximum difference, as a part of the smaller size.
+///   - sizes: The sizes of the files, if they are known.
 private func filesAreSimilarSize(
     _ left: String,
     _ right: String,
@@ -1500,9 +1624,9 @@ private func filesAreSimilarSize(
                 return true
             }
 
-            // One rounding, of the exact ratio: a pair exactly as far apart as a tolerance the
-            // user typed, such as 100 and 157 bytes at 0.57, gets that tolerance's value.
-            // `100 * 0.57` is 56.99999999999999, which falls just below it.
+            // This rounds only once, so the result is equal to the number that the user typed for
+            // the same ratio, such as 0.57 for 100 and 157 bytes. `100 * 0.57` is not exact. It
+            // gives 56.99999999999999.
             return Double(max(left, right) - min(left, right)) / Double(min(left, right))
                 <= tolerance
         }
@@ -1510,42 +1634,42 @@ private func filesAreSimilarSize(
 
 // MARK: - JSON Comparison
 
-/// Compares two JSON comparison result files and returns their differences
+/// Compares two saved differences, to show what changed between two comparisons.
+///
+/// Each file contains the JSON form of a ``DirectoryDifference``. In the result, a file is
+/// ``DirectoryDifference/modified`` if it is in a different group in each comparison. For example,
+/// a file that was only in the left directory can later be in both directories.
+///
 /// - Parameters:
-///   - leftPath: Path to the left JSON file
-///   - rightPath: Path to the right JSON file
-/// - Returns: A `DirectoryDifference` representing the differences between the two comparison results
-/// - Throws: `DirectoryDifferenceError` if files are invalid or inaccessible
+///   - leftPath: The path of the first JSON file.
+///   - rightPath: The path of the second JSON file.
+/// - Returns: The differences between the two comparisons.
+/// - Throws: ``DirectoryDifferenceError`` if a file cannot be read or is not valid.
 public func compareSnapshots(
     left leftPath: String,
     right rightPath: String
 ) async throws -> DirectoryDifference {
-    // Load both JSON files concurrently
     async let leftDiff = try loadJSONFile(at: leftPath)
     async let rightDiff = try loadJSONFile(at: rightPath)
 
-    // Wait for both to complete and compare
     return try await compareDirectoryDifferences(left: leftDiff, right: rightDiff)
 }
 
-/// Loads and decodes a JSON file into a DirectoryDifference
-/// - Parameter path: Path to the JSON file
-/// - Returns: A decoded `DirectoryDifference`
-/// - Throws: `DirectoryDifferenceError` if file is invalid or inaccessible
+/// Reads a difference from its JSON form.
+///
+/// - Parameter path: The path of the JSON file.
+/// - Throws: ``DirectoryDifferenceError`` if the file cannot be read or is not valid.
 @concurrent
 private func loadJSONFile(at path: String) async throws -> DirectoryDifference {
     try await Task.detached {
-        // Validate that file exists
         guard fileExists(at: path) else {
             throw DirectoryDifferenceError.invalidDirectory(path)
         }
 
-        // Read file
         let data = try fileContents(at: path)
             .mapError { DirectoryDifferenceError.accessDenied($0.localizedDescription) }
             .get()
 
-        // Decode JSON
         let decoder = JSONDecoder()
         do {
             return try decoder.decode(DirectoryDifference.self, from: data)
@@ -1556,13 +1680,11 @@ private func loadJSONFile(at path: String) async throws -> DirectoryDifference {
     }.value
 }
 
-/// Compares two DirectoryDifference structures to find meta-differences
-/// This shows what files changed status between two comparison snapshots
+/// Compares two differences and finds the files that moved from one group to another.
 private func compareDirectoryDifferences(
     left: DirectoryDifference,
     right: DirectoryDifference
 ) -> DirectoryDifference {
-    // Collect all files from both comparisons
     let leftAllFiles = left.onlyInLeft
         .union(left.onlyInRight)
         .union(left.common)
@@ -1573,22 +1695,16 @@ private func compareDirectoryDifferences(
         .union(right.common)
         .union(right.modified)
 
-    // Files that exist in left comparison but not in right
     let onlyInLeft = leftAllFiles.subtracting(rightAllFiles)
-
-    // Files that exist in right comparison but not in left
     let onlyInRight = rightAllFiles.subtracting(leftAllFiles)
-
-    // Files in both comparisons
     let commonFiles = leftAllFiles.intersection(rightAllFiles)
 
-    // Find files that changed status between comparisons
     var modified = Set<String>()
     var unchanged = Set<String>()
 
     for file in commonFiles {
-        let leftStatus = getFileStatus(in: left, file: file)
-        let rightStatus = getFileStatus(in: right, file: file)
+        let leftStatus = snapshotStatus(in: left, file: file)
+        let rightStatus = snapshotStatus(in: right, file: file)
 
         if leftStatus != rightStatus {
             modified.insert(file)
@@ -1605,8 +1721,8 @@ private func compareDirectoryDifferences(
     )
 }
 
-/// Helper to determine the status of a file in a DirectoryDifference
-private func getFileStatus(in diff: DirectoryDifference, file: String) -> String {
+/// Returns the name of the group that contains a file.
+private func snapshotStatus(in diff: DirectoryDifference, file: String) -> String {
     if diff.onlyInLeft.contains(file) {
         return "onlyInLeft"
     } else if diff.onlyInRight.contains(file) {
@@ -1621,19 +1737,20 @@ private func getFileStatus(in diff: DirectoryDifference, file: String) -> String
 
 // MARK: - Fuzzy Matching
 
-/// Finds fuzzy matches between two sets of files based on name similarity
-/// - Parameters:
-///   - leftFiles: Files from the left directory
-///   - rightFiles: Files from the right directory
-///   - threshold: Minimum similarity threshold (0.0 to 1.0)
-///   - pairsPerTask: About how many pairs of names one task compares. Every left name is
-///     compared with every right name, so many names are split across tasks that run at
-///     once, and few are compared in one.
-/// - Returns: A dictionary mapping left files to their best matching right files
+/// Finds pairs of files with similar names.
 ///
-/// Every pair above the threshold is scored first, then pairs are assigned best-first,
-/// so the result never depends on Set iteration order or on how the work was split. Ties
-/// prefer files in the same directory, then the alphabetically first paths.
+/// This compares each left name with each right name, without the folders. The most similar pairs
+/// are used first, and each file is in one pair at most. If two pairs have the same similarity,
+/// this prefers files in the same folder, and then the first paths in alphabetical order. The
+/// result is therefore always the same for the same files.
+///
+/// - Parameters:
+///   - leftFiles: The relative paths of the left files.
+///   - rightFiles: The relative paths of the right files.
+///   - threshold: The minimum similarity of two names, from 0.0 to 1.0.
+///   - pairsPerTask: The approximate number of pairs that one task compares. If there are more
+///     pairs, several tasks run at the same time.
+/// - Returns: The right path for each left path that has a pair.
 internal func findFuzzyMatches(
     leftFiles: Set<String>,
     rightFiles: Set<String>,
@@ -1664,7 +1781,7 @@ internal func findFuzzyMatches(
         }
     }
 
-    // Indices follow sorted paths, so comparing them orders pairs by path
+    // The paths are sorted, so the order of the indexes is the order of the paths
     candidates.sort { a, b in
         if a.similarity != b.similarity { return a.similarity > b.similarity }
         if a.sameDirectory != b.sameDirectory { return a.sameDirectory }
@@ -1683,7 +1800,7 @@ internal func findFuzzyMatches(
     return matches
 }
 
-/// A pair of names at least as alike as the threshold, by their indices in `FuzzyNames`
+/// A pair of names that are similar enough, by their indexes in ``FuzzyNames``.
 private struct FuzzyCandidate: Sendable {
     let left: Int
     let right: Int
@@ -1691,31 +1808,43 @@ private struct FuzzyCandidate: Sendable {
     let sameDirectory: Bool
 }
 
-/// The paths fuzzy matching pairs up, the sorted left ones and then the sorted right ones,
-/// with the file name of each as a run of `codes`: its characters as numbers, one for each
-/// distinct `Character`, as numbers compare faster. Every left name is compared with every
-/// right name, so the comparison reads them where they are and copies none.
+/// File names in a form that is fast to compare.
+///
+/// Each different character has a number, because numbers are faster to compare than characters.
+/// All names are in one array of numbers, so a comparison does not have to copy them.
 private struct FuzzyNames: Sendable {
+    /// The sorted left paths, and then the sorted right paths.
     let paths: [String]
+    /// The folder of each path.
     let directories: [Substring]
+    /// The index in ``codes`` at which each name starts.
     let starts: [Int]
+    /// The number of characters in each name.
     let lengths: [Int]
+    /// The characters of all names, each as a number.
     let codes: [Int32]
-    /// How many distinct characters the names hold: their numbers are 0 up to this
+    /// The number of different characters. All codes are less than this.
     let characterCount: Int
-    /// Each name's characters counted, which rules out most pairs before their distance
+    /// The character counts of each name. With them, most pairs need no exact distance.
     let counts: [CharacterCounts]
     let leftCount: Int
     var rightCount: Int { paths.count - leftCount }
-    /// The edit limit for each length of the longer name in a pair
+    /// The maximum number of edits, for each length of the longer name in a pair.
     let limits: [Int]
-    /// The right names' indices, shortest name first, and the run of them each length has
+    /// The indexes of the right names. The shortest name comes first.
     let rightByLength: [Int]
+    /// The range in ``rightByLength`` for each length of a name.
     let lengthRuns: [(length: Int, range: Range<Int>)]
 
-    /// Splits each path at its last "/" scalar, as the file system does: a name that starts
-    /// with a combining mark joins that slash into one `Character`. Characters that are equal
-    /// get the same number.
+    /// Prepares the names for the comparison.
+    ///
+    /// This splits each path at its last slash, and looks at Unicode scalars to find it. A slash
+    /// and an accent after it are one `Character`.
+    ///
+    /// - Parameters:
+    ///   - left: The sorted left paths.
+    ///   - right: The sorted right paths.
+    ///   - threshold: The minimum similarity of two names.
     init(left: [String], right: [String], threshold: Double) {
         paths = left + right
         leftCount = left.count
@@ -1770,14 +1899,17 @@ private struct FuzzyNames: Sendable {
         lengthRuns = runs
     }
 
-    /// The pairs of these left names with every right name that are alike enough. A run of
-    /// right names whose length alone puts them past the limit is skipped without comparing,
-    /// and so is a name with more characters the other lacks than the limit allows.
+    /// Compares some left names with all right names and returns the pairs that are similar enough.
+    ///
+    /// Most pairs need no exact distance. The lengths of the names or the counts of their
+    /// characters already show that they are too different.
+    ///
+    /// - Parameter rows: The indexes of the left names.
     func candidates(forLeft rows: Range<Int>) -> [FuzzyCandidate] {
         var found: [FuzzyCandidate] = []
-        // One cell more than the longest name has characters
+        // The calculation needs one cell more than the longest name has characters
         var row = [Int](repeating: 0, count: limits.count)
-        // The masks of one left name at a time, for the bit-parallel distance
+        // The places of each character in the current left name, for `bitParallelDistance`
         var masks = [UInt64](repeating: 0, count: characterCount)
         codes.withUnsafeBufferPointer { codes in
             row.withUnsafeMutableBufferPointer { row in
@@ -1787,8 +1919,8 @@ private struct FuzzyNames: Sendable {
                         let leftCounts = counts[leftIndex]
                         let leftName = UnsafeBufferPointer(
                             rebasing: codes[starts[leftIndex]..<starts[leftIndex] + leftLength])
-                        // A name that fits in a word is the pattern for every right name, so
-                        // its masks are set once. A longer one takes the banded distance.
+                        // The fast algorithm works only for names of 64 characters or less. It
+                        // needs the masks of a left name only once for all right names.
                         let bitParallel = (1...longestBitParallelPattern).contains(leftLength)
                         if bitParallel {
                             for (position, code) in leftName.enumerated() {

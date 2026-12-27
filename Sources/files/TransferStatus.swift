@@ -1,9 +1,9 @@
 import FP
 import FilesKit
 
-/// Status reports for a sync or copy: the route while it runs, each file as it is worked on,
-/// and how it ended
+/// Reports the status of a sync or a copy to the terminal.
 struct TransferStatus {
+    /// The command that runs. It decides the words in the messages.
     enum Action {
         case sync
         case copy
@@ -31,7 +31,7 @@ struct TransferStatus {
     }
 
     let action: Action
-    /// "Photos → Backup"
+    /// The names of the two directories, such as "Photos → Backup".
     let route: String
 
     init(_ action: Action, from source: String, to destination: String) {
@@ -39,16 +39,17 @@ struct TransferStatus {
         self.route = "\(Status.name(of: source)) → \(Status.name(of: destination))"
     }
 
-    /// "Copying Photos → Backup"
+    /// The message while the command runs, such as "Copying Photos → Backup".
     var message: String { "\(action.running) \(route)" }
 
-    /// Sent before comparing the directories, which can take a while on its own
+    /// Reports the start of the command. Call this before the comparison, which can take some time.
     func started() {
         Status.working(message)
     }
 
-    /// Reports the file each result is about, once per file. A dry run only plans, so it
-    /// reports nothing per file.
+    /// Returns a function that reports the file of each result, once for each file.
+    ///
+    /// The function does nothing for a dry run, because a dry run changes no files.
     func fileReporter(dryRun: Bool) -> (OperationResult) -> Void {
         guard !dryRun else {
             return { _ in }
@@ -59,11 +60,16 @@ struct TransferStatus {
         }
     }
 
+    /// Reports the end of the command.
+    ///
+    /// - Parameters:
+    ///   - results: The last result of each operation.
+    ///   - dryRun: Pass `true` if no file was changed.
     func finished(_ results: [OperationResult], dryRun: Bool) {
         let failures = results.failedOperations
         let operations = Status.count(results.count, "operation")
         if let failure = failures.first(where: { $0.operation.type == .compare }) {
-            // The directories couldn't be compared, so nothing was attempted
+            // The comparison failed, so there were no operations on files
             Status.failed(failure.error.localizedDescription)
         } else if !failures.isEmpty {
             Status.failed(
@@ -77,6 +83,7 @@ struct TransferStatus {
         }
     }
 
+    /// Returns the message for an operation, or `nil` if the operation changes no file.
     private static func message(for operation: FileOperation) -> String? {
         switch operation.type {
             case .copy: "Copying \(operation.relativePath)"

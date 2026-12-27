@@ -1,21 +1,33 @@
 import Foundation
 
-/// `count` photos of 4 KB, ten per folder on both sides, all already copied to the right: a
-/// second run that finds nothing to do. Each photo has a content of its own, and a date that
-/// ten photos share.
+/// Photos that are already copied to the right side, for benchmarks.
 ///
-/// The copies are at the paths that `pattern` gives, or at the paths of the left. The two
-/// differ only in that, so the gap between their numbers is what the pattern costs.
+/// A sync finds nothing to do. Each photo has 4 KB and its own content, and each folder has ten
+/// photos with the same date.
+///
+/// The copies have the paths from ``pattern`` or the same paths as on the left side. The difference
+/// between the two benchmarks is the time that the pattern needs.
 public struct PhotoFixture: Sendable {
+    /// The pattern that gives the paths of the copies.
     public static let pattern = "{year}/{month}-{day}/{file}"
 
+    /// The path of the temporary folder.
     public let root: String
+    /// The number of photos on each side.
     public let count: Int
+    /// A Boolean value that indicates whether the copies have the paths from ``pattern``.
     public let isNamedByTags: Bool
 
+    /// The path of the left directory.
     public var left: String { root + "/left" }
+    /// The path of the right directory.
     public var right: String { root + "/right" }
 
+    /// Creates a fixture with a new temporary path. It does not write any files.
+    ///
+    /// - Parameters:
+    ///   - count: The number of photos on each side.
+    ///   - isNamedByTags: Pass `true` to give the copies the paths from ``pattern``.
     public init(count: Int, isNamedByTags: Bool) {
         self.count = count
         self.isNamedByTags = isNamedByTags
@@ -23,10 +35,11 @@ public struct PhotoFixture: Sendable {
             .appendingPathComponent("files-benchmark-\(UUID().uuidString)")
     }
 
+    /// Writes all photos.
     public func create() throws {
         let sample = try Data(contentsOf: URL(filePath: MediaFixture.sample(Self.photo)))
         for index in 0..<count {
-            // A date for each folder, with the same count of bytes
+            // Each folder has its own date. The new date has the same number of bytes.
             let day = Self.twoDigits(index / 10 % 28 + 1)
             let month = Self.twoDigits(index / 280 % 12 + 1)
             var photo = sample
@@ -44,6 +57,7 @@ public struct PhotoFixture: Sendable {
         }
     }
 
+    /// Deletes all files of the fixture.
     public func remove() {
         try? FileManager.default.removeItem(atPath: root)
     }

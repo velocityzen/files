@@ -1,17 +1,27 @@
-/// File names made of text that can hold anything, such as a title
+/// Makes file names from text that can contain any character, such as the title of a song.
 enum FileName {
-    /// The most bytes a file system takes in one name
+    /// The maximum length of a file name in most file systems, in bytes.
     static let maxBytes = 255
-    /// Leaves room for an extension and a " (2)" suffix within `maxBytes`
+    /// The maximum length of a name without its extension.
+    ///
+    /// The rest of ``maxBytes`` is for the extension and for a number such as ` (2)`.
     private static let maxStemBytes = 240
     private static let reserved: Set<Unicode.Scalar> = [
         "/", "\\", ":", "*", "?", "\"", "<", ">", "|",
     ]
 
-    /// Replaces characters that file systems reject or that split paths, then trims what
-    /// Finder and Windows strip anyway: whitespace at either end, and dots at the end, in
-    /// any mix with the whitespace. The ends are trimmed a scalar at a time, since a space or
-    /// a dot after U+0D4E is part of one `Character` with it but is still stripped.
+    /// Makes a text safe to use as a file name.
+    ///
+    /// This replaces each character that is not valid in a file name with `_`. It also removes
+    /// white space at both ends and dots at the end, because Finder and Windows remove them too.
+    ///
+    /// The search at both ends compares Unicode scalars, not characters, because a space or a dot
+    /// can combine with a letter before it to one `Character`.
+    ///
+    /// - Parameters:
+    ///   - name: The text.
+    ///   - maxBytes: The maximum length of the result in UTF-8.
+    /// - Returns: The file name, or `_` if nothing of the text is left.
     static func sanitized(_ name: String, maxBytes: Int = maxStemBytes) -> String {
         let safe = prefix(String(name.lazy.map(safeCharacter)), maxBytes: maxBytes).unicodeScalars
         guard let first = safe.firstIndex(where: { !$0.isBlank }),
@@ -22,8 +32,10 @@ enum FileName {
         return String(safe[first...last])
     }
 
-    /// Checked a scalar at a time: a reserved character followed by a combining accent is one
-    /// `Character`, and still splits a path
+    /// Returns the character, or `_` if a file name cannot contain it.
+    ///
+    /// This looks at each Unicode scalar of the character. For example, a slash with an accent is
+    /// one `Character`, but the slash still splits a path.
     private static func safeCharacter(_ character: Character) -> Character {
         let isUnsafe = character.unicodeScalars.contains { scalar in
             reserved.contains(scalar) || isControl(scalar)
@@ -31,8 +43,10 @@ enum FileName {
         return isUnsafe ? "_" : character
     }
 
-    /// The characters `CharacterSet.controlCharacters` holds, general categories Cc and Cf,
-    /// checked natively: that property builds a new bridged set on every access
+    /// Returns `true` for a control character or an invisible format character.
+    ///
+    /// The result is the same as with `CharacterSet.controlCharacters`. That property is slow,
+    /// because it makes a new set each time.
     static func isControl(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.properties.generalCategory {
             case .control, .format: true
@@ -40,7 +54,7 @@ enum FileName {
         }
     }
 
-    /// The longest run of whole characters from the start that fits in `maxBytes` of UTF-8
+    /// Returns as many whole characters from the start as fit in a number of bytes.
     private static func prefix(_ text: String, maxBytes: Int) -> String {
         guard text.utf8.count > maxBytes else {
             return text

@@ -2,37 +2,44 @@ import FP
 import Foundation
 import MediaBytes
 
-/// What the tags of a Matroska file say. Each tag has a name, and a level that says what it is
-/// about, because an episode, its season and its show all have a title and a number.
+/// The tags in a Matroska file.
+///
+/// Each tag has a name and a level. The level says whether the tag is about an episode, a season
+/// or a show, because each of them can have a title and a number.
 struct MatroskaTags {
+    /// The numbers that the format gives to the parts of a tag.
     private enum Identifier {
         static let tag: UInt32 = 0x7373
         static let targets: UInt32 = 0x63C0
         static let level: UInt32 = 0x68CA
-        /// The track, edition, chapter or attachment that a tag is about
+        /// The track, edition, chapter or attachment to which a tag applies.
         static let others: [UInt32] = [0x63C5, 0x63C9, 0x63C4, 0x63C6]
         static let value: UInt32 = 0x67C8
         static let name: UInt32 = 0x45A3
         static let text: UInt32 = 0x4487
     }
 
+    /// The levels that the format defines.
     private enum Level {
         static let show = 70
         static let season = 60
-        /// Also of a film, and of tags that do not say it
+        /// The level of an episode or a film. It is also the default if a tag has no level.
         static let episode = 50
     }
 
+    /// One value of a tag.
     private struct Tag {
         let level: Int
-        /// In capitals
+        /// The name of the value, in uppercase.
         let name: String
         let text: String
     }
 
     private let tags: [Tag]
 
-    /// The tags in all the elements of a segment that hold some
+    /// Reads all tags of a segment.
+    ///
+    /// - Parameter elements: The elements that describe the file.
     static func read(_ elements: [EBMLElement]) -> Result<MatroskaTags, MediaTagsError> {
         elements.children(of: Matroska.Identifier.tags)
             .map { children in children.filter { $0.identifier == Identifier.tag } }
@@ -40,31 +47,38 @@ struct MatroskaTags {
             .map { MatroskaTags(tags: $0.flatMap(\.self)) }
     }
 
+    // FFmpeg does not use levels. It writes different names, all at the level of an episode, so the
+    // properties below also look for those names.
+
+    /// The title of the episode or the film.
     var title: String? { text("TITLE", at: Level.episode) }
 
-    // ffmpeg writes names of its own, all at one level
-
+    /// The name of the show.
     var show: String? { text("TITLE", at: Level.show) ?? text("SHOW", at: Level.episode) }
 
+    /// The number of the season.
     var season: Int? {
         number("PART_NUMBER", at: Level.season) ?? number("SEASON_NUMBER", at: Level.episode)
     }
 
+    /// The number of the episode in its season.
     var episode: Int? {
         number("PART_NUMBER", at: Level.episode) ?? number("EPISODE_SORT", at: Level.episode)
     }
 
+    /// Returns the first text that has a name at a level.
     private func text(_ name: String, at level: Int) -> String? {
         tags.first { $0.level == level && $0.name == name }?.text
     }
 
+    /// Returns the number at the start of a text, such as 3 for `3/12`.
     private func number(_ name: String, at level: Int) -> Int? {
         text(name, at: level).flatMap { text in
             Int(text.prefix { ("0"..."9").contains($0) })
         }
     }
 
-    /// The values of one tag that is about the whole file, a season or a show
+    /// Reads the values of one tag. The result is empty if the tag is about a part of the file.
     private static func values(of tag: EBMLElement) -> Result<[Tag], MediaTagsError> {
         tag.children()
             .bind { children in level(children) }
@@ -78,17 +92,18 @@ struct MatroskaTags {
             }
     }
 
-    /// The level of a tag, or nil if the tag is about a part of the file, such as one track
+    /// Reads the level of a tag, or `nil` if the tag is about a part of the file, such as a track.
     private static func level(_ children: [EBMLElement]) -> Result<Int?, MediaTagsError> {
         children.children(of: Identifier.targets)
             .bind { targets in Identifier.others.traverse { targets.number($0) } }
             .bind { targets, _ in targets.number(Identifier.level) }
             .map { _, others, level in
-                // Zero is for all tracks, and so for the file
+                // Zero means all tracks, so the tag is about the whole file
                 others.compact().allSatisfy { $0 == 0 } ? level ?? Level.episode : nil
             }
     }
 
+    /// Reads one value, or `nil` if it has no name or no text.
     private static func value(of tag: EBMLElement, level: Int) -> Result<Tag?, MediaTagsError> {
         tag.children()
             .bind { parts in parts.bytes(Identifier.name) }

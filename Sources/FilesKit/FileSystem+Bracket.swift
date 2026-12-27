@@ -2,8 +2,11 @@ import FP
 import FPBracket
 import Foundation
 
-/// A new directory in the system temporary directory, removed with its contents when the
-/// scope ends
+/// Creates a temporary directory for as long as the body of the bracket runs.
+///
+/// The bracket deletes the directory and its content when the body returns.
+///
+/// - Parameter prefix: The start of the name of the directory.
 func temporaryDirectory(prefix: String) -> Bracket<String, FileSystemError> {
     let path = URL.temporaryDirectory.appending(path: "\(prefix)-\(UUID().uuidString)")
         .path(percentEncoded: false)
@@ -13,16 +16,22 @@ func temporaryDirectory(prefix: String) -> Bracket<String, FileSystemError> {
     )
 }
 
-/// What every temporary file's name has, so one left by an interrupted run can be told apart
+/// The text that the name of each temporary file contains.
+///
+/// It identifies a file that an interrupted command did not delete.
 let temporaryFileMarker = ".files-tmp"
 
-/// A hidden path next to `destination` to build a file at before moving it into place.
-/// Whatever is left there is removed when the scope ends, so a failed write never leaves a
-/// partial file behind.
+/// Returns a path for a temporary file in the same directory as its destination.
 ///
-/// The name is a UUID and `temporaryFileMarker`, then the destination's extension, which
-/// AVAudioFile picks the format from. It leaves out the destination's own name, which can
-/// already be as long as a name can be; the extension is dropped too when it doesn't fit.
+/// Write the file at this path first, and then move it to the destination. The bracket deletes a
+/// file that is still at the path when the body returns, so an incomplete file never stays there.
+///
+/// The name is hidden. It has a random identifier, ``temporaryFileMarker`` and the extension of the
+/// destination, because `AVAudioFile` uses the extension to choose the format. It does not have the
+/// name of the destination, which can already have the maximum length. The extension is also
+/// missing if it is too long.
+///
+/// - Parameter destination: The path of the final file.
 func temporaryFile(nextTo destination: String) -> Bracket<String, FileSystemError> {
     let url = URL(fileURLWithPath: destination)
     let name = ".\(UUID().uuidString)\(temporaryFileMarker)"
@@ -34,15 +43,15 @@ func temporaryFile(nextTo destination: String) -> Bracket<String, FileSystemErro
     return Bracket(
         acquire: { .success(path) },
         dispose: { path in
-            // Usually the file was moved into place and is gone. One unlink tells, where
-            // FileManager would also build an error to say so, five times the cost.
+            // Usually the file is not here now, because it moved to its destination. `unlink` is
+            // five times faster in this case than FileManager, which also creates an error.
             _ = unlink(path)
             return .success(())
         }
     )
 }
 
-/// A file opened for reading, closed when the scope ends
+/// Opens a file to read it, and closes it when the body of the bracket returns.
 func openForReading(_ path: String) -> Bracket<OpenFile, FileSystemError> {
     Bracket(
         acquire: { openFileDescriptor(forReadingAt: path) },
@@ -50,8 +59,10 @@ func openForReading(_ path: String) -> Bracket<OpenFile, FileSystemError> {
     )
 }
 
-/// A new file opened for writing, closed when the scope ends. Anything already at the path,
-/// a symbolic link included, fails it, so the bytes never go to some other file.
+/// Creates a file to write to it, and closes it when the body of the bracket returns.
+///
+/// This fails if an item already exists at the path. A symbolic link also counts, so the bytes can
+/// never go to a different file.
 func createForWriting(_ path: String) -> Bracket<OutputFile, FileSystemError> {
     Bracket(
         acquire: { createFileDescriptor(forWritingAt: path) },
@@ -59,7 +70,9 @@ func createForWriting(_ path: String) -> Bracket<OutputFile, FileSystemError> {
     )
 }
 
-/// An existing file opened to write over its bytes in place, closed when the scope ends
+/// Opens a file to change bytes in it, and closes it when the body of the bracket returns.
+///
+/// The file must already exist, and its content stays.
 func openForUpdating(_ path: String) -> Bracket<OutputFile, FileSystemError> {
     Bracket(
         acquire: { openFileDescriptor(forUpdatingAt: path) },
@@ -67,7 +80,9 @@ func openForUpdating(_ path: String) -> Bracket<OutputFile, FileSystemError> {
     )
 }
 
-/// Cleanup is best effort: a failed removal must not replace the outcome of the scope
+/// Returns a cleanup function that always succeeds.
+///
+/// If a cleanup fails, its error must not replace the result of the work before it.
 private func discardingFailure(
     _ cleanup: @escaping (String) -> Result<Void, FileSystemError>
 ) -> (String) -> Result<Void, FileSystemError> {

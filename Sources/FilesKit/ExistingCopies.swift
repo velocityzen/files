@@ -1,15 +1,18 @@
 import FP
 import Foundation
 
-/// How a file starts. Files of one size, such as raw photos, are often many. Only two that also
-/// start the same are read to their ends, so no file is compared with every other one.
+/// The size of a file and a hash of its first bytes.
+///
+/// Many files can have the same size, such as raw photos from one camera. This finds the few files
+/// that also start with the same bytes. Only those files are then compared completely.
 private struct FileStart: Hashable {
     let size: Int64
     let hash: UInt64
 
-    /// Enough for the tags at the start of a file, which are what differs between photos
+    /// The number of bytes to hash. They include the tags of a photo, which are often different.
     static let byteCount = 64 * 1024
 
+    /// Reads the start of a file. The result is `nil` if the file cannot be read.
     init?(of path: String, size: Int64) {
         let file = openForReading(path)
         guard case .success(let data) = file({ $0.readData(count: Self.byteCount) }) else {
@@ -20,10 +23,19 @@ private struct FileStart: Hashable {
     }
 }
 
-/// The right files with the same content as these left files, by the left's paths. A file that
-/// has its own path on the right too gets that one, and otherwise the first by name. A file
-/// that can't be read has none: this is a hint for a user, and a copy reports the error.
-/// - Parameter rightFiles: The paths to look at, with their sizes
+/// Finds files on the right side that have the same content as files on the left side.
+///
+/// If several right files have the same content, this prefers the one with the same path as the
+/// left file, and then the first one by name. Files that cannot be read are not in the result,
+/// because it is only a hint for the user. A later copy reports the error.
+///
+/// - Parameters:
+///   - leftFiles: The relative paths of the left files.
+///   - leftBase: The path of the left directory.
+///   - rightFiles: The relative paths of the right files to compare, with their sizes.
+///   - rightBase: The path of the right directory.
+///   - concurrentReads: The maximum number of files to read at the same time.
+/// - Returns: The relative path of the right file for each left file that has a copy.
 @concurrent
 func existingCopies(
     of leftFiles: [String], in leftBase: String, among rightFiles: [String: Int64],
@@ -64,7 +76,7 @@ func existingCopies(
     return Dictionary(copies.compactMap(\.self), uniquingKeysWith: { first, _ in first })
 }
 
-/// The start of each file that can be read
+/// Reads the start of each file. Files that cannot be read are not in the result.
 private func starts(
     of files: [String: Int64], in base: String, concurrentReads: Int
 ) async -> [String: FileStart] {
@@ -77,8 +89,15 @@ private func starts(
 }
 
 extension DirectoryDifference {
-    /// The right files that no left file is paired with, with their sizes. A comparison that
-    /// did not list the right doesn't know them, so the right is listed here.
+    /// Finds the right files that do not belong to any left file.
+    ///
+    /// - Parameters:
+    ///   - rightBase: The path of the right directory.
+    ///   - knowsAll: Pass `true` if this difference already contains all right files. If it does
+    ///     not, this function lists the right directory.
+    ///   - recursive: Pass `true` to include subdirectories.
+    ///   - ignore: The rules for the files to ignore.
+    /// - Returns: The relative paths of the files, with their sizes.
     func rightOnlySizes(
         in rightBase: String, knowsAll: Bool, recursive: Bool, ignore: Ignore
     ) async -> Result<[String: Int64], DirectoryDifferenceError> {

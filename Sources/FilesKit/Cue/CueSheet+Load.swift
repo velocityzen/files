@@ -2,12 +2,26 @@ import FP
 import Foundation
 
 extension CueSheet {
-    /// A cue sheet and the text encoding it was read with
+    /// A cue sheet and the text encoding of its file.
     public typealias Loaded = (sheet: CueSheet, encoding: String.Encoding)
 
-    /// Reads and parses a cue sheet file
-    /// - Parameter encoding: Text encoding to use; when nil, UTF-8 is tried first, then the
-    ///   encoding is detected (macOS only), since many cue sheets use legacy code pages
+    /// Reads and parses a cue sheet file.
+    ///
+    /// Many cue sheets do not use UTF-8. If you do not give an encoding, this function tries UTF-8
+    /// first. If that fails, it detects the encoding from the text. The detection works only on
+    /// Apple platforms.
+    ///
+    /// ```swift
+    /// switch CueSheet.load(from: "Album.cue") {
+    ///     case .success(let loaded): print("\(loaded.sheet.tracks.count) tracks")
+    ///     case .failure(let error): print(error.localizedDescription)
+    /// }
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - path: The path of the cue sheet.
+    ///   - encoding: The encoding of the text, or `nil` to detect it.
+    /// - Returns: The cue sheet and its encoding, or an error with the line that is not valid.
     public static func load(
         from path: String,
         encoding: String.Encoding? = nil
@@ -18,10 +32,12 @@ extension CueSheet {
             .map { decoded, sheet in (sheet, decoded.encoding) }
     }
 
+    /// Reads the bytes of a cue sheet file.
     private static func readCueFile(at path: String) -> Result<Data, CueSheetError> {
         fileContents(at: path).mapError { _ in .unreadable(path) }
     }
 
+    /// Decodes the text of a cue sheet, and detects its encoding if none is given.
     private static func decode(
         _ data: Data,
         encoding: String.Encoding?,
@@ -37,11 +53,12 @@ extension CueSheet {
     }
 }
 
-/// Text decoded from bytes, with the encoding that decoded it
+/// A text and the encoding of its bytes.
 private struct DecodedText {
     let text: String
     let encoding: String.Encoding
 
+    /// Decodes bytes in a known encoding. The result is `nil` if they are not valid in it.
     init?(_ data: Data, encoding: String.Encoding) {
         guard let text = String(data: data, encoding: encoding) else {
             return nil
@@ -50,17 +67,23 @@ private struct DecodedText {
         self.encoding = encoding
     }
 
-    /// The code pages most cue sheets that are not UTF-8 use, suggested to the detector
+    /// The most common encodings of cue sheets that are not in UTF-8.
     private static let likelyEncodings: [String.Encoding] = [
         .windowsCP1251, .shiftJIS, .windowsCP1252,
     ]
 
-    /// Detects legacy code pages such as Windows-1251 or Shift JIS (macOS only). A short text
-    /// fits many code pages, so the detector runs twice: on its own, and with the code pages
-    /// most cue sheets use suggested. On its own it often reads a short Latin or Japanese
-    /// title, such as "Ñandú" or "花束を君に", as Arabic, Thai or Turkish. With the
-    /// suggestions it pulls Polish, Greek, Arabic, Hebrew or Thai text into one of them. The
-    /// reading whose words each stay in one script wins, the detector's own on a tie.
+    /// Decodes bytes and detects their encoding, such as Windows-1251 or Shift JIS.
+    ///
+    /// A short text is valid in many encodings, so the detector of Foundation runs twice:
+    ///
+    /// - Without suggestions, it often reads a short Latin or Japanese title, such as "Ñandú" or
+    ///   "花束を君に", as Arabic, Thai or Turkish.
+    /// - With the most common encodings as suggestions, it often reads Polish, Greek, Arabic,
+    ///   Hebrew or Thai text in one of those encodings.
+    ///
+    /// This uses the text that looks more like real words. If both look the same, it uses the text
+    /// from the run without suggestions. The result is always `nil` on platforms other than those
+    /// of Apple.
     init?(detecting data: Data) {
         #if canImport(Darwin)
         let alone = Self.detect(data, suggesting: [])
@@ -88,6 +111,7 @@ private struct DecodedText {
     }
 
     #if canImport(Darwin)
+    /// Runs the detector of Foundation, with or without suggestions.
     private static func detect(_ data: Data, suggesting encodings: [String.Encoding])
         -> DecodedText?
     {
@@ -107,13 +131,14 @@ private struct DecodedText {
     #endif
 }
 
-/// The writing systems a cue sheet's words are in, as far as telling code pages apart needs
+/// The writing system of a letter. It helps to find the correct encoding of a text.
 private enum Script {
     case latin, greek, cyrillic, hebrew, arabic, thai
-    /// Chinese, Japanese and Korean, whose words mix ideographs with kana or hangul
+    /// Chinese, Japanese and Korean. One word can mix the characters of these scripts.
     case cjk
     case other
 
+    /// Finds the script of a letter.
     init(_ scalar: Unicode.Scalar) {
         self =
             switch scalar.value {
@@ -133,11 +158,13 @@ private enum Script {
 }
 
 extension String {
-    /// How much a decoded text reads like real text: each scalar beyond ASCII that is in a
-    /// word whose letters are all in one script counts one up, and each other one, such as a
-    /// symbol or a letter in a word that mixes scripts, counts one down. A text read with the
-    /// wrong code page mixes scripts in a word, as "رandú" for "Ñandú", or turns letters
-    /// into symbols, as "Za¿ó³æ" for "Zażółć".
+    /// A score that says how much a decoded text looks like real words.
+    ///
+    /// Only scalars that are not ASCII count. A scalar adds one point if all letters of its word
+    /// are in the same script. Any other scalar, such as a symbol, subtracts one point.
+    ///
+    /// A text in the wrong encoding gets a low score. It mixes scripts in one word, such as
+    /// "رandú" for "Ñandú", or it has symbols in place of letters, such as "Za¿ó³æ" for "Zażółć".
     fileprivate var plausibility: Int {
         var score = 0
         var word: [Unicode.Scalar] = []

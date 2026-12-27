@@ -1,20 +1,25 @@
 import Foundation
 
 extension ByteSection {
-    /// Parts of a file that belong together, read as one. Some formats cut what they store
-    /// into pieces and put them in many places. A read costs what it takes from each piece, so
-    /// skipping what is large still costs nothing.
+    /// Joins parts of a file so that they read as one section.
+    ///
+    /// Some formats cut a value into pieces and store the pieces in different places. A read
+    /// takes bytes only from the pieces that it needs, so it costs nothing to skip a large piece.
+    ///
+    /// - Parameter sections: The pieces, in the order in which they belong together.
     package init(joining sections: [ByteSection]) {
         let pieces = JoinedSections(sections)
         self.init(ByteReader(size: pieces.size, fill: pieces.read(into:at:)))
     }
 }
 
-/// Where each piece starts in the whole
+/// Pieces of a file, with the offset of each piece in the joined section.
 private struct JoinedSections {
+    /// The pieces that are not empty.
     private let sections: [ByteSection]
-    /// One for each section, and none is the same as the one before it
+    /// The offset at which each piece starts. No two are equal, because no piece is empty.
     private let starts: [Int]
+    /// The total size of all pieces, in bytes.
     let size: Int
 
     init(_ sections: [ByteSection]) {
@@ -27,6 +32,7 @@ private struct JoinedSections {
         self.size = end
     }
 
+    /// Fills a buffer from an offset, across as many pieces as it takes.
     func read(into buffer: UnsafeMutableRawBufferPointer, at offset: Int) -> Result<
         Int, MediaTagsError
     > {
@@ -45,8 +51,9 @@ private struct JoinedSections {
         return .success(filled)
     }
 
-    /// The last piece that starts at or before `offset`. A file can have very many pieces, so
-    /// this halves what is left instead of going through them.
+    /// Returns the index of the piece that contains `offset`.
+    ///
+    /// This is a binary search, because a file can have very many pieces.
     private func index(at offset: Int) -> Int {
         var range = 0..<starts.count
         while range.count > 1 {

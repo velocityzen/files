@@ -2,23 +2,31 @@ import FP
 import FilesKit
 import Foundation
 
-/// What `files tags` says about one file
+/// The result of `files tags` for one file.
 struct TagsReport {
-    /// Why a file has no tags to show
+    /// The reason why the tags of a file cannot be read.
     private struct Problem: Error {
         let description: String
     }
 
+    /// The tags of a file.
     private struct Content {
+        /// The tags that have a value.
         let values: [(tag: PathTag, text: String)]
-        /// Nil if there is no pattern
+        /// The path that the pattern gives, or `nil` if there is no pattern.
         let newPath: Result<String, MissingTags>?
     }
 
     private let path: String
     private let content: Result<Content, Problem>
 
-    /// One report for each path. The files count together, as those of one copy do.
+    /// Creates a report for each file.
+    ///
+    /// The numbers of the tracks get the same number of digits as in one copy of all these files.
+    ///
+    /// - Parameters:
+    ///   - paths: The paths of the files.
+    ///   - patterns: The patterns that give the new paths.
     static func all(_ paths: [String], patterns: PathPatterns) -> [TagsReport] {
         let files = paths.map(read)
         var counted = files.compactMap { try? $0.get().file }.countedTogether()[...]
@@ -29,6 +37,7 @@ struct TagsReport {
         }
     }
 
+    /// Reads the tags of one file.
     private static func read(_ path: String) -> Result<(kind: MediaKind, file: MediaFile), Problem>
     {
         Result.fromOptional(
@@ -55,12 +64,14 @@ struct TagsReport {
         }
     }
 
+    /// A Boolean value that indicates whether the file cannot be read.
     var isFailed: Bool {
         if case .failure = content { true } else { false }
     }
 
     // MARK: - Text
 
+    /// The lines to print for the format `text`.
     var text: String {
         ([path] + lines.map { "  \(OutputFormatter.printable($0))" }).joined(separator: "\n")
     }
@@ -74,6 +85,7 @@ struct TagsReport {
         }
     }
 
+    /// Returns the line with the new path, or with the tags that are missing.
     private static func line(_ newPath: Result<String, MissingTags>) -> String {
         switch newPath {
             case .success(let path): "new path: \(path)"
@@ -83,6 +95,7 @@ struct TagsReport {
 
     // MARK: - JSON
 
+    /// The dictionary to print for the format `json`.
     var json: [String: Any] {
         var entry: [String: Any] = ["path": path]
         switch content {

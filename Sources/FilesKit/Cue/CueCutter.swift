@@ -4,30 +4,49 @@ import FP
 import FPBracket
 import Foundation
 
-/// Frames copied per read
+/// The number of sample frames to copy at a time.
 private let chunkFrames: AVAudioFrameCount = 65_536
 
-/// A run of consecutive tracks that share a source, so each source is opened once
+/// Tracks that follow one another and are in the same audio file. The file is opened only once.
 private struct SourceGroup {
+    /// The path of the audio file.
     let source: String
     var tracks: [CueTrack]
 }
 
-/// Where tracks are written and what may be replaced there
+/// The folder for the new tracks, and the rules for the files in it.
 private struct CutTarget {
+    /// The path of the folder.
     let directory: String
+    /// A Boolean value that indicates whether a track can replace an existing file.
     let overwrite: Bool
-    /// Every source, compared as paths; a source is never written over
+    /// The audio files from which tracks are cut, as comparable paths. A track never replaces one.
     let sources: Set<String>
 }
 
-/// Cuts tracks out of their sources one at a time
+/// Cuts tracks from their audio files and writes each one to a new file.
 ///
-/// Samples are copied in the source's own integer or float format, so cuts are bit-exact
-/// and keep the source bit depth. FLAC outputs get the track's tags. APE and WavPack
-/// sources are decoded with ffmpeg first and written as FLAC.
-/// - Parameter overwrite: Replace track files that already exist
-/// - Returns: A stream with one result per track, in order, as each one finishes
+/// The samples do not change, and each track keeps the bit depth of its audio file. FLAC tracks
+/// also get tags. Tracks from Monkey's Audio and WavPack files become FLAC files, and this needs
+/// FFmpeg.
+///
+/// ```swift
+/// let plan = CueSheet.load(from: cuePath).flatMap { $0.sheet.plan(cuePath: cuePath) }
+/// if case .success(let tracks) = plan {
+///     for await result in cutTracks(tracks, to: "Tracks") {
+///         print(result)
+///     }
+/// }
+/// ```
+///
+/// If a cut fails, there is no incomplete file at the path of the track. The other tracks are still
+/// cut. To stop early, cancel the task that reads the stream.
+///
+/// - Parameters:
+///   - tracks: The tracks to cut. Use ``CueSheet/plan(cuePath:)`` to get them.
+///   - outputDirectory: The path of the folder for the new files. It is created if necessary.
+///   - overwrite: Pass `true` to replace files that already exist.
+/// - Returns: A stream that gives one result for each track, in the order of the tracks.
 public func cutTracks(
     _ tracks: [CueTrack],
     to outputDirectory: String,
@@ -50,6 +69,7 @@ public func cutTracks(
     }
 }
 
+/// Groups tracks that follow one another and are in the same audio file.
 private func groupedBySource(_ tracks: [CueTrack]) -> [SourceGroup] {
     tracks.reduce(into: []) { groups, track in
         if groups.last?.source == track.source {
@@ -60,6 +80,7 @@ private func groupedBySource(_ tracks: [CueTrack]) -> [SourceGroup] {
     }
 }
 
+/// Cuts the tracks of each group. If an audio file cannot be opened, all its tracks fail.
 private func cutGroups(
     _ groups: [SourceGroup],
     to target: CutTarget,
@@ -72,7 +93,7 @@ private func cutGroups(
     }
 }
 
-/// Cuts each track from the open source, reporting each one as it finishes
+/// Cuts tracks from an open audio file and reports each result.
 private func cut(
     _ tracks: [CueTrack],
     from source: OpenSource,
@@ -87,6 +108,7 @@ private func cut(
     return .success(())
 }
 
+/// Reports the same error for several tracks.
 private func fail(
     _ tracks: [CueTrack],
     with error: CueCutError,
@@ -97,6 +119,7 @@ private func fail(
     }
 }
 
+/// Cuts one track from an open audio file.
 private func cutTrack(_ track: CueTrack, from source: OpenSource, to target: CutTarget)
     -> Result<CueTrackOutput, CueCutError>
 {
@@ -111,6 +134,7 @@ private func cutTrack(_ track: CueTrack, from source: OpenSource, to target: Cut
         }
 }
 
+/// Makes sure that a track can be written to a path.
 private func checkDestination(_ destination: String, in target: CutTarget) -> Result<
     Void, CueCutError
 > {
@@ -123,7 +147,7 @@ private func checkDestination(_ destination: String, in target: CutTarget) -> Re
     return .success(())
 }
 
-/// The track's frames, with an end past the file clamped to the file
+/// Returns the sample frames of a track. A track that is too long ends at the end of the file.
 private func frameRange(of track: CueTrack, in file: AVAudioFile) -> Result<
     Range<AVAudioFramePosition>, CueCutError
 > {
@@ -133,8 +157,10 @@ private func frameRange(of track: CueTrack, in file: AVAudioFile) -> Result<
     return start < end ? .success(start..<end) : .failure(.startPastEnd(track: track.number))
 }
 
-/// Writes the track next to the destination and moves it into place only once it is
-/// complete and tagged, so a failed cut never touches an existing file
+/// Writes a track with its tags.
+///
+/// The track is first written to a temporary file beside the destination. It moves to the
+/// destination only when it is complete, so a cut that fails does not change an existing file.
 private func writeTrack(
     _ range: Range<AVAudioFramePosition>,
     from source: OpenSource,
@@ -149,6 +175,7 @@ private func writeTrack(
     }
 }
 
+/// Writes the samples of a track to a new audio file.
 private func writeAudio(
     _ range: Range<AVAudioFramePosition>,
     from source: OpenSource,
@@ -159,6 +186,7 @@ private func writeAudio(
     return withOutput { copyFrames(range, from: source.file, to: $0) }
 }
 
+/// Copies a range of sample frames from one file to another.
 private func copyFrames(
     _ range: Range<AVAudioFramePosition>,
     from input: AVAudioFile,
@@ -175,12 +203,13 @@ private func copyFrames(
     .asUnit()
 }
 
-/// Frame counts that cover the range, one read each
+/// Splits a range into the number of sample frames for each read.
 private func chunks(of range: Range<AVAudioFramePosition>) -> [AVAudioFrameCount] {
     stride(from: range.lowerBound, to: range.upperBound, by: Int(chunkFrames))
         .map { AVAudioFrameCount(min(AVAudioFramePosition(chunkFrames), range.upperBound - $0)) }
 }
 
+/// Copies the next sample frames from one file to another.
 private func copyChunk(
     _ frames: AVAudioFrameCount,
     from input: AVAudioFile,
@@ -191,7 +220,7 @@ private func copyChunk(
         .flatMap { _ in writeFrames(buffer, to: output) }
 }
 
-/// FLAC tracks get their tags; WAV and AIFF tracks are left untagged
+/// Writes the tags to a FLAC file. WAV and AIFF files do not get tags.
 private func tag(_ path: String, with tags: AudioTags) -> Result<Void, CueCutError> {
     guard (path as NSString).pathExtension.lowercased() == "flac" else {
         return .success(())
@@ -199,13 +228,16 @@ private func tag(_ path: String, with tags: AudioTags) -> Result<Void, CueCutErr
     return FLACTags.write(tags.vorbisComments, to: path).mapError(CueCutError.tags)
 }
 
+/// Moves a complete track from its temporary path to its destination.
 private func moveIntoPlace(_ temporary: String, _ destination: String) -> Result<
     Void, CueCutError
 > {
     moveReplacingItem(at: temporary, to: destination).mapError(CueCutError.fileSystem)
 }
 
-/// Path form used to tell whether two paths name the same file on a case-insensitive volume
+/// Returns a form of a path that is the same for two paths of one file.
+///
+/// The result is lowercase, because most volumes on a Mac ignore the letter case of paths.
 private func comparablePath(_ path: String) -> String {
     URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
         .path(percentEncoded: false).lowercased()

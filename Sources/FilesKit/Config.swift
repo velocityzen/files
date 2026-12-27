@@ -1,39 +1,73 @@
 import Foundation
 
-/// Configuration loaded from .files configuration files
+/// The settings from the `.files` files of two directories.
+///
+/// A `.files` file has one setting on each line, such as `dryRun = true`. A `#` starts a comment.
+/// See ``ConfigKey`` for all settings.
+///
+/// ```swift
+/// let config = await Config.load(leftPath: "Camera", rightPath: "Photos", trustLeft: false)
+/// let precision = config.matchPrecision ?? 1.0
+/// ```
+///
+/// A setting is `nil` if no file contains it, so that the caller can use its own default.
 public struct Config: Sendable, CustomStringConvertible {
+    /// The minimum similarity of two file names that match, from 0.0 to 1.0.
+    ///
+    /// With 1.0, only equal names match.
     public var matchPrecision: Double?
+    /// The maximum difference in size between two files with similar names, from 0.0 to 1.0.
+    ///
+    /// The value is a part of the size of the smaller file. For example, 0.1 accepts a difference
+    /// of 10 percent. With 0.0, the content of the files must be equal.
     public var sizeTolerance: Double?
+    /// The maximum number of files to read at the same time.
     public var concurrentReads: Int?
+    /// A Boolean value that indicates whether to include subdirectories.
     public var recursive: Bool?
+    /// A Boolean value that indicates whether to delete files that exist only on the right side.
     public var deletions: Bool?
+    /// A Boolean value that indicates whether to also show files that exist only on the right side.
+    ///
+    /// This includes only files in folders that have files but no subfolders on the left side.
     public var showMoreRight: Bool?
+    /// A Boolean value that indicates whether to show the operations and change nothing.
     public var dryRun: Bool?
+    /// A Boolean value that indicates whether to print more details.
     public var verbose: Bool?
+    /// The output format: `text`, `json` or `summary`.
     public var format: String?
+    /// A Boolean value that indicates whether to sync changes in both directions.
     public var twoWay: Bool?
+    /// The name of the rule for files that differ on both sides, such as `newest`.
     public var conflictResolution: String?
+    /// A Boolean value that indicates whether to ignore all `.filesignore` files.
     public var noIgnore: Bool?
 
-    /// Where the files of each kind go in the right directory, by their tags. These come only
-    /// from the right `.files`.
+    /// The path patterns for the right directory, by the kind of media.
+    ///
+    /// ``load(leftPath:rightPath:trustLeft:)`` reads patterns only from the right directory.
     public var patterns: [MediaKind: PatternSetting] = [:]
 
-    /// Paths of .files that were successfully loaded
+    /// The paths of the `.files` files that were read.
     public var loadedFiles: [String] = []
 
-    /// Whether any configuration was loaded from files
+    /// A Boolean value that indicates whether at least one `.files` file was read.
     public var hasLoadedFiles: Bool { !loadedFiles.isEmpty }
 
-    /// Settings dropped from the left .files, as "key = value"
+    /// The settings from the left directory that were not used, each as `key = value`.
     public var ignoredSettings: [(file: String, setting: String)] = []
 
-    /// What stops a command, apart from wrong patterns, which `PathPatterns.parse` finds
+    /// The errors for which a command must stop.
+    ///
+    /// Patterns that are not valid are not in this array. `PathPatterns` finds them when it parses
+    /// the patterns.
     public var errors: [SettingError] = []
 
-    /// The lines that set nothing
+    /// The lines that have no effect, such as a line with an unknown setting.
     public var warnings: [SettingError] = []
 
+    /// The settings that are not `nil`, one on each line.
     public var description: String {
         var lines: [String] = []
         if let v = matchPrecision { lines.append("  matchPrecision = \(v)") }
@@ -52,32 +86,38 @@ public struct Config: Sendable, CustomStringConvertible {
         return lines.joined(separator: "\n")
     }
 
-    /// Each pattern as "key = value", as the user wrote it
+    /// The patterns, each as `key = value`, with the text that the user wrote.
     private var patternLines: [String] {
         MediaKind.allCases.compactMap { kind in
             patterns[kind].map { "\(kind.settingName) = \($0.text)" }
         }
     }
 
-    /// Creates an empty Config instance with no values set
+    /// Creates a configuration without any settings.
     public init() {}
 
-    /// Loads config from .files in both left and right directories
-    /// Right directory values override left directory values
-    /// Within one file, a key's last value that parses wins: a value that doesn't parse
-    /// sets nothing, so a misspelled `dryRun = ture` after `dryRun = true` keeps the preview.
-    /// Such a line is in `warnings`. A line that looks like a pattern and is none is in
-    /// `errors`, and so is a right .files that can't be read.
-    /// A pattern is not read here. Its last value is kept as it is, also a wrong one, for
-    /// `PathPatterns.parse` to refuse.
+    /// Loads the settings from the `.files` files of two directories.
     ///
-    /// Patterns in the left .files are always dropped and reported in `ignoredSettings`: a
-    /// folder that files are copied from can't choose where they go.
-    /// - Parameter trustLeft: When false, settings that can delete or overwrite files
-    ///   (matchPrecision, deletions, twoWay, conflictResolution, noIgnore) are dropped from
-    ///   the left .files and reported in `ignoredSettings`. A loose fuzzy match pairs files
-    ///   of different names, and a sync then writes one over the other, so matchPrecision is
-    ///   one of them. Pass false when left is a sync source.
+    /// If both directories have a value for a setting, the value from the right directory applies.
+    /// If one file has several values for a setting, the last valid value applies. A value that is
+    /// not valid changes nothing and is in ``warnings``. For example, `dryRun = ture` after
+    /// `dryRun = true` does not turn off the preview.
+    ///
+    /// ``errors`` contains the lines that look like a pattern but are not valid settings. It also
+    /// contains an error if the file in the right directory cannot be read.
+    ///
+    /// Patterns decide where files go, so this function does not use the patterns of the left
+    /// directory. It reports them in ``ignoredSettings``. It also does not parse the patterns of
+    /// the right directory.
+    ///
+    /// - Parameters:
+    ///   - leftPath: The path of the left directory.
+    ///   - rightPath: The path of the right directory.
+    ///   - trustLeft: Pass `false` if the left directory is the source of a sync. The left file
+    ///     then cannot change the settings that can cause the loss of files: ``matchPrecision``,
+    ///     ``deletions``, ``twoWay``, ``conflictResolution`` and ``noIgnore``. This function
+    ///     reports them in ``ignoredSettings``.
+    /// - Returns: The settings of both directories.
     public static func load(
         leftPath: String,
         rightPath: String,
@@ -95,7 +135,7 @@ public struct Config: Sendable, CustomStringConvertible {
         let configs = await withTaskGroup(of: (Int, String, Config?).self) { group in
             for (index, path) in filePaths.enumerated() {
                 group.addTask {
-                    let config = await read(path)
+                    let config = await read(from: path)
                     return (index, path, config)
                 }
             }
@@ -115,7 +155,7 @@ public struct Config: Sendable, CustomStringConvertible {
                     let removed =
                         (trustLeft ? [] : config.removeDestructiveSettings())
                         + config.removePatterns()
-                    // It can't choose where files go, so nothing in it is a reason to stop
+                    // The left file cannot decide where files go, so its errors are only warnings
                     config.warnings = (config.errors + config.warnings).sortedByLine()
                     config.errors = []
                     merged.ignoredSettings += removed.map { (file: path, setting: $0) }
@@ -130,7 +170,12 @@ public struct Config: Sendable, CustomStringConvertible {
         return merged
     }
 
-    /// Clears settings that can delete or overwrite files and returns them as "key = value"
+    /// Removes the settings that can cause the loss of files.
+    ///
+    /// The match precision is one of them. With a low value, files with different names match, and
+    /// a sync writes one over the other.
+    ///
+    /// - Returns: The removed settings, each as `key = value`.
     private mutating func removeDestructiveSettings() -> [String] {
         var removed: [String] = []
         if let v = matchPrecision {
@@ -156,13 +201,18 @@ public struct Config: Sendable, CustomStringConvertible {
         return removed
     }
 
-    /// Clears the patterns and returns them as "key = value"
+    /// Removes the patterns and returns them, each as `key = value`.
     private mutating func removePatterns() -> [String] {
         defer { patterns = [:] }
         return patternLines
     }
 
-    /// Merges this config with another, where the other's non-nil values take precedence
+    /// Returns a combination of this configuration and another one.
+    ///
+    /// This combines only the settings and the patterns. The files, errors and warnings of `other`
+    /// are not in the result.
+    ///
+    /// - Parameter other: The configuration whose values replace the values of this one.
     public func merged(with other: Config) -> Config {
         var result = self
         if let v = other.matchPrecision { result.matchPrecision = v }
@@ -181,10 +231,12 @@ public struct Config: Sendable, CustomStringConvertible {
         return result
     }
 
-    /// The names `format` takes, as the commands' `--format` does
+    /// The valid values of ``format``. They are the same as for the option `--format`.
     static let formats = ["text", "json", "summary"]
 
-    /// The names `conflictResolution` takes, as `--conflict-resolution` does
+    /// The valid values of ``conflictResolution``.
+    ///
+    /// They are the same as for the option `--conflict-resolution`.
     static let conflictResolutions = [
         "newest", "source", "destination", "left", "right", "skip",
     ]

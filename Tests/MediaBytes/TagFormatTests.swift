@@ -48,7 +48,7 @@ struct TagFormatTests {
                 try Data(content.utf8).write(to: file)
                 #expect(
                     readTags(at: file.path(percentEncoded: false), in: Self.formats)
-                        == .failure(.wrongKind))
+                        == .failure(.unsupportedFormat))
             }
         }
     }
@@ -62,6 +62,6 @@ struct TagFormatTests {
                 read: { $0.read(at: 0, count: 600).map(\.count) })
         ]
         #expect(readTags(at: path, in: twoReads, limit: 1_112) == .success(600))
-        #expect(readTags(at: path, in: twoReads, limit: 1_111) == .failure(.tooCostly))
+        #expect(readTags(at: path, in: twoReads, limit: 1_111) == .failure(.readLimitExceeded))
     }
 }

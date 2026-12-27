@@ -1,9 +1,11 @@
 import FP
 import Foundation
 
-/// The Vorbis comment block of a FLAC file: the encoder's vendor string and "KEY=value" fields
+/// The tags of a FLAC file, which have the format of Vorbis comments.
 struct VorbisComments: Sendable, Equatable {
+    /// The name of the encoder that wrote the file.
     var vendor: String
+    /// The tags, each as a text such as `ARTIST=Name`.
     var comments: [String]
 
     init(vendor: String, comments: [String]) {
@@ -11,24 +13,30 @@ struct VorbisComments: Sendable, Equatable {
         self.comments = comments
     }
 
+    /// Creates comments from the names and values of tags.
     init(vendor: String, fields: [(key: String, value: String)]) {
         self.init(vendor: vendor, comments: fields.map { "\($0.key)=\($0.value)" })
     }
 
-    /// Little-endian lengths: the vendor, the comment count, then each comment
+    /// The bytes of the comments in a metadata block.
+    ///
+    /// They contain the encoder, the number of comments, and each comment. The length comes before
+    /// each text. All numbers are little-endian and have 32 bits.
     var encoded: Data {
         Self.lengthPrefixed(vendor) + Self.littleEndian(comments.count)
             + comments.map(Self.lengthPrefixed).reduce(Data(), +)
     }
 
-    /// Decodes a block body; nil if the lengths run past the end
+    /// Decodes the content of a metadata block.
+    ///
+    /// - Returns: The comments, or `nil` if a length is larger than the rest of the block.
     static func decode(_ body: Data) -> VorbisComments? {
         guard let vendor = string(in: body, at: body.startIndex),
             let count = length(in: body, at: vendor.end)
         else {
             return nil
         }
-        // Read strings back to back until the count is reached or one runs past the end
+        // Read one text after another, up to the count or the first text that is not complete
         let comments = Array(
             sequence(state: count.end) { offset in
                 string(in: body, at: offset).map { comment in
@@ -43,15 +51,18 @@ struct VorbisComments: Sendable, Equatable {
         return VorbisComments(vendor: vendor.value, comments: comments)
     }
 
+    /// Returns the UTF-8 bytes of a text with their number before them.
     private static func lengthPrefixed(_ string: String) -> Data {
         let bytes = Data(string.utf8)
         return littleEndian(bytes.count) + bytes
     }
 
+    /// Returns a number as four little-endian bytes.
     private static func littleEndian(_ value: Int) -> Data {
         withUnsafeBytes(of: UInt32(value).littleEndian) { Data($0) }
     }
 
+    /// Reads a number of four bytes. Returns it with the offset after it.
     private static func length(in data: Data, at offset: Int) -> (value: Int, end: Int)? {
         guard offset + 4 <= data.endIndex else {
             return nil
@@ -62,6 +73,7 @@ struct VorbisComments: Sendable, Equatable {
         return (value, offset + 4)
     }
 
+    /// Reads a text with its length before it. Returns it with the offset after it.
     private static func string(in data: Data, at offset: Int) -> (value: String, end: Int)? {
         guard let length = length(in: data, at: offset), length.end + length.value <= data.endIndex
         else {

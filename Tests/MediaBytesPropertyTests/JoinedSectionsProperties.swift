@@ -47,7 +47,7 @@ struct JoinedSectionsProperties {
             let left = 100 - (isRead ? touched : 0)
             let more = (0..<left).allSatisfy { _ in reader.read(at: 0, count: 1).isRead }
             #expect(more)
-            #expect(reader.read(at: 0, count: 1) == .failure(.tooCostly))
+            #expect(reader.read(at: 0, count: 1) == .failure(.readLimitExceeded))
 
             if !isRead { try tc.event("outside") }
             if isRead, touched > 0 { try tc.event(touched == 1 ? "one piece" : "over pieces") }

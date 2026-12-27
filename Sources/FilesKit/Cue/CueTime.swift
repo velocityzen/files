@@ -1,22 +1,41 @@
 import Foundation
 
-/// A position in a cue sheet, in CD frames (75 per second)
+/// A time in a cue sheet.
+///
+/// Cue sheets count time in CD frames. One second has 75 frames. The text form is `mm:ss:ff`, for
+/// minutes, seconds and frames.
+///
+/// ```swift
+/// let time = CueTime("03:25:40")
+/// time?.samples(atSampleRate: 44_100)  // 9064020
+/// ```
 public struct CueTime: Sendable, Hashable, Comparable, CustomStringConvertible {
+    /// The number of CD frames in one second.
     public static let framesPerSecond = 75
+    /// The start of an audio file.
     public static let zero = CueTime(frames: 0)
 
+    /// The time as a number of CD frames.
     public let frames: Int
 
+    /// Creates a time from a number of CD frames.
+    ///
+    /// - Parameter frames: The number of CD frames. One second has 75 frames.
     public init(frames: Int) {
         self.frames = frames
     }
 
-    /// Parses "mm:ss:ff" (minutes may exceed 99 for long files); nil for a time with an empty
-    /// field, a field that is not all ASCII digits, or too many minutes to count in frames
+    /// Creates a time from its text form, such as `03:25:40`.
+    ///
+    /// The number of minutes can be larger than 99, because an audio file can be longer than a CD.
+    /// The result is `nil` if a part is missing or is not a number, or if the seconds or the frames
+    /// are out of range.
+    ///
+    /// - Parameter text: The minutes, seconds and frames, with colons between them.
     public init?(_ text: some StringProtocol) {
         let parts = text.split(separator: ":", omittingEmptySubsequences: false)
-        // `Int` also takes a sign, as in "+1" or "-0". Each scalar is checked, since a digit
-        // and a combining accent are one `Character`.
+        // `Int` also accepts a sign, such as "+1" or "-0". This compares Unicode scalars, because
+        // a digit and an accent after it are one `Character`.
         guard parts.count == 3,
             parts.allSatisfy({ $0.unicodeScalars.allSatisfy(\.isASCIIDigit) }),
             let minutes = Int(parts[0]), let seconds = Int(parts[1]), let frames = Int(parts[2]),
@@ -34,6 +53,7 @@ public struct CueTime: Sendable, Hashable, Comparable, CustomStringConvertible {
         self.frames = total
     }
 
+    /// The text form of the time, such as `03:25:40`.
     public var description: String {
         let seconds = frames / Self.framesPerSecond
         return String(
@@ -41,20 +61,25 @@ public struct CueTime: Sendable, Hashable, Comparable, CustomStringConvertible {
             frames % Self.framesPerSecond)
     }
 
-    /// Sample offset at a sample rate; CD frames divide evenly at all common rates. A cue
-    /// sheet can hold a time too long to count in samples; its offset is `Int64.max`, past the
-    /// end of any file. So is every offset at a rate that does not round to a positive whole
-    /// number of samples a second, such as 0, a negative rate, NaN or infinity.
+    /// Returns the number of samples from the start of an audio file to this time.
+    ///
+    /// The result is exact for all common sample rates, because each of them is a multiple of 75.
+    /// It is `Int64.max`, which is after the end of any file, in these cases:
+    ///
+    /// - The number of samples is too large for `Int64`.
+    /// - The sample rate is not valid, such as zero, a negative number or infinity.
+    ///
+    /// - Parameter sampleRate: The number of samples in one second.
     public func samples(atSampleRate sampleRate: Double) -> Int64 {
         guard let rate = Int64(exactly: sampleRate.rounded()), rate > 0 else {
             return .max
         }
-        // Whole seconds, then the frames left over, so a time whose samples can be counted is
-        // never taken for one too long to count because frames times the rate can't be
+        // Calculate the whole seconds and the other frames separately. The product of all frames
+        // and the rate can overflow, although the number of samples itself fits.
         let framesPerSecond = Int64(Self.framesPerSecond)
         let (seconds, leftover) = Int64(frames).quotientAndRemainder(dividingBy: framesPerSecond)
         let (secondSamples, overflow) = seconds.multipliedReportingOverflow(by: rate)
-        // Under a second's samples is under the rate, which fits
+        // This is less than one second, so the result is less than the rate and always fits
         let leftoverSamples = framesPerSecond.dividingFullWidth(
             leftover.multipliedFullWidth(by: rate)
         )
@@ -66,6 +91,7 @@ public struct CueTime: Sendable, Hashable, Comparable, CustomStringConvertible {
         return total
     }
 
+    /// Returns `true` if the first time is before the second.
     public static func < (lhs: CueTime, rhs: CueTime) -> Bool {
         lhs.frames < rhs.frames
     }

@@ -1,27 +1,33 @@
 import MusicTags
 
-/// Why a comparison left an item out, and a sync leaves it alone
+/// The reason why a comparison skipped an item.
+///
+/// A sync does not copy, change or delete a skipped item.
 public enum SkipReason: Sendable, Equatable, CustomStringConvertible {
-    /// It is a symbolic link, a named pipe or another item that holds no content to compare
+    /// The item is not a file or a folder. For example, it is a symbolic link or a named pipe.
     case notFileOrFolder
-    /// The folder can't be listed, for this reason, so nobody knows what is in it. With
-    /// patterns, a file in it can have its copy anywhere on the right.
+    /// The folder cannot be listed, so its content is not known.
+    ///
+    /// The text gives the reason, such as `permission denied`. If `hasPatterns` is `true`, a file
+    /// in the folder can have its copy at any path on the right side.
     case closedFolder(String, hasPatterns: Bool)
-    /// The file has no value for tags that its pattern needs
+    /// The file has no value for the tags that its pattern needs.
     case noValue(MissingTags)
-    /// The tags of the file can't be read
+    /// The tags of the file cannot be read.
     case unreadable(MediaTagsError)
-    /// An ignore pattern matches the path that the pattern gives
+    /// An ignore pattern matches this path, which is the new path of the file.
     case ignoredPath(String)
-    /// Another file in the left, with other content, gets the same path
+    /// Another file on the left side, with different content, has the same new path.
     case pathTaken(String, by: String)
-    /// Another file in the left, with the same content, gets the same path
+    /// Another file on the left side, with the same content, has the same new path.
     case sameContent(String, as: String)
-    /// A reason in a snapshot
+    /// The reason comes from a snapshot, which stores only the text.
     case recorded(String)
 
-    /// Whether the file has a path on the right that nobody knows. The file that is there
-    /// looks like one that the left doesn't have.
+    /// A Boolean value that indicates whether the path of the copy on the right side is not known.
+    ///
+    /// If such a copy exists, it looks like a file that is only on the right side. A sync must not
+    /// delete it.
     var isPathUnknown: Bool {
         switch self {
             case .noValue, .unreadable: true
@@ -30,6 +36,7 @@ public enum SkipReason: Sendable, Equatable, CustomStringConvertible {
         }
     }
 
+    /// A description that can follow the path of the item.
     public var description: String {
         switch self {
             case .notFileOrFolder: "not a file or folder, such as a symbolic link"

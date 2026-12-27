@@ -3,6 +3,10 @@ import FilesKit
 import Foundation
 
 extension Files {
+    /// Copies new and modified files from one directory to another.
+    ///
+    /// The exit code is 0 if all operations succeed, 1 if one of them fails, and 2 if a setting is
+    /// not valid.
     struct CopyCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "cp",
@@ -91,17 +95,17 @@ extension Files {
         }
 
         mutating func run() async throws {
-            // The source .files is not trusted with settings that delete or overwrite files
+            // The .files of the source cannot change settings that can cause the loss of files
             let config =
                 noConfig
                 ? Config()
                 : await Config.load(
                     leftPath: sourcePath, rightPath: destinationPath, trustLeft: false)
 
-            // CLI flags take precedence over .files, then built-in defaults
+            // An option replaces the setting in .files, and a setting replaces the default
             let showMoreRight = showMoreRight ?? config.showMoreRight ?? false
             let dryRun = dryRun ?? config.dryRun ?? false
-            // A preview is about the files, so it lists them unless a user turned that off
+            // A dry run lists the files, unless the user turned this off
             let listsFiles = verbose ?? config.verbose ?? dryRun
             let verbose = verbose ?? config.verbose ?? false
             let format =
@@ -115,7 +119,7 @@ extension Files {
             let ignore =
                 noIgnore
                 ? Ignore(patterns: [])
-                : try await Ignore.load(leftPath: sourcePath, rightPath: destinationPath).complete
+                : try await Ignore.load(leftPath: sourcePath, rightPath: destinationPath).validated
                     .orExit()
 
             OutputFormatter.printConfig(config, ignore: ignore, verbose: verbose)
@@ -128,7 +132,7 @@ extension Files {
             let status = TransferStatus(.copy, from: sourcePath, to: destinationPath)
             status.started()
 
-            // Setup progress display for text format
+            // Only the text format shows progress
             let isMute = format != .text || dryRun
             var progress = ProgressPrinter()
             let reportFile = status.fileReporter(dryRun: dryRun)

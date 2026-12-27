@@ -1,18 +1,29 @@
 import FP
 import Foundation
 
-/// A file format that tags are read from. The file extension says which kind of file it is,
-/// such as an image. The first bytes say which format, so a HEIC file named `.jpg`, as some
-/// exports name it, is read as what it is.
+/// A file format that a tag library can read.
+///
+/// The first bytes of a file decide its format, not its extension. Some programs export HEIC
+/// files with the extension `.jpg`, and those files are read correctly. The extensions only say
+/// which files are of interest to the library.
 package struct TagFormat<Tags: Sendable>: Sendable {
-    /// How many bytes from the start of a file `recognizes` gets, fewer from a shorter file
+    /// The number of bytes from the start of a file that ``recognizes`` receives. It receives
+    /// fewer bytes if the file is shorter.
     package static var startLength: Int { 64 }
 
-    /// In lower case, without the dot
+    /// The usual extensions of the format, in lowercase and without the dot.
     package let fileExtensions: Set<String>
+    /// Returns `true` if a file that starts with these bytes has this format.
     package let recognizes: @Sendable (_ start: Data) -> Bool
+    /// Reads the tags of a file that has this format.
     package let read: @Sendable (ByteSection) -> Result<Tags, MediaTagsError>
 
+    /// Creates a format.
+    ///
+    /// - Parameters:
+    ///   - fileExtensions: The usual extensions, in lowercase and without the dot.
+    ///   - recognizes: Returns `true` if a file that starts with these bytes has this format.
+    ///   - read: Reads the tags of a file that has this format.
     package init(
         fileExtensions: Set<String>,
         recognizes: @escaping @Sendable (_ start: Data) -> Bool,
@@ -24,12 +35,18 @@ package struct TagFormat<Tags: Sendable>: Sendable {
     }
 }
 
-/// The extensions of all the formats
+/// Returns the extensions of all the formats.
 package func fileExtensions<Tags>(of formats: [TagFormat<Tags>]) -> Set<String> {
     formats.reduce(into: []) { $0.formUnion($1.fileExtensions) }
 }
 
-/// Reads the tags of a file in the first of the formats that recognizes it
+/// Reads the tags of the file at a path.
+///
+/// - Parameters:
+///   - path: The path of the file.
+///   - formats: The formats to try. The first one that recognizes the file reads it.
+///   - limit: The total cost of the reads that are permitted, in bytes. See ``ByteReader``.
+/// - Returns: The tags, or ``MediaTagsError/unsupportedFormat`` if no format recognizes the file.
 package func readTags<Tags>(
     at path: String, in formats: [TagFormat<Tags>], limit: Int = ByteReader.defaultLimit
 ) -> Result<Tags, MediaTagsError> {
@@ -37,13 +54,18 @@ package func readTags<Tags>(
     return withFile { readTags(from: $0, in: formats) }
 }
 
-/// Reads the tags of a file that is open, or in memory
+/// Reads the tags of a file that is already open, or that is in memory.
+///
+/// - Parameters:
+///   - reader: The reader of the file.
+///   - formats: The formats to try. The first one that recognizes the file reads it.
+/// - Returns: The tags, or ``MediaTagsError/unsupportedFormat`` if no format recognizes the file.
 package func readTags<Tags>(
     from reader: ByteReader, in formats: [TagFormat<Tags>]
 ) -> Result<Tags, MediaTagsError> {
     let file = ByteSection(reader)
     return file.read(at: 0, upTo: TagFormat<Tags>.startLength)
         .map { start in formats.first { $0.recognizes(start) } }
-        .flatMap { .fromOptional($0, error: .wrongKind) }
+        .flatMap { .fromOptional($0, error: .unsupportedFormat) }
         .flatMap { $0.read(file) }
 }

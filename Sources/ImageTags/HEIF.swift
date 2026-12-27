@@ -2,26 +2,33 @@ import FP
 import Foundation
 import MediaBytes
 
-/// HEIC and AVIF files hold numbered items, such as the image, its preview and the EXIF block.
-/// One list names them and another says where they are.
+/// Finds the EXIF block in HEIC and AVIF files.
+///
+/// These files contain numbered items, such as the image, its preview and the EXIF block. One box
+/// lists the type of each item, and another box lists where the bytes of each item are.
 enum HEIF {
+    /// Finds the EXIF block of a file.
+    ///
+    /// - Returns: The block, or `nil` if the file has none.
     static func exif(in file: ByteSection) -> Result<ByteSection?, MediaTagsError> {
         file.chunk("meta", .iso)
-            // A version comes before the first box in `meta`
+            // The `meta` box starts with a version of four bytes
             .mapFound { meta in meta.chunks(.iso, from: 4) }
             .map { boxes in boxes.flatMap(ItemBoxes.init) }
             .flatMapFound { boxes in exifItem(in: file, boxes) }
             .mapFound(block)
     }
 
-    /// The boxes in `meta` that lead to an item
+    /// The boxes in `meta` that are necessary to find an item.
     private struct ItemBoxes {
+        /// The number and the type of each item, from the `iinf` box.
         let names: ByteSection
+        /// The place of each item, from the `iloc` box.
         let locations: ByteSection
-        /// The content of some items
+        /// The content of small items, from the `idat` box.
         let data: ByteSection?
 
-        /// Nil for an image without items
+        /// Finds the boxes. The result is `nil` if the image has no items.
         init?(_ boxes: [Chunk]) {
             let content = { (name: String) in boxes.first { $0.name == name }?.content }
             guard let names = content("iinf"), let locations = content("iloc") else {
@@ -33,6 +40,7 @@ enum HEIF {
         }
     }
 
+    /// Finds the item that contains the EXIF block.
     private static func exifItem(in file: ByteSection, _ boxes: ItemBoxes) -> Result<
         ByteSection?, MediaTagsError
     > {
@@ -43,10 +51,11 @@ enum HEIF {
             .mapFound { extents in content(extents, file: file, data: boxes.data) }
     }
 
-    /// The number of the item that holds EXIF
+    /// Finds the number of the item that contains the EXIF block.
     private static func exifNumber(in list: ByteSection) -> Result<UInt32?, MediaTagsError> {
         list.read(at: 0, upTo: 8)
-            // The count of items after the version is as wide as the version says
+            // The number of items follows the version. It has two bytes in version 0, and four
+            // bytes in later versions.
             .flatMap { header in list.chunks(.iso, from: header.first == 0 ? 6 : 8) }
             .map { entries in entries.filter { $0.name == "infe" } }
             .flatMap { entries in
@@ -54,8 +63,12 @@ enum HEIF {
             }
     }
 
-    /// The number in an entry that has the type `Exif`. Two bytes of protection are between
-    /// them. Older versions have no type.
+    /// Returns the number of an item if its type is `Exif`, or `nil` for any other type.
+    ///
+    /// Two bytes about encryption are between the number and the type. Entries before version 2
+    /// have no type.
+    ///
+    /// - Parameter entry: The first bytes of an `infe` box.
     private static func exifNumber(_ entry: Data) -> UInt32? {
         switch entry.first {
             case 2 where entry.name(at: 8) == "Exif":
@@ -66,7 +79,12 @@ enum HEIF {
         }
     }
 
-    /// The bytes of an item, of which only the parts that the parser asks for are read
+    /// Returns the content of an item as one section. This reads nothing from the file.
+    ///
+    /// - Parameters:
+    ///   - extents: The places of the item.
+    ///   - file: The whole file.
+    ///   - data: The content of the `idat` box, if the file has one.
     private static func content(
         _ extents: ItemExtents, file: ByteSection, data: ByteSection?
     ) -> Result<ByteSection, MediaTagsError> {
@@ -78,7 +96,7 @@ enum HEIF {
         guard let source, let first = extents.pieces.first else {
             return .failure(.damaged)
         }
-        // The length of a single piece can be zero, for everything after the offset
+        // If there is only one piece, a length of zero means that it continues to the end
         guard extents.pieces.count > 1 || first.length > 0 else {
             return source.section(from: first.offset)
         }
@@ -87,7 +105,9 @@ enum HEIF {
             .map(ByteSection.init(joining:))
     }
 
-    /// An EXIF item starts with how many bytes to skip after that number
+    /// Returns the EXIF block in an item.
+    ///
+    /// The item starts with a number of four bytes, which says how many bytes to skip after it.
     private static func block(_ item: ByteSection) -> Result<ByteSection, MediaTagsError> {
         item.integer(UInt32.self, at: 0, .big)
             .bind { _ in item.section(from: 4) }

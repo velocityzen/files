@@ -1,26 +1,45 @@
 import FP
 import Foundation
 
-/// Where the files of one side go by their patterns. A file is in one of the two, or, if its
-/// kind has no pattern, in neither.
+/// The new paths that patterns give to the files of one folder.
+///
+/// A file for which there is a pattern is in one of the two dictionaries. Other files are in
+/// neither.
 struct NewPaths: Sendable {
-    /// The new path of each file, by its own path
+    /// The new path of each file, by the current path of the file.
     var paths: [String: String] = [:]
+    /// The reason why a file has no new path, by the current path of the file.
     var skipped: [String: SkipReason] = [:]
 }
 
-/// Told how many files' tags are read, of how many: first none, then a group at a time, and
-/// last all. Not called if no file has a pattern.
+/// A closure that receives the progress while the tags of many files are read.
+///
+/// The first call has zero files read, and the last call has all of them. There are no calls if no
+/// file has a pattern.
+///
+/// - Parameters:
+///   - read: The number of files whose tags are already read.
+///   - total: The number of files whose tags must be read.
 public typealias TagsReadHandler = @Sendable (_ read: Int, _ total: Int) -> Void
 
-/// The files whose tags are read between two calls of a `TagsReadHandler`, for each file read at
-/// once. The next group waits for the last file of this one, so a small group would cost time.
+/// The number of files between two calls of a ``TagsReadHandler``, for each file that is read at
+/// the same time.
+///
+/// Each group waits for its slowest file, so a small number makes the whole scan slower.
 private let filesPerReport = 16
 
 extension PathPatterns {
-    /// Reads the tags of the files that have a pattern, up to `concurrentReads` files at once.
-    /// The tags of other files are not read. If a path depends on how many tracks or discs there
-    /// are, it is worked out after the last file is read.
+    /// Finds the new path of each file that has a pattern.
+    ///
+    /// This reads the tags of these files only. If a path depends on the number of tracks or discs
+    /// of an album, it is known only after all files are read.
+    ///
+    /// - Parameters:
+    ///   - files: The paths of the files, relative to `base`.
+    ///   - base: The path of the folder that contains the files.
+    ///   - isIgnored: Returns `true` for a new path that an ignore pattern matches.
+    ///   - concurrentReads: The maximum number of files to read at the same time.
+    ///   - onTagsRead: Receives the progress.
     @concurrent
     func newPaths(
         of files: Set<String>, in base: String, ignoring isIgnored: @Sendable (String) -> Bool,
@@ -33,11 +52,11 @@ extension PathPatterns {
             return found
         }
         onTagsRead?(0, named.count)
-        // Never more at once than there are files, so the size of a group can't overflow
+        // The number of files limits the size of a group, so that the product cannot overflow
         let groupSize = min(max(1, concurrentReads), named.count) * filesPerReport
         for start in stride(from: 0, to: named.count, by: groupSize) {
             let end = min(start + groupSize, named.count)
-            // Each result is kept beside its path, so one failure doesn't end the others
+            // Each result is a value beside its path, so that one failure does not stop the rest
             let results = await Array(named[start..<end]).traverseAsync(
                 concurrency: concurrentReads
             ) {
@@ -66,6 +85,7 @@ extension PathPatterns {
 }
 
 extension NewPaths {
+    /// Records the new path of a file, or the reason why it has none.
     fileprivate mutating func add(
         _ newPath: Result<String, SkipReason>, for path: String,
         ignoring isIgnored: (String) -> Bool
@@ -79,21 +99,24 @@ extension NewPaths {
     }
 }
 
-/// What is known after one file is read
+/// The result of reading one file.
 private enum ReadFile {
+    /// The new path, which is already known.
     case newPath(String)
-    /// The path depends on other files too
+    /// The file, because its new path also depends on other files.
     case file(MediaFile)
 }
 
-/// Reads only what the pattern needs: a pattern with nothing but the file's name and date also
-/// gives a path to a file whose tags are damaged
+/// Reads one file and finds its new path, if possible.
+///
+/// This reads only what the pattern needs. If a pattern uses only the name and the date of a file,
+/// also a file with damaged tags gets a new path.
 private func read(_ path: String, in base: String, _ pattern: PathPattern) -> Result<
     ReadFile, SkipReason
 > {
     MediaFile.read(
-        pattern.kind, from: joinPath(base, path), withTags: pattern.needsTags,
-        withDate: pattern.needsModificationDate
+        pattern.kind, from: joinPath(base, path), includingTags: pattern.needsTags,
+        includingModificationDate: pattern.needsModificationDate
     )
     .mapError(SkipReason.unreadable)
     .flatMap { file in

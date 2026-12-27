@@ -1,10 +1,33 @@
 import Benchmark
 import BenchmarkSupport
+import Foundation
 import ImageTags
 
-// `ImageTags.read` on a sample of each format, and on a photo with 20 MB of pixels, which must
-// cost what its headers alone cost. The files are in the disk cache after warmup. "(baseline)"
-// is the hand-written floor: opening a file and reading its first 64 bytes.
+// These benchmarks measure `ImageTags.read` with a sample of each format.
+//
+// One photo has 20 MB of pixels. It must not take longer than a small photo, because the reader
+// needs only the headers. The PNG files with many chunks and the HEIC files with many items show
+// how long the step to the next part of a file takes.
+//
+// The files are in the disk cache after the warmup. A name with "(baseline)" is the minimum: it
+// opens a file and reads the first 64 bytes.
+
+/// Registers a benchmark that reads one file. The setup of the benchmark makes the file.
+func readFile(
+    _ name: String, _ tags: [String: String], extension: String,
+    scaling: BenchmarkScalingFactor = .kilo, _ contents: @escaping @Sendable () -> Data
+) {
+    let path = MediaFixture.temporaryPath("image.\(`extension`)")
+    Benchmark(name, configuration: .files(tags, scaling: scaling)) { benchmark in
+        for _ in benchmark.scaledIterations {
+            blackHole(ImageTags.read(from: path))
+        }
+    } setup: {
+        try MediaFixture.write(contents(), to: path)
+    } teardown: {
+        MediaFixture.remove(path)
+    }
+}
 
 let benchmarks: @Sendable () -> Void = {
     let samples = [
@@ -42,5 +65,14 @@ let benchmarks: @Sendable () -> Void = {
         try MediaFixture.write(MediaFixture.largePhoto(), to: large)
     } teardown: {
         MediaFixture.remove(large)
+    }
+
+    for (count, scaling) in [(16, BenchmarkScalingFactor.kilo), (1024, .one)] {
+        readFile("ImageTags.read chunks", ["n": "\(count)"], extension: "png", scaling: scaling) {
+            MediaFixture.png(pixelChunks: count)
+        }
+        readFile("ImageTags.read items", ["n": "\(count)"], extension: "heic", scaling: scaling) {
+            MediaFixture.heic(otherItems: count)
+        }
     }
 }

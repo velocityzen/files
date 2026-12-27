@@ -1,45 +1,72 @@
 import Foundation
 
-/// Manages file ignore patterns similar to .gitignore
+/// The rules that say which files and directories to ignore.
+///
+/// The rules use the same syntax as a `.gitignore` file:
+///
+/// - `*.log` ignores all files with this extension.
+/// - `/build` ignores the item only at the top level.
+/// - `cache/` ignores only directories.
+/// - `logs/**/debug` ignores the item at any level in `logs`.
+/// - `!keep.log` includes a file that a previous rule ignores.
+/// - A line that starts with `#` is a comment.
+///
+/// ```swift
+/// let ignore = Ignore(patterns: ["*.log", "!keep.log"])
+/// ignore.shouldIgnore("build/debug.log")  // true
+/// ignore.shouldIgnore("keep.log")  // false
+/// ```
 public struct Ignore: Sendable {
     private let patterns: [Pattern]
-    /// Patterns no negation can undo, see `init(patterns:)`
+    /// The rules that a negation cannot change. See ``init(patterns:)``.
     private let alwaysIgnored: [Pattern]
 
-    /// Paths of .filesignore files that were successfully loaded
+    /// The paths of the `.filesignore` files that were read.
     public var loadedFiles: [String] = []
 
-    /// The .filesignore files that are there, but that nobody can read. Their patterns keep files
-    /// from a mirror, so a run without them could delete those files.
+    /// The errors for `.filesignore` files that exist but cannot be read.
+    ///
+    /// Do not sync without the rules of such a file. The rules can protect files that a sync with
+    /// deletions deletes. Use ``validated`` to stop in this case.
     public var errors: [SettingError] = []
 
-    /// This, or the errors if a file can't be read
-    public var complete: Result<Ignore, SettingErrors> {
+    /// These rules, or the errors if a `.filesignore` file cannot be read.
+    public var validated: Result<Ignore, SettingErrors> {
         errors.isEmpty ? .success(self) : .failure(SettingErrors(errors))
     }
 
-    /// Whether any ignore patterns were loaded from files
+    /// A Boolean value that indicates whether at least one `.filesignore` file was read.
     public var hasLoadedFiles: Bool { !loadedFiles.isEmpty }
 
+    /// One rule, which is one line of a `.filesignore` file.
     private struct Pattern: Sendable {
+        /// The line, as the user wrote it.
         let original: String
+        /// A Boolean value that indicates whether the rule includes files again.
         let isNegation: Bool
+        /// A Boolean value that indicates whether the rule applies only to directories.
         let isDirectoryOnly: Bool
-        /// Whether letters match in either case, see `init(patterns:)`
+        /// A Boolean value that indicates whether the letter case does not matter.
         let ignoresCase: Bool
         let regex: NSRegularExpression
-        /// UTF-8 of plain text every path the pattern matches contains, see `translate(_:)`,
-        /// lowercased when the pattern ignores case
+        /// The UTF-8 bytes of a text that each matching path contains.
+        ///
+        /// The text is lowercase if the rule ignores the letter case. See ``translate(_:)``.
         let requiredText: [UInt8]
 
-        /// Reads a pattern line as Unicode scalars, the units a file name is made of. Every
-        /// syntax character is one ASCII scalar, so a backslash escapes the next scalar even
-        /// when that one, such as a combining accent, joins it into one `Character`.
+        /// Parses one line. The result is `nil` for an empty line or a comment.
+        ///
+        /// This reads Unicode scalars, not characters. A backslash must escape the next scalar also
+        /// if both combine to one `Character`, for example if the next scalar is an accent.
+        ///
+        /// - Parameters:
+        ///   - line: The text of the line.
+        ///   - ignoringCase: Pass `true` to ignore the letter case of paths.
         init?(line: String, ignoringCase: Bool = false) {
             var scalars = Array(line.unicodeScalars)[...]
 
-            // Whitespace at the start goes. At the end it goes unless a backslash escapes
-            // it, as in .gitignore, so `name\ ` matches a name that ends in a space.
+            // Remove white space at both ends, but keep a space at the end if a backslash escapes
+            // it. `name\ ` matches a name that ends with a space, as in a .gitignore file.
             while let first = scalars.first, Self.isBlank(first) {
                 scalars.removeFirst()
             }
@@ -47,18 +74,18 @@ public struct Ignore: Sendable {
                 scalars.removeLast()
             }
 
-            // Skip empty lines and comments
+            // Ignore empty lines and comments
             guard let first = scalars.first, first != "#" else {
                 return nil
             }
 
-            // Check for negation
+            // A rule that starts with `!` includes files again
             let isNegation = first == "!"
             if isNegation {
                 scalars.removeFirst()
             }
 
-            // Check if pattern is directory-only
+            // A rule that ends with `/` applies only to directories
             let isDirectoryOnly = scalars.last == "/"
             if isDirectoryOnly {
                 scalars.removeLast()
@@ -69,9 +96,8 @@ public struct Ignore: Sendable {
             self.isDirectoryOnly = isDirectoryOnly
             self.ignoresCase = ignoringCase
 
-            // Convert glob pattern to regex
             let (regexPattern, requiredText) = Self.translate(Array(scalars))
-            // A file name can hold line breaks: `.` must match them too
+            // A file name can contain line breaks, so `.` must match them too
             var options: NSRegularExpression.Options = [.dotMatchesLineSeparators]
             if ignoringCase {
                 options.insert(.caseInsensitive)
@@ -91,13 +117,17 @@ public struct Ignore: Sendable {
             CharacterSet.whitespaces.contains(scalar)
         }
 
-        /// Whether the scalar after `scalars` is escaped: an odd number of backslashes end them
+        /// Returns `true` if a backslash escapes the scalar that follows these scalars.
+        ///
+        /// This is the case if the number of backslashes at the end is odd.
         private static func isEscaped(_ scalars: ArraySlice<Unicode.Scalar>) -> Bool {
             scalars.reversed().prefix { $0 == "\\" }.count % 2 == 1
         }
 
-        /// Converts a glob pattern to a regular expression pattern, and finds the longest run
-        /// of plain text between its wildcards, which every path the pattern matches contains
+        /// Converts a rule to a regular expression.
+        ///
+        /// - Returns: The regular expression, and the longest text between two wildcards of the
+        ///   rule. Each path that matches the rule contains this text.
         private static func translate(_ glob: [Unicode.Scalar]) -> (
             regex: String, requiredText: String
         ) {
@@ -105,7 +135,7 @@ public struct Ignore: Sendable {
             var runs = [""]
             var i = 0
 
-            // A literal scalar, as the regular expression matches it
+            // Adds a scalar that has no special meaning in the rule
             func appendLiteral(_ scalar: Unicode.Scalar) {
                 if scalar.isASCII
                     && (scalar.properties.isAlphabetic || ("0"..."9").contains(scalar))
@@ -118,7 +148,7 @@ public struct Ignore: Sendable {
                 runs[runs.count - 1].unicodeScalars.append(scalar)
             }
 
-            // If pattern starts with /, it's relative to root
+            // A rule that starts with `/` applies only at the top level
             let isRooted = glob.first == "/"
             if isRooted {
                 i = 1
@@ -129,23 +159,21 @@ public struct Ignore: Sendable {
                 switch glob[i] {
                     case "*":
                         runs.append("")
-                        // Check for ** (matches any number of directories)
                         if i + 1 < glob.count && glob[i + 1] == "*" {
-                            // ** followed by / or at the end
                             if i + 2 < glob.count && glob[i + 2] == "/" {
-                                // **/ matches zero or more directories
+                                // `**/` matches any number of directories, also none
                                 pattern += "(.*/|)"
                                 i += 2
                             } else if i + 2 >= glob.count {
-                                // ** at the end matches everything
+                                // `**` at the end matches everything
                                 pattern += ".*"
                                 i += 1
                             } else {
-                                // ** not followed by /, treat as *
+                                // `**` before other text has the same meaning as `*`
                                 pattern += "[^/]*"
                             }
                         } else {
-                            // Single * matches anything except /
+                            // `*` matches any text without a slash
                             pattern += "[^/]*"
                         }
 
@@ -154,7 +182,7 @@ public struct Ignore: Sendable {
                         runs.append("")
 
                     case "\\":
-                        // Escape character; a trailing one escapes nothing
+                        // A backslash escapes the next scalar. At the end it has no effect.
                         guard i + 1 < glob.count else {
                             break
                         }
@@ -168,28 +196,27 @@ public struct Ignore: Sendable {
                 i += 1
             }
 
-            // If pattern doesn't start with ^, it can match anywhere in the path
+            // Any other rule can match at each level of the path
             if !isRooted {
                 pattern = "(^|/)" + pattern
             }
 
-            // Pattern can match at the end or before a /. `\z` rather than `$`, which also
-            // matches before a line break that ends the path.
+            // A match must end at a `/` or at the end of the path. This uses `\z`, because `$` also
+            // matches before a line break at the end.
             pattern += "(\\z|/)"
 
             return (pattern, runs.max { $0.utf8.count < $1.utf8.count } ?? "")
         }
 
+        /// Returns `true` if the rule applies to a path.
         func matches(_ path: String, isDirectory: Bool) -> Bool {
-            // If pattern is directory-only and path is not a directory, skip
             if isDirectoryOnly && !isDirectory {
                 return false
             }
 
-            // Most paths lack the pattern's plain text, which is far cheaper to look for than
-            // running the regular expression. Both compare code points exactly, or ASCII
-            // letters in either case. Outside ASCII, case folding can turn other letters
-            // into these, so only the regular expression decides.
+            // Most paths do not contain the required text. To search for it is much faster than to
+            // run the regular expression. If the rule ignores the letter case, this search works
+            // only for ASCII. For a path with other letters, the regular expression decides.
             if !requiredText.isEmpty,
                 path.utf8.withContiguousStorageIfAvailable({ buffer in
                     ignoresCase
@@ -206,17 +233,21 @@ public struct Ignore: Sendable {
         }
     }
 
-    /// Creates an Ignore instance that ignores nothing
+    /// Creates rules that ignore nothing.
     public init() {
         self.patterns = []
         self.alwaysIgnored = []
     }
 
-    /// Creates an Ignore instance from an array of pattern strings. It also ignores
-    /// `.files`, `.filesignore` and the temporary files an interrupted copy can leave, in any
-    /// case, and no negation such as `!.files` includes them again: a source folder can't
-    /// sync its own settings into the destination, where the next run trusts them. On a
-    /// case-insensitive volume the next run reads `.Files` as `.files`, so case can't matter.
+    /// Creates rules from the lines of a `.filesignore` file.
+    ///
+    /// If several rules apply to a path, the last one decides.
+    ///
+    /// These rules also ignore `.files`, `.filesignore` and the temporary files of an interrupted
+    /// copy, in any letter case. A rule such as `!.files` does not change this. Without this
+    /// protection, a source can change the settings of the next sync.
+    ///
+    /// - Parameter patterns: The rules. Empty lines and comments have no effect.
     public init(patterns: [String]) {
         self.patterns = patterns.compactMap { Pattern(line: $0) }
         self.alwaysIgnored = [
@@ -224,7 +255,17 @@ public struct Ignore: Sendable {
         ].compactMap { Pattern(line: $0, ignoringCase: true) }
     }
 
-    /// Loads ignore patterns from .filesignore files from home directory and left and right directories
+    /// Loads the rules from the `.filesignore` files of the user and of two directories.
+    ///
+    /// The rules of the home directory come first, then those of the left directory, and then those
+    /// of the right directory. The last rule that applies to a path decides. A file that does not
+    /// exist is not an error. A file that cannot be read is in ``errors``.
+    ///
+    /// - Parameters:
+    ///   - leftPath: The path of the left directory.
+    ///   - rightPath: The path of the right directory.
+    ///   - home: The home directory of the user.
+    /// - Returns: The rules of all files.
     public static func load(
         leftPath: String, rightPath: String, home: URL = .homeDirectory
     ) async -> Ignore {
@@ -244,7 +285,7 @@ public struct Ignore: Sendable {
                 .path(percentEncoded: false)
         )
 
-        // Load all files in parallel
+        // Read all files at the same time
         let texts = await withTaskGroup(of: (Int, Result<String?, SettingError>).self) { group in
             for (index, path) in filePaths.enumerated() {
                 group.addTask { (index, await settingsText(at: path)) }
@@ -271,11 +312,16 @@ public struct Ignore: Sendable {
         return ignore
     }
 
+    /// Returns the lowercase form of an ASCII letter, or the same byte if it is not one.
     fileprivate static func asciiLowercased(_ byte: UInt8) -> UInt8 {
         (0x41...0x5A).contains(byte) ? byte | 0x20 : byte
     }
 
-    /// Checks if a file should be ignored
+    /// Returns a Boolean value that indicates whether to ignore an item.
+    ///
+    /// - Parameters:
+    ///   - relativePath: The path of the item, relative to the compared directory.
+    ///   - isDirectory: Pass `true` if the item is a directory.
     public func shouldIgnore(_ relativePath: String, isDirectory: Bool = false) -> Bool {
         if alwaysIgnored.contains(where: { $0.matches(relativePath, isDirectory: isDirectory) }) {
             return true
@@ -294,7 +340,7 @@ public struct Ignore: Sendable {
 }
 
 extension UnsafeBufferPointer<UInt8> {
-    /// Whether `bytes` appear in the buffer one after another
+    /// Returns `true` if the buffer contains these bytes one after another.
     fileprivate func contains(bytes: [UInt8]) -> Bool {
         guard let first = bytes.first, bytes.count <= count else {
             return false
@@ -304,8 +350,9 @@ extension UnsafeBufferPointer<UInt8> {
         }
     }
 
-    /// Whether `bytes`, lowercase, appear in the buffer one after another, with its ASCII
-    /// letters in either case
+    /// Returns `true` if the buffer contains these bytes one after another, in any letter case.
+    ///
+    /// - Parameter bytes: The bytes to find. Their ASCII letters must be lowercase.
     fileprivate func containsIgnoringASCIICase(bytes: [UInt8]) -> Bool {
         guard bytes.count <= count else {
             return false

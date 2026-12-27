@@ -2,15 +2,23 @@ import FP
 import Foundation
 import MediaBytes
 
-/// An element of EBML, the format that Matroska and WebM files are written in: a number that
-/// says what it is, its length, and its content, which can be other elements
+/// One element of an EBML file.
+///
+/// EBML is the binary format on which Matroska and WebM files are based. An element has an
+/// identifier, a length and a content. The content can be a value or a list of other elements.
 struct EBMLElement {
+    /// The number that says what the element is. See ``Matroska/Identifier``.
     let identifier: UInt32
+    /// The bytes of the element, without its header.
     let content: ByteSection
 }
 
 extension ByteSection {
-    /// The elements one after another, up to the first for which `isLast` is true, or to the end
+    /// Lists the elements that follow one another in this section.
+    ///
+    /// This reads only the headers of the elements.
+    ///
+    /// - Parameter isLast: Returns `true` for the last element to list. The default lists all.
     func elements(
         until isLast: (EBMLElement) -> Bool = { _ in false }
     ) -> Result<[EBMLElement], MediaTagsError> {
@@ -19,7 +27,9 @@ extension ByteSection {
         }
     }
 
-    /// The element at `offset`, and where the next one starts, which is always further on
+    /// Reads the header of the element at `offset`.
+    ///
+    /// - Returns: The element and the offset of the next one, which is always larger than `offset`.
     func element(at offset: Int) -> Result<(value: EBMLElement, next: Int), MediaTagsError> {
         read(at: offset, upTo: EBMLHeader.longest)
             .flatMap { .fromOptional(EBMLHeader($0), error: .damaged) }
@@ -32,6 +42,10 @@ extension ByteSection {
             }
     }
 
+    /// Returns the content of an element.
+    ///
+    /// Some elements can have an unknown length, or a length that is too large. Their content
+    /// continues to the end of this section.
     private func content(
         of header: EBMLHeader, from start: Int
     ) -> Result<ByteSection, MediaTagsError> {
@@ -44,39 +58,46 @@ extension ByteSection {
     }
 }
 
-/// What comes before the content of an element
+/// The header of an element, which is its identifier and the length of its content.
 private struct EBMLHeader {
-    /// Four bytes for what the element is, and eight for its length
+    /// The maximum length of a header: four bytes for the identifier and eight for the length.
     static let longest = 12
 
     let identifier: UInt32
-    /// Nil if the program that wrote the file did not know it
+    /// The size of the content in bytes, or `nil` if the file says that it is not known.
     let contentSize: Int?
+    /// The length of the header itself, in bytes.
     let length: Int
 
+    /// Decodes a header. The result is `nil` if the bytes are not a valid header.
     init?(_ bytes: Data) {
         guard let identifier = bytes.ebmlNumber(at: 0), identifier.width <= 4,
             let size = bytes.ebmlNumber(at: identifier.width)
         else {
             return nil
         }
-        // What an element is includes the bit that says how wide the number is, and a length
-        // does not. A length with every other bit set is not known.
+        // The highest bit that is set says how wide a number is. This bit is part of an
+        // identifier, but not of a length. If all other bits of a length are set, the length is
+        // not known.
         let widthBit = UInt64(1) << (7 * size.width)
         self.identifier = UInt32(truncatingIfNeeded: identifier.value)
         self.contentSize = size.value == widthBit * 2 - 1 ? nil : Int(size.value - widthBit)
         self.length = identifier.width + size.width
     }
 
-    /// Whether the element can go on to the end of what it is in. A program starts these two
-    /// before it knows how long they get, and one that is stopped never writes it.
+    /// A Boolean value that indicates whether the element can continue to the end of its parent.
+    ///
+    /// A program starts a segment or a cluster before it knows the length. If the program is
+    /// interrupted, it never writes the correct length.
     var canBeOpen: Bool {
         [Matroska.Identifier.segment, Matroska.Identifier.cluster].contains(identifier)
     }
 }
 
 extension Data {
-    /// A number of one to eight bytes. The place of the first bit that is set says how many.
+    /// Reads a number of variable width, from one to eight bytes.
+    ///
+    /// The position of the highest bit that is set gives the width. The value includes this bit.
     fileprivate func ebmlNumber(at offset: Int) -> (value: UInt64, width: Int)? {
         bytes(at: offset, count: 1)?.first
             .map { $0.leadingZeroBitCount + 1 }

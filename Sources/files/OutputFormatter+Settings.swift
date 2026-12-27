@@ -3,8 +3,10 @@ import FilesKit
 import Foundation
 
 extension OutputFormatter {
-    /// Without line ends, and without the characters that give orders to a terminal, for text
-    /// that comes from a file
+    /// Makes text from a file safe to print.
+    ///
+    /// This replaces line breaks and control characters with spaces, because a control character
+    /// can change the state of a terminal.
     static func printable(_ text: String) -> String {
         String(
             String.UnicodeScalarView(
@@ -14,7 +16,7 @@ extension OutputFormatter {
                 }))
     }
 
-    /// The pattern, and a mark under the character where it is wrong
+    /// Returns a line with the pattern, and a line with a mark under the character with the error.
     static func excerpt(of pattern: String, at error: PathPatternError) -> [String] {
         guard !pattern.isEmpty else {
             return []
@@ -23,7 +25,7 @@ extension OutputFormatter {
         return [printable(pattern), String(repeating: " ", count: columns(before)) + "^"]
     }
 
-    /// What is wrong, and the pattern below it if it is in one
+    /// Returns the lines that describe an error. For an error in a pattern, they show the pattern.
     static func lines(_ error: SettingError, _ description: String) -> [String] {
         let excerpt =
             if case .invalidPattern(_, let problem) = error.problem {
@@ -36,8 +38,10 @@ extension OutputFormatter {
 }
 
 extension Result where Failure == SettingErrors {
-    /// The value, or else all errors printed and the exit code for them: 2 in every command,
-    /// before any file is touched
+    /// Returns the value, or prints all errors and stops the command.
+    ///
+    /// - Throws: The exit code 2. Every command uses it for settings that are not valid. No file
+    ///   changes before this point.
     func orExit() throws -> Success {
         switch self {
             case .success(let value): return value

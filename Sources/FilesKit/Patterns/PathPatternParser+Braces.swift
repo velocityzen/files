@@ -1,5 +1,9 @@
 extension PathPatternParser {
-    /// `{album}`, `{album_artist|artist}`, `{album|"Singles"}` or `{disc:gt(1)-}`
+    /// Parses one pair of braces.
+    ///
+    /// The braces contain one or more tags with `|` between them, and a text in quotes can come
+    /// last. Examples are `{album}`, `{album_artist|artist}`, `{album|"Singles"}` and
+    /// `{disc:gt(1)-}`.
     mutating func braces() -> Result<Part, PathPatternError> {
         let start = index
         var tags: [FilteredTag] = []
@@ -27,17 +31,19 @@ extension PathPatternParser {
         switch next {
             case "}":
                 index += 1
-                // Text alone needs no braces, so a tag was forgotten
+                // A text needs no braces, so the user probably forgot the tag
                 return tags.isEmpty
                     ? failure(.missingTag, at: start) : .success(.tags(tags, fallback: fallback))
             case nil: return failure(.unclosedBrace, at: start)
             case "/": return failure(.slashInBraces, at: index)
-            // A tag's name ends at a character of the language, so this is after a quote
+            // A tag always ends at a character of the syntax, so this comes after a quote
             default: return failure(.textNotLast, at: index)
         }
     }
 
-    /// A tag's name, and the filters after it
+    /// Parses the name of a tag and the filters after it.
+    ///
+    /// - Parameter brace: The index of the opening brace, for an error message.
     private mutating func tag(openedAt brace: Int) -> Result<FilteredTag, PathPatternError> {
         let start = index
         while let character = next, !["|", "}", "{", "/", "\"", ":"].contains(character) {
@@ -54,7 +60,10 @@ extension PathPatternParser {
         return next == ":" ? filters(of: tag, openedAt: brace) : .success(FilteredTag(tag: tag))
     }
 
-    /// A text in quotes. A `/` makes no folder there, but a tag can have one: `AC/DC`.
+    /// Parses a text in quotes.
+    ///
+    /// - Parameter allowsSlash: Pass `true` for a text to look for in a tag, such as `AC/DC`. A
+    ///   text that becomes part of a name cannot contain a slash.
     mutating func quoted(allowsSlash: Bool = false) -> Result<String, PathPatternError> {
         let start = index
         index += 1

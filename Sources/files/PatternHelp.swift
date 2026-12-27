@@ -1,8 +1,11 @@
 import FilesKit
 
-/// The parts of a pattern and the settings of a `.files`, for the help of the commands. The
-/// names come from the lists that the readers use, so the help can't miss one.
+/// The help text about patterns and settings.
+///
+/// The names of the tags and the settings come from ``PathTag`` and ``ConfigKey``, so the help
+/// always contains all of them.
 enum PatternHelp {
+    /// The section about patterns.
     static let patterns =
         """
         PATTERNS
@@ -33,26 +36,30 @@ enum PatternHelp {
           of a file, and with --pattern the path that it gets.
         """
 
+    /// The section about the settings of a `.files` file.
     static let settings =
         """
         SETTINGS
-        \(ConfigKey.allCases.map { line($0.rawValue, $0.allowed) }.joined(separator: "\n"))
+        \(ConfigKey.allCases.map { line($0.rawValue, $0.valueDescription) }.joined(separator: "\n"))
         """
 
+    /// The lines with the tags of each kind of media.
     private static let tags =
         (MediaKind.allCases.map { kind in
-            let own = PathTag.tags(of: kind).filter { !PathTag.ofEveryFile.contains($0) }
+            let own = PathTag.tags(of: kind).filter { !PathTag.commonTags.contains($0) }
             return line("\(kind.rawValue.capitalized) tags", list(own))
-        } + [line("Tags of all files", list(PathTag.ofEveryFile))])
+        } + [line("Tags of all files", list(PathTag.commonTags))])
         .joined(separator: "\n")
 
+    /// The column at which the descriptions start.
     private static let indent = 21
 
+    /// Returns a line with a name and its description.
     private static func line(_ name: String, _ text: String) -> String {
         "  " + name.padding(toLength: indent - 2, withPad: " ", startingAt: 0) + text
     }
 
-    /// The names with commas, in lines that fit in a terminal of 80 columns
+    /// Joins names with commas, in lines that fit in a terminal with 80 columns.
     private static func list(_ tags: [PathTag]) -> String {
         tags.map(\.rawValue).reduce(into: [""]) { lines, name in
             let line = lines.removeLast()

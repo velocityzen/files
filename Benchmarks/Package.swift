@@ -2,8 +2,8 @@
 
 import PackageDescription
 
-// A separate package so FilesKit never depends on the benchmark package: run
-// `swift package benchmark` from this directory.
+// This is a separate package, so that FilesKit does not depend on the benchmark package. To run the
+// benchmarks, use `swift package benchmark` in this directory.
 let package = Package(
     name: "files-benchmarks",
     platforms: [.macOS(.v27)],
@@ -25,8 +25,8 @@ let package = Package(
     ]
 )
 
-// Each suite is its own executable under Benchmarks/, which is where the benchmark plugin
-// discovers them, and depends on the product it measures.
+// Each suite is a separate program in Benchmarks/, because the benchmark plugin looks for them
+// there. It depends on the product that it measures.
 let suites = [
     ("DirectoryBenchmarks", "FilesKit"),
     ("CueBenchmarks", "FilesKit"),

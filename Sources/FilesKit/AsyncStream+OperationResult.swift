@@ -1,5 +1,5 @@
 extension AsyncStream where Element == OperationResult {
-    /// Creates a stream that yields a single failure result and finishes
+    /// Creates a stream that reports one failed operation and then ends.
     static func fastFail(on operation: FileOperation, with error: Error)
         -> AsyncStream<OperationResult>
     {
@@ -9,10 +9,11 @@ extension AsyncStream where Element == OperationResult {
         }
     }
 
+    /// Creates a stream that reports each operation as successful, for a preview without changes.
     static func flush(operations: [FileOperation]) -> AsyncStream<OperationResult> {
         return AsyncStream<OperationResult> { continuation in
             for operation in operations {
-                // No bytes transferred in dry-run
+                // A preview copies no bytes
                 continuation.success(operation: operation, bytesTransferred: 0)
             }
             continuation.finish()
@@ -20,14 +21,13 @@ extension AsyncStream where Element == OperationResult {
     }
 }
 
-/// Extension to add convenience methods for Result-based continuations
 extension AsyncStream.Continuation where Element == OperationResult {
-    /// Yields a success result with the given operation and bytes transferred
+    /// Reports an operation that succeeded, with the number of bytes that it copied.
     func success(operation: FileOperation, bytesTransferred: Int64) {
         yield(.success(OperationSuccess(operation: operation, bytesTransferred: bytesTransferred)))
     }
 
-    /// Yields a failure result with the given operation and error
+    /// Reports an operation that failed, with its error.
     func failure(operation: FileOperation, error: Error) {
         yield(.failure(OperationError(operation: operation, error: error)))
     }

@@ -3,6 +3,10 @@ import FilesKit
 import Foundation
 
 extension Files {
+    /// Compares two directories.
+    ///
+    /// The exit code is 0 if the directories are the same, 1 if they are different, and 2 if an
+    /// error occurs.
     struct CompareCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "compare",
@@ -91,7 +95,7 @@ extension Files {
                 ? Config()
                 : await Config.load(leftPath: leftPath, rightPath: rightPath)
 
-            // CLI flags take precedence over .files, then built-in defaults
+            // An option replaces the setting in .files, and a setting replaces the default
             let recursive = recursive ?? config.recursive ?? true
             let verbose = verbose ?? config.verbose ?? false
             let format =
@@ -105,7 +109,7 @@ extension Files {
             let ignore =
                 noIgnore
                 ? Ignore(patterns: [])
-                : try await Ignore.load(leftPath: leftPath, rightPath: rightPath).complete.orExit()
+                : try await Ignore.load(leftPath: leftPath, rightPath: rightPath).validated.orExit()
 
             OutputFormatter.printConfig(config, ignore: ignore, verbose: verbose)
             let patterns = try patternOptions.patterns(config).orExit()

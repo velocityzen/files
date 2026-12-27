@@ -3,13 +3,22 @@ import ImageTags
 import MusicTags
 import VideoTags
 
-/// The tags of a file of any kind
+/// The tags of a media file of any kind.
 public enum MediaTags: Sendable, Equatable {
+    /// The tags of an image file.
     case image(ImageTags)
+    /// The tags of a music file.
     case music(MusicTags)
+    /// The tags of a video file.
     case video(VideoTags)
 
-    /// Reads the tags of the file at `path`
+    /// Reads the tags of a media file.
+    ///
+    /// - Parameters:
+    ///   - kind: The kind of the file. Use ``MediaKind/init(fileName:)`` to find it.
+    ///   - path: The path of the file.
+    /// - Returns: The tags, or an error if the file cannot be read, is damaged, or is not in a
+    ///   supported format.
     public static func read(_ kind: MediaKind, from path: String) -> Result<
         MediaTags, MediaTagsError
     > {
@@ -20,7 +29,7 @@ public enum MediaTags: Sendable, Equatable {
         }
     }
 
-    /// The tags of a file that has none
+    /// Returns tags without values.
     static func none(of kind: MediaKind) -> MediaTags {
         switch kind {
             case .image: .image(ImageTags())
@@ -30,27 +39,40 @@ public enum MediaTags: Sendable, Equatable {
     }
 }
 
-/// Everything about a file that a pattern can put in its new path
+/// A media file with all the information that a ``PathPattern`` can use.
+///
+/// Use ``read(_:from:includingTags:includingModificationDate:)`` to get this information from a
+/// file.
 public struct MediaFile: Sendable, Equatable {
-    /// With its extension, without its folder
+    /// The name of the file with its extension, but without its folder.
     public let name: String
-    public let modified: Date?
+    /// The date at which the file was last changed, or `nil` if it is not known.
+    public let modificationDate: Date?
+    /// The tags of the file.
     public let tags: MediaTags
-    /// Where the file is, which says what other files it belongs with
+    /// The path of the file. It helps to find the other files of the same album.
     let path: String
-    /// Those of the file alone, until `countedTogether` looks at the others too
+    /// The largest numbers of the album or show. Before `countedTogether()`, these are the numbers
+    /// of this file only.
     var biggest: BiggestNumbers
 
-    /// - Parameter path: Where the file is, if other files are in the same run
-    public init(name: String, modified: Date?, tags: MediaTags, path: String? = nil) {
+    /// Creates a media file from known values.
+    ///
+    /// - Parameters:
+    ///   - name: The name of the file with its extension.
+    ///   - modificationDate: The date at which the file was last changed.
+    ///   - tags: The tags of the file.
+    ///   - path: The path of the file. ``Swift/Array/countedTogether()`` uses it to find files
+    ///     that belong together. The default is the name of the file.
+    public init(name: String, modificationDate: Date?, tags: MediaTags, path: String? = nil) {
         self.name = name
-        self.modified = modified
+        self.modificationDate = modificationDate
         self.tags = tags
         self.path = path ?? name
         self.biggest = BiggestNumbers(tags)
     }
 
-    /// What the file has for a tag, or nil if it has no value for it
+    /// Returns the value of a tag, or `nil` if the file has none.
     func value(_ tag: PathTag) -> TagValue? {
         switch tag {
             case .file: .text(String(FileName.split(name).stem))
@@ -68,10 +90,10 @@ public struct MediaFile: Sendable, Equatable {
 
     private static func value(_ tag: PathTag, of image: ImageTags) -> TagValue? {
         switch tag {
-            case .make: image.make.map(TagValue.text)
-            case .camera: image.camera.map(TagValue.text)
+            case .make: image.cameraMake.map(TagValue.text)
+            case .camera: image.cameraModel.map(TagValue.text)
             case .lens: image.lens.map(TagValue.text)
-            default: image.captured.flatMap { part(tag, of: $0) }
+            default: image.captureDate.flatMap { part(tag, of: $0) }
         }
     }
 
@@ -100,12 +122,13 @@ public struct MediaFile: Sendable, Equatable {
             case .show: video.show.map(TagValue.text)
             case .season: video.season.map { .number($0, biggest: biggest.season) }
             case .episode: video.episode.map { .number($0, biggest: biggest.episode) }
-            case .make: video.make.map(TagValue.text)
-            case .camera: video.camera.map(TagValue.text)
-            default: video.captured.flatMap { part(tag, of: $0) }
+            case .make: video.cameraMake.map(TagValue.text)
+            case .camera: video.cameraModel.map(TagValue.text)
+            default: video.captureDate.flatMap { part(tag, of: $0) }
         }
     }
 
+    /// Returns one part of a date, or `nil` if the tag is not a part of a date.
     private static func part(_ tag: PathTag, of date: CaptureDate) -> TagValue? {
         switch tag {
             case .year: .number(date.year, digits: 4)
@@ -118,11 +141,13 @@ public struct MediaFile: Sendable, Equatable {
         }
     }
 
-    /// The day the file was last changed, in UTC. In local time, a file could get another path
-    /// after the computer moved to another time zone.
+    /// The day on which the file was last changed, in UTC.
+    ///
+    /// With the local time zone, a file can get a different path if the computer moves to another
+    /// time zone.
     private var modifiedDay: (year: Int, month: Int, day: Int)? {
-        modified.flatMap { modified in
-            let parts = Self.utc.dateComponents([.year, .month, .day], from: modified)
+        modificationDate.flatMap { date in
+            let parts = Self.utc.dateComponents([.year, .month, .day], from: date)
             guard let year = parts.year, let month = parts.month, let day = parts.day else {
                 return nil
             }

@@ -1,7 +1,9 @@
 import Benchmark
 
-/// Metrics recorded by every FilesKit benchmark: time, instructions, heap traffic and ARC
-/// traffic. Every value is reported per call of the API under test.
+/// The metrics of all benchmarks: time, instructions, memory, and the retains and releases of
+/// objects.
+///
+/// Each value is for one call of the measured function.
 public let filesMetrics: [BenchmarkMetric] = [
     .wallClock,
     .cpuTotal,
@@ -15,9 +17,10 @@ public let filesMetrics: [BenchmarkMetric] = [
     .releaseCount,
 ]
 
-/// The metrics `baseline check` fails on. Allocation and ARC counts barely move between runs
-/// of the same code, while times swing with the machine's load and the disk cache, so times
-/// are reported but never fail a check.
+/// The metrics that can cause `baseline check` to fail.
+///
+/// These counts are almost the same in each run of the same code. Times are not in this list,
+/// because they depend on the load of the computer and on the disk cache.
 public let checkedMetrics: [BenchmarkMetric] = [
     .mallocCountTotal,
     .objectAllocCount,
@@ -25,13 +28,17 @@ public let checkedMetrics: [BenchmarkMetric] = [
     .releaseCount,
 ]
 
-/// How far, in percent, a checked metric's median may move before `baseline check` reports it
+/// The maximum change in the median of a checked metric, in percent.
+///
+/// `baseline check` reports a larger change.
 public let checkedTolerance = 5.0
 
-/// The metrics that can depend on the random seed that Swift hashes with, which is another one in
-/// each process
+/// The metrics that can depend on the random seed of the hashes in Swift.
+///
+/// The seed is different in each process.
 private let seededMetrics: [BenchmarkMetric] = [.retainCount, .releaseCount]
 
+/// Returns the maximum change for each metric. Metrics that are not checked have none.
 func filesThresholds(tolerance: Double, arcTolerance: Double)
     -> [BenchmarkMetric: BenchmarkThresholds]
 {
@@ -48,15 +55,17 @@ func filesThresholds(tolerance: Double, arcTolerance: Double)
 }
 
 extension Benchmark.Configuration {
-    /// The configuration every FilesKit benchmark uses.
+    /// Returns the configuration for a benchmark.
     ///
-    /// Each sample runs `scaling` calls in a `benchmark.scaledIterations` loop, and the scaled
-    /// metrics are divided back to a single call. Use `.kilo` for calls in the micro- or
-    /// nanosecond range, so timer and sampling overhead stays out of the numbers, and `.one`
-    /// for calls that already take a millisecond or so, which is most calls that touch disk.
-    ///
-    /// Give an `arcTolerance` only to a benchmark whose retain and release counts move by more
-    /// than `checkedTolerance` between runs of the same code.
+    /// - Parameters:
+    ///   - tags: The tags of the benchmark.
+    ///   - scaling: The number of calls in one sample. The benchmark must run them in a loop over
+    ///     `benchmark.scaledIterations`. Use `.kilo` for calls that take microseconds or less, so
+    ///     that the measurement itself has little effect. Use `.one` for calls that take about a
+    ///     millisecond or more, such as most calls that read the disk.
+    ///   - tolerance: The maximum change of the allocation counts, in percent.
+    ///   - arcTolerance: The maximum change of the retain and release counts, in percent. Change it
+    ///     only if these counts are different in each run of the same code.
     public static func files(
         _ tags: [String: String] = [:],
         scaling: BenchmarkScalingFactor = .one,

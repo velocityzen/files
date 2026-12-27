@@ -2,8 +2,11 @@ import FP
 import Foundation
 import MediaBytes
 
-/// The comments of FLAC, Ogg Vorbis and Opus: lines such as `ARTIST=Name`
+/// Reads Vorbis comments, the tags of FLAC, Ogg Vorbis and Opus files.
+///
+/// Each comment is a text such as `ARTIST=Name`.
 enum VorbisComments {
+    /// The names of the comments. Programs use different names for the same value.
     static let names = TagNames(
         title: ["TITLE"], artist: ["ARTIST"], album: ["ALBUM"],
         albumArtist: ["ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST"],
@@ -13,11 +16,14 @@ enum VorbisComments {
         genre: ["GENRE"], composer: ["COMPOSER"])
     private static let wanted = names.all
 
-    /// Enough of a comment to know its name, and most often all of it
+    /// The number of bytes to read from the start of a comment. This is enough for its name, and
+    /// usually for the whole comment.
     private static let startLength = 256
 
-    /// The block has the name of the program that wrote the file, the count of comments, and
-    /// the comments
+    /// Reads the tags in a block of comments.
+    ///
+    /// The block contains the name of the program that wrote the file, the number of comments, and
+    /// the comments.
     static func tags(in block: ByteSection) -> Result<MusicTags, MediaTagsError> {
         block.integer(UInt32.self, at: 0, .little).map(Int.init)
             .bind { program in block.integer(UInt32.self, at: 4 + program, .little) }
@@ -27,6 +33,7 @@ enum VorbisComments {
             .map { MusicTags($0, names) }
     }
 
+    /// Reads the wanted comments in a list.
     private static func texts(in block: ByteSection, from start: Int, count: Int) -> Result<
         [TagText], MediaTagsError
     > {
@@ -38,8 +45,12 @@ enum VorbisComments {
         .map { $0.compact() }
     }
 
-    /// The comment at `offset`, if it is one of the wanted, and where the next one starts. Of
-    /// any other, such as a cover written as text, only the start is read.
+    /// Reads the comment at `offset`.
+    ///
+    /// This reads only the start of a comment that is not wanted, such as a cover picture that is
+    /// stored as text.
+    ///
+    /// - Returns: The text, or `nil` if the comment is not wanted, with the offset of the next one.
     private static func comment(in block: ByteSection, at offset: Int) -> Result<
         (TagText?, next: Int), MediaTagsError
     > {
@@ -54,6 +65,11 @@ enum VorbisComments {
             .map { _, _, comment, text in (text, offset + 4 + comment.size) }
     }
 
+    /// Reads the text of a comment, or `nil` if the comment is not wanted.
+    ///
+    /// - Parameters:
+    ///   - comment: The whole comment.
+    ///   - start: The first bytes of the comment, which are already read.
     private static func text(of comment: ByteSection, start: Data) -> Result<
         TagText?, MediaTagsError
     > {

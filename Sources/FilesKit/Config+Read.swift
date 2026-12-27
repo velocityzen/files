@@ -1,10 +1,14 @@
 import Foundation
 
 extension Config {
-    /// Reads one `.files`, and nothing else. Each line that sets nothing is in `errors` or in
-    /// `warnings`. Nil if there is no file at the path.
+    /// Reads one `.files` file.
+    ///
+    /// A line that cannot be used does not stop the read. It is in ``errors`` or ``warnings``.
+    ///
+    /// - Parameter path: The path of the file.
+    /// - Returns: The settings in the file, or `nil` if there is no file at the path.
     @concurrent
-    public static func read(_ path: String) async -> Config? {
+    public static func read(from path: String) async -> Config? {
         switch await settingsText(at: path) {
             case .success(let text): return text.map { Config($0, from: path) }
             case .failure(let error):
@@ -14,6 +18,7 @@ extension Config {
         }
     }
 
+    /// Creates a configuration from the text of a file.
     private init(_ text: String, from path: String) {
         self.init()
         loadedFiles = [path]
@@ -24,17 +29,19 @@ extension Config {
                 continue
             }
             let error = SettingError(problem: problem, source: source, text: line)
-            if error.stops { errors.append(error) } else { warnings.append(error) }
+            if error.isFatal { errors.append(error) } else { warnings.append(error) }
         }
     }
 
-    /// `\r\n` is one end of a line, so the numbers of the lines are the ones of an editor
+    /// Splits a text into lines. Empty lines stay, so the numbers are the same as in an editor.
     private static func lines(of content: String) -> [Substring] {
         content.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
     }
 
-    /// A line up to its comment, which starts at `#`, also after a value. A `#` after a `\` is
-    /// part of a pattern.
+    /// Returns a line without its comment.
+    ///
+    /// A comment starts at a `#`, which can also be after a value. A `#` after a `\` is part of a
+    /// pattern.
     private static func withoutComment(_ line: Substring) -> Substring {
         var isEscaped = false
         return line.prefix { character in
@@ -43,23 +50,24 @@ extension Config {
         }
     }
 
-    /// Sets what the line says, or returns what is wrong with it
+    /// Reads one setting from a line, or returns the problem with the line.
     private mutating func read(_ line: String, from source: SettingSource)
         -> SettingError.Problem?
     {
         let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces) }
         guard parts.count == 2 else {
-            return ConfigKey(rawValue: line).map { .wrongValue("", $0) } ?? .noEqualsSign
+            return ConfigKey(rawValue: line).map { .invalidValue("", $0) } ?? .missingEqualsSign
         }
         guard let key = ConfigKey(rawValue: parts[0]) else {
             return .unknownKey(parts[0])
         }
-        return set(key, to: parts[1], from: source) ? nil : .wrongValue(parts[1], key)
+        return set(key, to: parts[1], from: source) ? nil : .invalidValue(parts[1], key)
     }
 
-    /// Whether the value is one for the key. One that is not sets nothing, so an earlier value
-    /// stays.
+    /// Changes one setting. If the value is not valid, the previous value stays.
+    ///
+    /// - Returns: `true` if the value is valid for the key.
     private mutating func set(_ key: ConfigKey, to value: String, from source: SettingSource)
         -> Bool
     {
@@ -79,20 +87,23 @@ extension Config {
                 Self.set(&conflictResolution, to: Self.name(value, in: Self.conflictResolutions))
             case .noIgnore: Self.set(&noIgnore, to: Self.flag(value))
             case .imagePath, .musicPath, .videoPath:
-                // Kept as it is, also a wrong one, for `PathPatterns.parse` to refuse
+                // Keep the text also if it is not valid. `PathPatterns.parse` reports the error.
                 key.patternKind.map { patterns[$0] = PatternSetting(value, from: source) } != nil
         }
     }
 
+    /// Changes a setting if the value is not `nil`, and returns `true` if it did.
     private static func set<Value>(_ setting: inout Value?, to value: Value?) -> Bool {
         setting = value ?? setting
         return value != nil
     }
 
+    /// Parses a number from 0 to 1.
     private static func fraction(_ value: String) -> Double? {
         Double(value).flatMap { (0...1).contains($0) ? $0 : nil }
     }
 
+    /// Parses a setting that is on or off.
     private static func flag(_ value: String) -> Bool? {
         switch value.lowercased() {
             case "true", "yes", "1": true
@@ -101,6 +112,7 @@ extension Config {
         }
     }
 
+    /// Returns the value if it is one of the names.
     private static func name(_ value: String, in names: [String]) -> String? {
         names.contains(value) ? value : nil
     }

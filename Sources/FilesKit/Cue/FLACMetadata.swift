@@ -1,11 +1,16 @@
 import FP
 import Foundation
 
+/// An error that occurs while the tags of a FLAC file are read or written.
 public enum FLACTagsError: Error, Sendable, Equatable, LocalizedError {
+    /// A file system operation failed.
     case fileSystem(FileSystemError)
+    /// The file at this path is not a FLAC file.
     case notFLAC(String)
+    /// The metadata of the FLAC file at this path is damaged.
     case malformed(String)
 
+    /// A description of the error for the user.
     public var errorDescription: String? {
         switch self {
             case .fileSystem(let error): error.localizedDescription
@@ -15,36 +20,52 @@ public enum FLACTagsError: Error, Sendable, Equatable, LocalizedError {
     }
 }
 
-/// The metadata blocks at the start of a FLAC file, and where its audio frames begin
+/// The metadata blocks at the start of a FLAC file.
 struct FLACMetadata: Equatable {
+    /// One metadata block, such as the tags or a cover picture.
     struct Block: Equatable {
+        /// The number that says what the block contains.
         var type: UInt8
+        /// The content of the block, without its header.
         var body: Data
     }
 
+    /// The first four bytes of each FLAC file.
     static let marker = Data("fLaC".utf8)
+    /// The type of the block that describes the audio. It is always the first block.
     private static let streamInfoType: UInt8 = 0
+    /// The type of a block that only reserves space.
     private static let paddingType: UInt8 = 1
+    /// The type of the block with the tags.
     private static let vorbisCommentType: UInt8 = 4
-    /// A block's length is stored in 24 bits
+    /// The length that a block cannot reach, because the format stores the length in 24 bits.
     private static let maximumBlockLength = 1 << 24
 
+    /// The blocks in file order.
     let blocks: [Block]
+    /// The offset at which the audio starts.
     let audioOffset: Int
 
-    /// A block as it sits in the file
+    /// A block with its place in the file.
     private struct Located {
         let block: Block
+        /// A Boolean value that indicates whether the audio follows this block.
         let isLast: Bool
+        /// The offset at which the block ends.
         let end: Int
     }
 
+    /// Parses the metadata at the start of a FLAC file.
+    ///
+    /// - Parameters:
+    ///   - data: The bytes of the file, which can end after the metadata.
+    ///   - path: The path of the file, for an error message.
     static func parse(_ data: Data, path: String) -> Result<FLACMetadata, FLACTagsError> {
         guard data.prefix(4) == marker else {
             return .failure(.notFLAC(path))
         }
-        // Each header says whether another block follows; stop after the last one or the
-        // first that can't be read
+        // Each header says whether another block follows. The sequence ends after the last block,
+        // or after the first block that is damaged.
         let located = sequence(first: block(in: data, at: data.startIndex + 4, path: path)) {
             previous in
             guard case .success(let block) = previous, !block.isLast else {
@@ -55,8 +76,11 @@ struct FLACMetadata: Equatable {
         return Array(located).traverse { $0 }.flatMap { metadata(from: $0, path: path) }
     }
 
-    /// Reads the marker and metadata blocks from the start of an open file, a block header
-    /// at a time, so only the metadata is read however large the audio is
+    /// Reads the metadata from the start of an open file. This does not read the audio.
+    ///
+    /// - Parameters:
+    ///   - file: The file, at its start.
+    ///   - path: The path of the file, for an error message.
     static func read(from file: OpenFile, path: String) -> Result<FLACMetadata, FLACTagsError> {
         file.readData(count: marker.count)
             .mapError(FLACTagsError.fileSystem)
@@ -69,7 +93,7 @@ struct FLACMetadata: Equatable {
             }
     }
 
-    /// The blocks as they sit in the file, read until the one marked last
+    /// Reads the bytes of all blocks, up to the end of the last one.
     private static func readBlocks(from file: OpenFile, path: String) -> Result<
         Data, FLACTagsError
     > {
@@ -86,6 +110,7 @@ struct FLACMetadata: Equatable {
         }
     }
 
+    /// Reads the bytes of one block with its header.
     private static func readBlock(from file: OpenFile, path: String) -> Result<
         (bytes: Data, isLast: Bool), FLACTagsError
     > {
@@ -101,6 +126,7 @@ struct FLACMetadata: Equatable {
         }
     }
 
+    /// Decodes the block at an offset.
     private static func block(in data: Data, at offset: Int, path: String) -> Result<
         Located, FLACTagsError
     > {
@@ -118,6 +144,7 @@ struct FLACMetadata: Equatable {
         return .success(Located(block: block, isLast: header & 0x80 != 0, end: end))
     }
 
+    /// Makes the metadata from its blocks. Fails if the first block does not describe the audio.
     private static func metadata(from located: [Located], path: String) -> Result<
         FLACMetadata, FLACTagsError
     > {
@@ -127,7 +154,9 @@ struct FLACMetadata: Equatable {
         return .success(FLACMetadata(blocks: located.map(\.block), audioOffset: last.end))
     }
 
-    /// The Vorbis comments, or none if the file has no comment block
+    /// Returns the tags, which are empty if the file has no block with tags.
+    ///
+    /// - Parameter path: The path of the file, for an error message.
     func comments(path: String) -> Result<VorbisComments, FLACTagsError> {
         guard let block = blocks.first(where: { $0.type == Self.vorbisCommentType }) else {
             return .success(VorbisComments(vendor: "", comments: []))
@@ -135,8 +164,12 @@ struct FLACMetadata: Equatable {
         return .fromOptional(VorbisComments.decode(block.body), error: .malformed(path))
     }
 
-    /// Replaces every comment block with one holding `fields`, keeping the encoder's vendor
-    /// string and the block's place, or putting it right after STREAMINFO, which must stay first
+    /// Returns the metadata with new tags.
+    ///
+    /// The new block has the place of the old one and keeps the name of the encoder. If there is no
+    /// old block, the new block is the second one, because the first must describe the audio.
+    ///
+    /// - Parameter fields: The names and values of the tags.
     func replacingComments(with fields: [(key: String, value: String)]) -> FLACMetadata {
         let vendor = comments(path: "").map(\.vendor).getOrElse("")
         let block = Block(
@@ -149,10 +182,13 @@ struct FLACMetadata: Equatable {
             audioOffset: audioOffset)
     }
 
-    /// The same blocks with their padding resized so the marker and blocks take exactly
-    /// `size` bytes, to be written over metadata of that size in place, or nil if they don't
-    /// fit. Padding needs four bytes for its own header, so 1 to 3 spare bytes don't fit
-    /// either, and no more than one block holds.
+    /// Returns the same metadata with a padding block that fills it to an exact size.
+    ///
+    /// Metadata of the same size can replace the old metadata in place, so the audio does not move.
+    /// The header of a padding block has four bytes, so it cannot fill a gap of one to three bytes.
+    ///
+    /// - Parameter size: The size of the marker and all blocks, in bytes.
+    /// - Returns: The metadata, or `nil` if it cannot have this size.
     func fitted(to size: Int) -> FLACMetadata? {
         let spare = size - Self.encodedSize(of: unpadded)
         if spare == 0 {
@@ -161,23 +197,29 @@ struct FLACMetadata: Equatable {
         return (4..<4 + Self.maximumBlockLength).contains(spare) ? padded(by: spare - 4) : nil
     }
 
-    /// The same blocks followed by one padding block of `length` bytes, room for later tag
-    /// changes to be written in place
+    /// Returns the same metadata with one padding block at the end.
+    ///
+    /// The padding is space for later changes to the tags.
+    ///
+    /// - Parameter length: The length of the padding, in bytes.
     func padded(by length: Int) -> FLACMetadata {
         let padding = Block(type: Self.paddingType, body: Data(count: length))
         return FLACMetadata(blocks: unpadded + [padding], audioOffset: audioOffset)
     }
 
-    /// Every block but padding
+    /// All blocks that are not padding.
     private var unpadded: [Block] {
         blocks.filter { $0.type != Self.paddingType }
     }
 
+    /// Returns the size of the marker and the blocks in a file, in bytes.
     private static func encodedSize(of blocks: [Block]) -> Int {
         blocks.reduce(marker.count) { size, block in size + 4 + block.body.count }
     }
 
-    /// The marker and blocks, ready to be followed by the audio frames
+    /// Returns the bytes of the marker and all blocks. The audio must follow them in a file.
+    ///
+    /// - Parameter path: The path of the file, for an error message.
     func encodedHeader(path: String) -> Result<Data, FLACTagsError> {
         Array(blocks.enumerated())
             .traverse { index, block in
@@ -186,6 +228,7 @@ struct FLACMetadata: Equatable {
             .map { Self.marker + $0.reduce(Data(), +) }
     }
 
+    /// Returns the bytes of one block with its header. Fails if the block is too long.
     private static func encode(_ block: Block, isLast: Bool, path: String) -> Result<
         Data, FLACTagsError
     > {

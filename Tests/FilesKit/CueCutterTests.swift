@@ -321,7 +321,7 @@ func writeAudio(_ fixture: AudioFixture, to url: URL) throws {
     }
     try file.write(from: buffer)
     if fixture.fileExtension == "flac" {
-        // 16-bit FLAC needs an Int16 client format; convert by rewriting
+        // FLAC with 16 bits needs an Int16 client format, so write the file again
         file.close()
         if fixture.bits == 16 {
             try rewriteFLACAs16Bit(url)
@@ -329,7 +329,7 @@ func writeAudio(_ fixture: AudioFixture, to url: URL) throws {
     }
 }
 
-/// Core Audio writes 24-bit FLAC from Int32 samples; re-encode through Int16 for 16-bit
+/// Writes a FLAC file again with 16 bits. Core Audio writes 24 bits from Int32 samples.
 private func rewriteFLACAs16Bit(_ url: URL) throws {
     let input = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: false)
     let temp = url.deletingLastPathComponent().appendingPathComponent("16-\(url.lastPathComponent)")

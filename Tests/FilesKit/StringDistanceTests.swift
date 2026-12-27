@@ -340,7 +340,7 @@ struct FuzzyMatchingTests {
 
 /// Levenshtein distance and similarity against their definitions, on strings drawn so that
 /// equal, close and unrelated pairs all occur. The small alphabets make shared characters
-/// likely; "é" also comes as "e" plus a combining accent, which is the same `Character`.
+/// likely. "é" also comes as "e" plus a combining accent, which is the same `Character`.
 @Suite("String distance properties", .hegel)
 struct StringDistanceProperties {
     static let text: Gen<String> = .oneOf(

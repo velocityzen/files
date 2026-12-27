@@ -3,16 +3,19 @@ import Foundation
 import MediaBytes
 
 extension TagFormat<MusicTags> {
+    /// FLAC files.
     static let flac = TagFormat(
         fileExtensions: ["flac"],
         recognizes: { $0.starts(with: FLAC.marker) },
         read: FLAC.tags(in:))
 
+    /// Ogg files with Vorbis, Opus or FLAC audio.
     static let ogg = TagFormat(
         fileExtensions: ["ogg", "oga", "opus"],
         recognizes: { $0.starts(with: Ogg.marker) },
         read: Ogg.tags(in:))
 
+    /// WAV files. An ID3 tag comes before the values of the `INFO` list.
     static let wav = TagFormat(
         fileExtensions: ["wav"],
         recognizes: { $0.name(at: 0) == "RIFF" && $0.name(at: 8) == "WAVE" },
@@ -24,6 +27,7 @@ extension TagFormat<MusicTags> {
                 }
         })
 
+    /// AIFF files, which store an ID3 tag in a chunk.
     static let aiff = TagFormat(
         fileExtensions: ["aif", "aiff", "aifc"],
         recognizes: { start in
@@ -35,23 +39,28 @@ extension TagFormat<MusicTags> {
                 .flatMap(id3Tags)
         })
 
+    /// MP4 files that contain only audio.
     static let m4a = TagFormat(
         fileExtensions: ["m4a", "m4b"],
         recognizes: { $0.name(at: 4) == "ftyp" },
         read: M4A.tags(in:))
 
-    /// Monkey's Audio and WavPack
+    /// Monkey's Audio and WavPack files. An APE tag comes before an ID3v1 tag.
     static let ape = TagFormat(
         fileExtensions: ["ape", "wv"],
         recognizes: { ["MAC ", "wvpk"].contains($0.name(at: 0)) },
         read: { file in APE.tags(in: file).orIfEmpty { ID3v1.tags(in: file) } })
 
+    /// Windows Media Audio files.
     static let wma = TagFormat(
         fileExtensions: ["wma"],
         recognizes: { $0.starts(with: ASF.marker) },
         read: ASF.tags(in:))
 
-    /// Sound without a header, which starts with eleven set bits, or a tag before it
+    /// MP3 files.
+    ///
+    /// An MP3 file has no header. It starts with an ID3v2 tag or with the audio, whose first eleven
+    /// bits are set.
     static let mp3 = TagFormat(
         fileExtensions: ["mp3"],
         recognizes: { start in
@@ -60,25 +69,29 @@ extension TagFormat<MusicTags> {
         },
         read: { file in
             id3AtStart(of: file).flatMap { id3 in
-                // Some programs put this tag before the marker of a FLAC file
+                // Some programs write an ID3v2 tag before the start of a FLAC file
                 flacTags(in: file, from: id3.size)
                     .orIfEmpty { .success(id3.tags) }
                     .orIfEmpty { ID3v1.tags(in: file) }
             }
         })
 
-    /// The tags of the first chunk that holds ID3. Its name has capitals in AIFF and small
-    /// letters in WAV, but not every program keeps to that.
+    /// Reads the tags in the first chunk that contains an ID3 tag.
+    ///
+    /// The name of the chunk is uppercase in AIFF files and lowercase in WAV files, but some
+    /// programs do not follow this rule.
     private static func id3Tags(in chunks: [Chunk]) -> Result<MusicTags, MediaTagsError> {
         chunks.first { $0.name.uppercased() == "ID3 " }
             .map { ID3v2.read($0.content).map(\.tags) } ?? .success(MusicTags())
     }
 
+    /// Reads the ID3v2 tag at the start of a file. The size is zero if the file has none.
     private static func id3AtStart(of file: ByteSection) -> Result<ID3v2.Tag, MediaTagsError> {
         file.read(at: 0, upTo: ID3v2.marker.count)
             .flatMap { $0 == ID3v2.marker ? ID3v2.read(file) : .success(ID3v2.Tag()) }
     }
 
+    /// Reads the tags of a FLAC file that starts at `offset`, or returns no tags for other audio.
     private static func flacTags(in file: ByteSection, from offset: Int) -> Result<
         MusicTags, MediaTagsError
     > {

@@ -2,12 +2,18 @@ import FP
 import FPBracket
 import Foundation
 
-/// Formats Core Audio can't read
+/// Returns `true` for a file that Core Audio cannot read, so that FFmpeg must decode it.
 func needsFFmpeg(_ path: String) -> Bool {
     ["ape", "wv"].contains((path as NSString).pathExtension.lowercased())
 }
 
-/// ffmpeg on PATH, or in the usual Homebrew locations that GUI-launched shells miss
+/// Finds the FFmpeg program.
+///
+/// - Parameters:
+///   - environment: The environment variables. The search starts in the folders of `PATH`.
+///   - fallbackDirectories: More folders to search. The default is the folders of Homebrew, which
+///     are not in the `PATH` of an app that is started from the Finder.
+/// - Returns: The path of the program, or `nil` if it is not installed.
 func findFFmpeg(
     environment: [String: String] = ProcessInfo.processInfo.environment,
     fallbackDirectories: [String] = ["/opt/homebrew/bin", "/usr/local/bin"]
@@ -17,8 +23,10 @@ func findFFmpeg(
         .first(where: isExecutableFile(at:))
 }
 
-/// Decodes APE or WavPack into a temporary FLAC at the fastest compression level, which is
-/// removed with its directory when the scope ends. Core Audio then cuts it like any FLAC.
+/// Decodes a Monkey's Audio or WavPack file to a temporary FLAC file, which Core Audio can read.
+///
+/// The bracket gives the path of the FLAC file to its body, and deletes the file when the body
+/// returns. The file has the fastest compression, because it exists only for a short time.
 func decodedWithFFmpeg(_ source: String) -> Bracket<String, CueCutError> {
     BracketDo<CueCutError>()
         .bind { Bracket.fromAcquire { locateFFmpeg(for: source) } }
@@ -29,10 +37,12 @@ func decodedWithFFmpeg(_ source: String) -> Bracket<String, CueCutError> {
         .map { _, _, decoded in decoded }
 }
 
+/// Finds the FFmpeg program, or fails with an error that names the audio file.
 private func locateFFmpeg(for source: String) -> Result<String, CueCutError> {
     .fromOptional(findFFmpeg(), error: .ffmpegNotFound(source))
 }
 
+/// Runs FFmpeg and returns the path of the FLAC file that it wrote.
 private func runFFmpeg(_ ffmpeg: String, decoding source: String, into directory: String)
     -> Result<String, CueCutError>
 {
@@ -40,20 +50,21 @@ private func runFFmpeg(_ ffmpeg: String, decoding source: String, into directory
     let errors = Pipe()
     let process = ffmpegProcess(ffmpeg, input: source, output: output, errors: errors)
     return Result { try process.run() }
-        .mapError { CueCutError.ffmpegFailed(source, $0.localizedDescription) }
+        .mapError { CueCutError.ffmpegFailed(path: source, reason: $0.localizedDescription) }
         .map { waitForExit(process, errors: errors) }
         .flatMap { message in
             process.terminationStatus == 0
-                ? .success(output) : .failure(.ffmpegFailed(source, message))
+                ? .success(output) : .failure(.ffmpegFailed(path: source, reason: message))
         }
 }
 
+/// Makes the process that decodes one file. The process writes its messages to `errors`.
 private func ffmpegProcess(_ ffmpeg: String, input: String, output: String, errors: Pipe)
     -> Process
 {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: ffmpeg)
-    // The file: prefix stops ffmpeg from reading names like "pipe:x" as protocols
+    // Without the prefix "file:", FFmpeg reads a name such as "pipe:x" as a protocol
     process.arguments = [
         "-nostdin", "-loglevel", "error",
         "-i", "file:\(URL(fileURLWithPath: input).path(percentEncoded: false))",
@@ -65,8 +76,10 @@ private func ffmpegProcess(_ ffmpeg: String, input: String, output: String, erro
     return process
 }
 
-/// Drains stderr before waiting, so a chatty process can't fill the pipe and block, and
-/// returns what it printed
+/// Waits for a process to end and returns the messages that it wrote.
+///
+/// This reads all messages before it waits. If nobody reads them, the pipe becomes full and the
+/// process never ends.
 private func waitForExit(_ process: Process, errors: Pipe) -> String {
     let message = errors.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()

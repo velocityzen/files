@@ -1,8 +1,13 @@
 import FP
 
 extension MusicTags {
-    /// The tags that the texts of a file give. If it has several for one name, the first
-    /// counts.
+    /// Creates tags from the texts of a file.
+    ///
+    /// If a file has several texts with the same name, only the first one counts.
+    ///
+    /// - Parameters:
+    ///   - texts: The texts in file order.
+    ///   - names: The names that the tag system of the file uses.
     init(_ texts: [TagText], _ names: TagNames) {
         self.init(
             title: texts.first(names.title),
@@ -21,19 +26,24 @@ extension MusicTags {
         )
     }
 
-    /// `3` of `3/12` or `03`. Programs write a zero for no number.
+    /// Returns the number at the start of a text, such as 3 for `3/12` and `03`.
+    ///
+    /// The result is `nil` for zero, because programs write a zero if they do not know the number.
     private static func number(_ text: String) -> Int? {
         Int(text.prefix(while: \.isASCIIDigit)).flatMap(Self.positive)
     }
 
-    /// `12` of `3/12`
+    /// Returns the number after the slash, such as 12 for `3/12`.
     private static func total(_ text: String) -> Int? {
         text.firstIndex(of: "/").flatMap { slash in
             number(String(text[slash...].dropFirst().drop { $0 == " " }))
         }
     }
 
-    /// The first four digits in a row: `2005` of `2005-08-08`, `20050808` and `08/08/2005`
+    /// Returns the year in a date.
+    ///
+    /// The year is the first four digits in a row, such as 2005 for `2005-08-08`, `20050808` and
+    /// `08/08/2005`.
     private static func year(_ text: String) -> Int? {
         text.split { !$0.isASCIIDigit }
             .first { $0.count >= 4 }
@@ -41,14 +51,21 @@ extension MusicTags {
             .flatMap(Self.positive)
     }
 
+    /// Returns the number, or `nil` if it is not positive.
     private static func positive(_ number: Int) -> Int? {
         number > 0 ? number : nil
     }
 }
 
 extension [TagText] {
-    /// The value of the best name whose text gives one. Searched in order for each name, since
-    /// a file has so few texts that a dictionary of them costs more than it saves.
+    /// Returns the value of the first name whose text has one.
+    ///
+    /// This searches the whole array for each name. A file has only a few texts, so this is faster
+    /// than a dictionary.
+    ///
+    /// - Parameters:
+    ///   - names: The names to look for. The preferred name comes first.
+    ///   - value: Converts a text to a value, or returns `nil` if the text has none.
     fileprivate func first<Value>(_ names: [String], _ value: (String) -> Value?) -> Value? {
         for name in names {
             if let found = first(where: { $0.name == name }).flatMap({ value($0.text) }) {
@@ -58,17 +75,21 @@ extension [TagText] {
         return nil
     }
 
+    /// Returns the text of the first name that has one.
     fileprivate func first(_ names: [String]) -> String? {
         first(names) { $0 }
     }
 }
 
 extension Character {
+    /// A Boolean value that indicates whether this is one of the digits from 0 to 9.
     var isASCIIDigit: Bool { ("0"..."9").contains(self) }
 }
 
 extension Result where Success == MusicTags {
-    /// The tags from another place in the file, if there are none here
+    /// Returns the tags from another place in the file if this result has no tags.
+    ///
+    /// - Parameter other: Reads the tags from the other place. It runs only if necessary.
     func orIfEmpty(_ other: () -> Self) -> Self {
         flatMap { $0 == MusicTags() ? other() : self }
     }

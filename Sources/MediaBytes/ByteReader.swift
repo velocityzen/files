@@ -1,24 +1,36 @@
 import Foundation
 
-/// The bytes of one file, read a few at a time from any place in it.
+/// Reads parts of one file at any offset, without loading the whole file.
 ///
-/// The offsets and lengths a parser asks for come from the file, so a damaged or hostile file
-/// can ask for anything. A read outside the file fails, and so does one that takes the file over
-/// the limit on what it can cost. Every read costs something, so a parser that a file sends in
-/// circles ends too.
+/// A parser takes its offsets and lengths from the file itself, so a damaged or hostile file can
+/// ask for any part. The reader protects the parser in two ways:
+///
+/// - A read outside the file fails with ``MediaTagsError/damaged``.
+/// - Each read has a cost, and the total cost has a limit. A read over the limit fails with
+///   ``MediaTagsError/readLimitExceeded``. A file that sends its parser in circles stops there.
 package final class ByteReader {
-    /// Enough for tags that hold a large cover, which Ogg files can't store apart from the text
+    /// The limit on the total cost of all reads, in bytes, if the caller sets none.
+    ///
+    /// It is large enough for tags that contain a large cover picture. Ogg files store the cover
+    /// together with the text, so the parser must read both.
     package static let defaultLimit = 16 * 1024 * 1024
-    /// What a read costs at least, in bytes: a short one still takes a system call
+    /// The lowest cost of one read, in bytes. Even a short read takes a system call.
     package static let minimumCost = 512
 
-    /// The size of the file
+    /// The size of the file, in bytes.
     package let size: Int
+    /// The cost that is left for later reads, in bytes.
     private var budget: Int
-    /// Fills the buffer from an offset, and returns how many bytes it got
+    /// Fills a buffer from an offset and returns the number of bytes it read.
     private let fill: (UnsafeMutableRawBufferPointer, Int) -> Result<Int, MediaTagsError>
 
-    /// - Parameter limit: No limit for a reader of parts of other files, which have their own
+    /// Creates a reader over any source of bytes.
+    ///
+    /// - Parameters:
+    ///   - size: The number of bytes in the source.
+    ///   - limit: The total cost of the reads that this reader permits. The default is no limit,
+    ///     for a source whose parts come from readers with limits of their own.
+    ///   - fill: Fills a buffer from an offset and returns the number of bytes it read.
     init(
         size: Int, limit: Int = .max,
         fill: @escaping (UnsafeMutableRawBufferPointer, Int) -> Result<Int, MediaTagsError>
@@ -28,7 +40,7 @@ package final class ByteReader {
         self.fill = fill
     }
 
-    /// Reads from bytes in memory
+    /// Creates a reader over bytes in memory.
     package convenience init(_ data: Data, limit: Int = defaultLimit) {
         self.init(size: data.count, limit: limit) { buffer, offset in
             let start = data.startIndex + offset
@@ -36,15 +48,18 @@ package final class ByteReader {
         }
     }
 
-    /// Exactly `count` bytes from `offset`
+    /// Reads exactly `count` bytes, starting at `offset`.
+    ///
+    /// - Returns: The bytes, or a failure if the range is not inside the file, the cost is over
+    ///   the limit, or the file cannot be read.
     package func read(at offset: Int, count: Int) -> Result<Data, MediaTagsError> {
-        // Compared without adding the two, which could overflow
+        // The sum of the offset and the count can overflow, so compare without it
         guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
             return .failure(.damaged)
         }
         let cost = max(count, Self.minimumCost)
         guard cost <= budget else {
-            return .failure(.tooCostly)
+            return .failure(.readLimitExceeded)
         }
         budget -= cost
 

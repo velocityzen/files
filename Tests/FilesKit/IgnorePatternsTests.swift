@@ -225,8 +225,8 @@ struct IgnoreTests {
 @Suite("Ignore properties", .hegel)
 struct IgnoreProperties {
     /// Patterns made of the syntax characters and two letters, so wildcards, escapes and
-    /// anchors meet paths built from the same letters; patterns with other letters, digits
-    /// and regular-expression characters; and any text
+    /// anchors meet paths built from the same letters. There are also patterns with other
+    /// letters, digits and regular-expression characters, and any text.
     static let pattern: Gen<String> = Hegel.zip(
         Gen.element(of: ["", "", "!"]),
         .oneOf(

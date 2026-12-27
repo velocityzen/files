@@ -3,18 +3,22 @@ import BenchmarkSupport
 import Foundation
 import MusicTags
 
-// `MusicTags.read` on a sample of each format, on files with a cover of 3 MB before the title,
-// which no reader reads, and on a file with many other comments, to separate the cost of a
-// call from the cost of a comment. The files are in the disk cache after warmup. "(baseline)"
-// is the hand-written floor: opening a file and reading its first 64 bytes.
+// These benchmarks measure `MusicTags.read` with a sample of each format.
+//
+// Some files have a cover of 3 MB before the title. Only the reader for unsynchronized ID3v2.3 tags
+// must read the cover. The files with many other comments or frames show how long one comment
+// takes.
+//
+// The files are in the disk cache after the warmup. A name with "(baseline)" is the minimum: it
+// opens a file and reads the first 64 bytes.
 
-/// Registers a benchmark that reads one file, which its setup makes
+/// Registers a benchmark that reads one file. The setup of the benchmark makes the file.
 func readFile(
     _ name: String, _ tags: [String: String], extension: String,
-    _ contents: @escaping @Sendable () -> Data
+    scaling: BenchmarkScalingFactor = .kilo, _ contents: @escaping @Sendable () -> Data
 ) {
     let path = MediaFixture.temporaryPath("music.\(`extension`)")
-    Benchmark(name, configuration: .files(tags, scaling: .kilo)) { benchmark in
+    Benchmark(name, configuration: .files(tags, scaling: scaling)) { benchmark in
         for _ in benchmark.scaledIterations {
             blackHole(MusicTags.read(from: path))
         }
@@ -54,6 +58,20 @@ let benchmarks: @Sendable () -> Void = {
     }
     readFile("MusicTags.read 3 MB cover", ["format": "FLAC"], extension: "flac") {
         MediaFixture.flacWithCover()
+    }
+    readFile("MusicTags.read 3 MB cover", ["format": "Ogg Vorbis"], extension: "ogg") {
+        MediaFixture.oggWithCover()
+    }
+    readFile(
+        "MusicTags.read 3 MB cover", ["format": "ID3v2.3, unsynchronized"], extension: "mp3",
+        scaling: .one
+    ) {
+        MediaFixture.unsynchronizedMP3WithCover()
+    }
+    for (count, scaling) in [(16, BenchmarkScalingFactor.kilo), (1024, .one)] {
+        readFile("MusicTags.read frames", ["n": "\(count)"], extension: "mp3", scaling: scaling) {
+            MediaFixture.mp3(otherFrames: count)
+        }
     }
     for count in [16, 1024] {
         readFile("MusicTags.read comments", ["n": "\(count)"], extension: "flac") {

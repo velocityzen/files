@@ -87,7 +87,7 @@ struct BiggestNumbersTests {
         let pattern = try PathPattern.parse("{season}x{episode}", for: .video).get()
         let files = [("S", 1, 7), ("S", 2, 100), ("T", 1, 8)].map { show, season, episode in
             MediaFile(
-                name: "a.mp4", modified: nil,
+                name: "a.mp4", modificationDate: nil,
                 tags: .video(VideoTags(show: show, season: season, episode: episode)))
         }
         #expect(
@@ -102,7 +102,7 @@ struct BiggestNumbersProperties {
         let number = Gen<Int>.oneOf(.int(in: 1...3), .int(in: 1...1200))
         let folder = try tc.draw(.element(of: ["", "a/", "a/CD1/", "a/CD2/", "b/c/"]))
         return MediaFile(
-            name: "x.mp3", modified: nil,
+            name: "x.mp3", modificationDate: nil,
             tags: .music(
                 MusicTags(
                     album: try tc.draw(.optional(.element(of: ["A", "B"]))),
@@ -119,7 +119,7 @@ struct BiggestNumbersProperties {
         let number = Gen<Int>.oneOf(.int(in: 0...3), .int(in: 0...1200))
         let folder = try tc.draw(.element(of: ["", "a/", "a/S1/", "a/S2/"]))
         return MediaFile(
-            name: "x.mp4", modified: nil,
+            name: "x.mp4", modificationDate: nil,
             tags: .video(
                 VideoTags(
                     show: try tc.draw(.optional(.element(of: ["A", "B"]))),

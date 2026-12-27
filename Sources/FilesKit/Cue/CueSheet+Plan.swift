@@ -1,26 +1,31 @@
 import FP
 import Foundation
 
-/// Where one track sits in its audio file, before it is named
+/// A track with its place in an audio file, before it has a file name.
 private struct TrackSpan {
     let track: CueSheet.Track
     let source: AudioSource
     let start: CueTime
+    /// The end of the track, or `nil` if it continues to the end of the audio file.
     let end: CueTime?
 }
 
 extension CueSheet {
-    /// Works out the source, range, file name and tags of every track
+    /// Finds the audio file, the range, the file name and the tags of each track.
     ///
-    /// A track runs from its INDEX 01 to the next track's INDEX 01 in the same file, or to the
-    /// end of its file, so pregaps stay with the track before them. The first track of each
-    /// file starts at the beginning of the file, so no audio is dropped.
-    /// - Parameter cuePath: Path of the cue sheet; audio files are looked up next to it
+    /// A track starts at its `INDEX 01` and ends where the next track of the same audio file
+    /// starts. The pause before a track is therefore at the end of the previous track. The first
+    /// track starts at the beginning of the audio file, so that no audio is lost.
+    ///
+    /// This function writes nothing. Pass the result to `cutTracks(_:to:overwrite:)`.
+    ///
+    /// - Parameter cuePath: The path of the cue sheet. The audio files must be in its folder.
+    /// - Returns: The tracks, or an error if a track has no start or an audio file is missing.
     public func plan(cuePath: String) -> Result<[CueTrack], CueSheetError> {
         guard !tracks.isEmpty else {
             return .failure(.noTracks)
         }
-        // The tracks of one FILE share its audio, so each file is looked for once
+        // Many tracks use the same audio file, so remember the files that are already found
         var sources: [Int: AudioSource] = [:]
         func source(ofFile file: Int) -> Result<AudioSource, CueSheetError> {
             if let source = sources[file] {
@@ -35,6 +40,7 @@ extension CueSheet {
             .map(namedTracks)
     }
 
+    /// Finds the place of a track in its audio file.
     private func span(
         ofTrackAt index: Int, source: (Int) -> Result<AudioSource, CueSheetError>
     ) -> Result<TrackSpan, CueSheetError> {
@@ -51,13 +57,16 @@ extension CueSheet {
         }
     }
 
-    /// The first track of each file starts at the beginning of the file
+    /// Returns the time at which a track starts. The first track of a file starts at zero.
     private func startTime(ofTrackAt index: Int, _ start: Position) -> CueTime {
         let isFirstInFile = index == 0 || tracks[index - 1].start?.file != start.file
         return isFirstInFile ? .zero : start.time
     }
 
-    /// The next track's INDEX 01 when it is in the same file; nil runs to the end of the file
+    /// Returns the time at which a track ends.
+    ///
+    /// - Returns: The start of the next track if it is in the same file, or else `nil`, which means
+    ///   the end of the file.
     private func end(ofTrackAt index: Int, startingAt start: Position) -> Result<
         CueTime?, CueSheetError
     > {
@@ -70,12 +79,14 @@ extension CueSheet {
             ? .success(next.time) : .failure(.tracksOutOfOrder(track: tracks[index + 1].number))
     }
 
+    /// Gives each track a file name that no other track has.
     private func namedTracks(_ spans: [TrackSpan]) -> [CueTrack] {
         let width = TrackFileName.numberWidth(tracks.map(\.number))
         let names = spans.map { fileName(of: $0, width: width) } |> TrackFileName.deduplicated
         return zip(spans, names).map(cueTrack)
     }
 
+    /// Returns the file name of a track. It contains the artist only if the album has another one.
     private func fileName(of span: TrackSpan, width: Int) -> String {
         TrackFileName.make(
             number: span.track.number,
@@ -92,6 +103,7 @@ extension CueSheet {
             end: span.end, fileName: fileName, tags: tags(for: span.track))
     }
 
+    /// Returns the tags of a track. Values that the track does not have come from the album.
     private func tags(for track: Track) -> AudioTags {
         AudioTags(
             title: track.title,

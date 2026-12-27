@@ -61,7 +61,7 @@ struct AVIProperties {
             // A camera that ran out of power wrote no lengths at the end
             let removed = try tc.draw(.int(in: 0...video.count), named: "removed")
             let expected = VideoTags(
-                title: WrittenText.read(title), captured: recorded?.date ?? created?.date)
+                title: WrittenText.read(title), captureDate: recorded?.date ?? created?.date)
             #expect(VideoTags.read(file.dropLast(removed)) == .success(expected))
 
             if removed > 0 { try tc.event("cut") }

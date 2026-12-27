@@ -11,19 +11,20 @@ import VideoTags
 @Suite("Path pattern")
 struct PathPatternTests {
     static let photo = MediaFile(
-        name: "IMG_0001.JPG", modified: Date(timeIntervalSince1970: 1_767_225_599),
+        name: "IMG_0001.JPG", modificationDate: Date(timeIntervalSince1970: 1_767_225_599),
         tags: .image(
             ImageTags(
-                captured: CaptureDate("2026:03:04 05:06:07"), make: "Canon", camera: "EOS R5",
+                captureDate: CaptureDate("2026:03:04 05:06:07"), cameraMake: "Canon",
+                cameraModel: "EOS R5",
                 lens: "RF 24-70mm F2.8")))
     static let song = MediaFile(
-        name: "03.flac", modified: nil,
+        name: "03.flac", modificationDate: nil,
         tags: .music(
             MusicTags(
                 title: "AC/DC: Live?", artist: "Artist", album: "Album", track: 3, disc: 1,
                 year: 987)))
     static let episode = MediaFile(
-        name: "a.b.mkv", modified: nil,
+        name: "a.b.mkv", modificationDate: nil,
         tags: .video(VideoTags(title: "Pilot", show: "Show", season: 1, episode: 112)))
 
     static func path(_ pattern: String, _ file: MediaFile) throws -> Result<String, MissingTags> {
@@ -103,10 +104,10 @@ struct PathPatternTests {
     func unsafeNames() throws {
         var file = Self.song
         file = MediaFile(
-            name: ".files", modified: nil,
+            name: ".files", modificationDate: nil,
             tags: .music(MusicTags(title: String(repeating: "é", count: 200), artist: "..")))
         #expect(try Self.path("{artist}/{file}", file) == .success("_/_files"))
-        let long = MediaFile(name: "a.flac", modified: nil, tags: file.tags)
+        let long = MediaFile(name: "a.flac", modificationDate: nil, tags: file.tags)
         #expect(
             try Self.path("{title}", long)
                 == .success(String(repeating: "é", count: 125) + ".flac"))
@@ -115,13 +116,13 @@ struct PathPatternTests {
     @Test("A name never joins the slash next to it into one character")
     func slashesStayApart() throws {
         let file = MediaFile(
-            name: "a.mp3", modified: nil,
+            name: "a.mp3", modificationDate: nil,
             tags: .music(MusicTags(title: "\u{301}e", artist: "a\u{0D4E}", album: "\u{0D4E}")))
         #expect(
             try Self.path("{artist}/{album}/{title}/{title}", file)
                 == .success("a/_/_\u{301}e/_\u{301}e.mp3"))
         // The last letter also where a dot at the start was replaced
-        let hidden = MediaFile(name: ".\u{0D4E}.mp3", modified: nil, tags: file.tags)
+        let hidden = MediaFile(name: ".\u{0D4E}.mp3", modificationDate: nil, tags: file.tags)
         #expect(try Self.path("{file}/{file}", hidden) == .success("_/_.mp3"))
     }
 
@@ -166,9 +167,9 @@ struct PathPatternProperties {
                 case .image:
                     .image(
                         ImageTags(
-                            captured: try tc.draw(captured, named: "captured"),
-                            make: try tc.draw(text, named: "make"),
-                            camera: try tc.draw(text, named: "camera"),
+                            captureDate: try tc.draw(captured, named: "captured"),
+                            cameraMake: try tc.draw(text, named: "make"),
+                            cameraModel: try tc.draw(text, named: "camera"),
                             lens: try tc.draw(text, named: "lens")))
                 case .music:
                     .music(
@@ -188,9 +189,9 @@ struct PathPatternProperties {
                             show: try tc.draw(text, named: "show"),
                             season: try tc.draw(number, named: "season"),
                             episode: try tc.draw(number, named: "episode"),
-                            captured: try tc.draw(captured, named: "captured"),
-                            make: try tc.draw(text, named: "make"),
-                            camera: try tc.draw(text, named: "camera")))
+                            captureDate: try tc.draw(captured, named: "captured"),
+                            cameraMake: try tc.draw(text, named: "make"),
+                            cameraModel: try tc.draw(text, named: "camera")))
             }
         }
     }
@@ -200,7 +201,7 @@ struct PathPatternProperties {
             let name = try tc.draw(wild, named: "name")
             return MediaFile(
                 name: name + (try tc.draw(.element(of: extensions(of: kind)), named: "extension")),
-                modified: try tc.draw(.optional(.int(in: -99_999_999_999...99_999_999_999)))
+                modificationDate: try tc.draw(.optional(.int(in: -99_999_999_999...99_999_999_999)))
                     .map { Date(timeIntervalSince1970: Double($0)) },
                 tags: try tc.draw(tags(of: kind)))
         }
@@ -352,7 +353,7 @@ struct PathPatternProperties {
             }
             .joined(separator: "/")
             let song = MediaFile(
-                name: "x.mp3", modified: nil,
+                name: "x.mp3", modificationDate: nil,
                 tags: .music(
                     MusicTags(
                         title: values[.title] ?? nil, artist: values[.artist] ?? nil,

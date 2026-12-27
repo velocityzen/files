@@ -1,9 +1,11 @@
-/// A value as a file has it, with the name that its tag system gives it
+/// The text of one tag in a file.
 struct TagText {
+    /// The name that the tag system of the file uses, such as `TIT2`.
     let name: String
+    /// The text as the file has it, such as `3/12`.
     let text: String
 
-    /// Nil for a value that has no text
+    /// Creates a tag text. The result is `nil` if there is no text.
     init?(name: String, text: String?) {
         guard let text else {
             return nil
@@ -13,25 +15,27 @@ struct TagText {
     }
 }
 
-/// What one tag system calls each value, the best name first. Several systems have more than
-/// one name for a value, and programs disagree on which to write.
+/// The names that one tag system uses for each value.
+///
+/// Some systems have several names for the same value, and programs do not agree on which one to
+/// write. The preferred name comes first.
 struct TagNames: Sendable {
     var title: [String]
     var artist: [String]
     var album: [String]
     var albumArtist: [String]
-    /// The number of the track. The count of all tracks can follow it, as in `3/12`.
+    /// The number of the track. The number of tracks can follow it, as in `3/12`.
     var track: [String]
-    /// The count of all tracks, where it has a name of its own
+    /// The number of tracks, if the system has a separate name for it.
     var trackTotal: [String] = []
     var disc: [String]
     var discTotal: [String] = []
-    /// Of the recording, or else of the release
+    /// The date of the recording or, if there is none, of the release.
     var date: [String]
     var genre: [String]
     var composer: [String]
 
-    /// Every name, to know which of a file's tags to read
+    /// All names. A parser uses them to find out which tags of a file it must read.
     var all: Set<String> {
         Set(
             title + artist + album + albumArtist + track + trackTotal + disc + discTotal + date

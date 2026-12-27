@@ -262,8 +262,8 @@ struct FLACMetadataProperties {
     }
 
     /// Any bytes decode exactly when their lengths fit, to the strings they hold, decoded as
-    /// UTF-8 with invalid bytes replaced; trailing bytes, huge counts and invalid UTF-8
-    /// included. Bytes come from a slice that doesn't start at zero, as a block body might.
+    /// UTF-8 with invalid bytes replaced. This includes trailing bytes, huge counts and invalid
+    /// UTF-8. Bytes come from a slice that does not start at zero, as a block body can.
     @Test(.hegel(testCases: 2_000))
     func arbitraryBytesDecodeSafely() throws {
         try property(reaching: ["decoded", "rejected", "trailing bytes", "invalid UTF-8"]) { tc in
@@ -381,7 +381,7 @@ struct FLACMetadataProperties {
     }
 
     /// Fitted metadata takes exactly the bytes asked for and keeps every block but padding, in
-    /// order, with at most one padding block, last; it fits exactly when the spare room is
+    /// order, with at most one padding block, last. It fits exactly when the spare room is
     /// zero or enough for a padding block's header.
     @Test(.hegel(testCases: 1_000))
     func fittingTakesExactlyTheSize() throws {

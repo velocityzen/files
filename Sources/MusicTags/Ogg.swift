@@ -2,14 +2,20 @@ import FP
 import Foundation
 import MediaBytes
 
-/// Ogg stores packets cut up into pages. The first packet says what the sound is encoded with,
-/// and the second holds the tags.
+/// Reads the tags of Ogg files.
+///
+/// An Ogg file is a sequence of pages. It stores packets of data and cuts each packet into parts
+/// that fit in the pages. The first packet says how the audio is encoded, and the second packet
+/// contains the tags.
 enum Ogg {
+    /// The first four bytes of each page.
     static let marker = Data("OggS".utf8)
-    /// A page's header up to the lengths of its segments, and the most lengths there are
+    /// The length of the header of a page before the list of its segments, in bytes.
     private static let headerLength = 27
+    /// The maximum number of segments in one page.
     private static let maximumSegments = 255
 
+    /// Reads the tags of a file.
     static func tags(in file: ByteSection) -> Result<MusicTags, MediaTagsError> {
         firstPages(in: file)
             .map(packets)
@@ -20,45 +26,55 @@ enum Ogg {
             .flatMap { _, comments, codec in tags(in: comments, codec: codec) }
     }
 
+    /// Reads the tags in the second packet.
+    ///
+    /// - Parameters:
+    ///   - comments: The second packet.
+    ///   - codec: The first bytes of the first packet, which name the encoding of the audio.
     private static func tags(in comments: ByteSection, codec: Data) -> Result<
         MusicTags, MediaTagsError
     > {
         if codec.starts(with: [1] + Data("vorbis".utf8)) {
-            // A 3 and the same name again come first
+            // The packet starts with a 3 and "vorbis"
             comments.section(from: 7).flatMap(VorbisComments.tags(in:))
         } else if codec.starts(with: Data("OpusHead".utf8)) {
-            // "OpusTags" comes first
+            // The packet starts with "OpusTags"
             comments.section(from: 8).flatMap(VorbisComments.tags(in:))
         } else if codec.starts(with: [0x7F] + Data("FLAC".utf8)) {
             FLAC.tags(inBlock: comments)
         } else {
-            .failure(.wrongKind)
+            .failure(.unsupportedFormat)
         }
     }
 
     // MARK: - Packets
 
+    /// One page of a file.
     private struct Page {
-        /// The stream that the page belongs to. A file can hold several at once.
+        /// The number of the stream to which the page belongs. A file can contain several streams.
         let stream: UInt32
+        /// The parts of packets in the page.
         let parts: [Part]
+        /// The offset at which the page ends.
         let end: Int
     }
 
-    /// The part of a packet that is in one page
+    /// The part of a packet that is in one page.
     private struct Part {
         let content: ByteSection
-        /// Whether the packet ends with it, and does not go on in the stream's next page
+        /// A Boolean value that indicates whether the packet ends with this part. If it is `false`,
+        /// the packet continues in the next page of the stream.
         let isEnd: Bool
     }
 
+    /// Joins the parts in the pages of one stream to packets.
     private static func packets(of pages: [Page]) -> [ByteSection] {
         pages.flatMap(\.parts)
             .split(after: \.isEnd)
             .map { parts in ByteSection(joining: parts.map(\.content)) }
     }
 
-    /// The pages of the stream that starts the file, up to the end of its second packet
+    /// Reads the pages of the first stream in a file, up to the end of its second packet.
     private static func firstPages(in file: ByteSection) -> Result<[Page], MediaTagsError> {
         unfold(from: (offset: 0, stream: UInt32?.none, packets: 2)) { offset, stream, packets in
             guard packets > 0 else {
@@ -74,6 +90,7 @@ enum Ogg {
         .map { $0.compact() }
     }
 
+    /// Reads the header of the page at `offset`.
     private static func page(in file: ByteSection, at offset: Int) -> Result<
         Page, MediaTagsError
     > {
@@ -90,7 +107,10 @@ enum Ogg {
             }
     }
 
-    /// The stream, and the lengths of the segments
+    /// Decodes the header of a page.
+    ///
+    /// - Returns: The number of the stream and the length of each segment, or `nil` if the bytes
+    ///   are not a valid header.
     private static func fields(of header: Data) -> (stream: UInt32, lengths: Data)? {
         guard header.starts(with: marker),
             let stream = header.integer(UInt32.self, at: 14, .little),
@@ -102,7 +122,10 @@ enum Ogg {
         return (stream, lengths)
     }
 
-    /// A segment of 255 bytes goes on in the next one, and any other ends its packet
+    /// Joins the segments of a page to parts of packets.
+    ///
+    /// A packet continues after a segment of 255 bytes. A shorter segment is the last one of its
+    /// packet.
     private static func parts(in file: ByteSection, from start: Int, _ lengths: Data) -> Result<
         [Part], MediaTagsError
     > {

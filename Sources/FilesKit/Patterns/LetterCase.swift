@@ -1,11 +1,14 @@
-/// Capital and small letters in the text of a tag
+/// The letter case of a text.
 enum LetterCase: Sendable, Equatable {
+    /// Each word starts with an uppercase letter.
     case title
     case lower
     case upper
 
-    /// The same for every user, whatever the language of the computer is, so two computers give
-    /// a file one name
+    /// Returns a text in this letter case.
+    ///
+    /// The result does not depend on the language of the computer. A file therefore gets the same
+    /// name on each computer.
     func applied(to text: String) -> String {
         switch self {
             case .title: Self.titlecased(text)
@@ -14,22 +17,26 @@ enum LetterCase: Sendable, Equatable {
         }
     }
 
-    /// Each word with a capital at its start. The other letters stay as they are, so `DJ` and
-    /// `McCartney` keep their capitals. In a text that is all in capitals they say nothing, and
-    /// it gets small letters first.
+    /// Returns a text in which each word starts with an uppercase letter.
+    ///
+    /// The other letters stay as they are, so `DJ` and `McCartney` do not change. If the whole text
+    /// is uppercase, it is changed to lowercase first.
     private static func titlecased(_ text: String) -> String {
         let isAllCapitals = text == text.uppercased() && text != text.lowercased()
         var isInWord = false
         return (isAllCapitals ? text.lowercased() : text).reduce(into: "") { result, character in
             result += isInWord ? String(character) : capital(character)
-            // `don't` is one word, and `'til` starts after its apostrophe
+            // An apostrophe does not end a word, as in `don't`, and does not start one, as in
+            // `'til`
             if character != "'", character != "\u{2019}" {
                 isInWord = character.isLetter || character.isNumber
             }
         }
     }
 
-    /// The form of a letter at the start of a word, which is not always the capital: `ǆ` is `ǅ`
+    /// Returns the form of a letter at the start of a word.
+    ///
+    /// This is not always the uppercase letter. For example, `ǆ` becomes `ǅ`.
     private static func capital(_ character: Character) -> String {
         let scalars = character.unicodeScalars
         return (scalars.first?.properties.titlecaseMapping ?? "")

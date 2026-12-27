@@ -1,20 +1,43 @@
-/// When a photo or a video was taken, as the camera's clock showed it. It has no time zone, so
-/// it reads the same on every computer.
+/// The date and time at which a photo or a video was taken, as the clock of the camera showed it.
+///
+/// A capture date has no time zone, because most cameras do not record one. It is therefore the
+/// same on every computer. A capture date is always a real date in the Gregorian calendar.
 public struct CaptureDate: Sendable, Equatable, Hashable {
+    /// The year, from 1 to 9999.
     public let year: Int
+    /// The month, from 1 to 12.
     public let month: Int
+    /// The day of the month, from 1 to 31.
     public let day: Int
+    /// The hour, from 0 to 23.
     public let hour: Int
+    /// The minute, from 0 to 59.
     public let minute: Int
+    /// The second, from 0 to 60. The value 60 is a leap second.
     public let second: Int
 
-    /// A date that a calendar and a clock can show, or nil. A camera whose clock was never set
-    /// writes zeros, which are no date.
+    /// Creates a capture date from its parts.
+    ///
+    /// The result is `nil` if the calendar or the clock has no such date, such as 30 February. It
+    /// is also `nil` if all parts are zero, which is what a camera writes if its clock is not set.
+    ///
+    /// ```swift
+    /// CaptureDate(year: 2026, month: 12, day: 26, hour: 13, minute: 14, second: 15)
+    /// CaptureDate(year: 2026, month: 2, day: 30, hour: 0, minute: 0, second: 0)  // nil
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - year: The year, from 1 to 9999.
+    ///   - month: The month, from 1 to 12.
+    ///   - day: The day of the month.
+    ///   - hour: The hour, from 0 to 23.
+    ///   - minute: The minute, from 0 to 59.
+    ///   - second: The second, from 0 to 60.
     public init?(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int) {
         guard (1...9999).contains(year), (1...12).contains(month),
             (1...Self.days(in: month, of: year)).contains(day), (0...23).contains(hour),
             (0...59).contains(minute),
-            // A leap second is a real one
+            // 60 is a leap second
             (0...60).contains(second)
         else {
             return nil
@@ -27,8 +50,11 @@ public struct CaptureDate: Sendable, Equatable, Hashable {
         self.second = second
     }
 
-    /// The date in text such as `2026:12:26 01:02:03`, as cameras write it, with any separators.
-    /// What follows the seconds, such as a time zone, is left out.
+    /// Creates a capture date from the text that cameras write, such as `2026:12:26 01:02:03`.
+    ///
+    /// The text can use any separators. Text after the seconds, such as a time zone, is ignored.
+    ///
+    /// - Parameter text: The year, month, day, hour, minute and second, in this order.
     package init?(_ text: String) {
         let numbers = text.split(maxSplits: 6) { !("0"..."9").contains($0) }.prefix(6)
         let values = numbers.compactMap { Int($0) }
@@ -40,8 +66,10 @@ public struct CaptureDate: Sendable, Equatable, Hashable {
             minute: values[4], second: values[5])
     }
 
-    /// The date this many seconds after 1970 began, in UTC. No camera took anything at that
-    /// moment or before it, so no time from then is a date.
+    /// Creates a capture date from the number of seconds since the start of 1970, in UTC.
+    ///
+    /// The result is `nil` for zero and for negative numbers. They mean that the camera wrote no
+    /// time, because no digital camera existed then.
     package init?(secondsSince1970 seconds: Int) {
         guard seconds > 0 else {
             return nil
@@ -56,13 +84,15 @@ public struct CaptureDate: Sendable, Equatable, Hashable {
             minute: time / 60 % 60, second: time % 60)
     }
 
-    /// The day this many days after 1970 began, or nil after the year 9999. The calendar
-    /// repeats every 400 years, and in a year that starts in March the leap day is the last.
+    /// Converts a number of days since the start of 1970 to a date, or to `nil` after year 9999.
+    ///
+    /// The calendar repeats every 400 years, which is one era here. Years start in March in this
+    /// calculation, so that the leap day is the last day of a year.
     private static func day(_ days: Int) -> (year: Int, month: Int, day: Int)? {
         guard days < 2_932_897 else {
             return nil
         }
-        // From 1 March of the year 0
+        // Count from 1 March of the year 0
         let days = days + 719_468
         let era = days / 146_097
         let dayOfEra = days % 146_097
@@ -77,6 +107,7 @@ public struct CaptureDate: Sendable, Equatable, Hashable {
         )
     }
 
+    /// Returns the number of days in a month.
     private static func days(in month: Int, of year: Int) -> Int {
         switch month {
             case 2: year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) ? 29 : 28

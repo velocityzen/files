@@ -1,14 +1,19 @@
-/// A change to the text of a tag. Lengths count whole characters, as a reader does, so no
-/// accent and no emoji is cut in two.
+/// A change to the text of a tag.
+///
+/// Lengths count characters as a person sees them, so a filter never cuts an accent or an emoji.
 enum TextFilter: Sendable, Equatable {
+    /// Changes the letter case.
     case letters(LetterCase)
+    /// Keeps this many characters from the start.
     case first(Int)
+    /// Keeps this many characters from the end.
     case last(Int)
-    /// As many whole words from the start as fit in this many characters
+    /// Keeps the whole words that fit in this many characters.
     case truncate(Int)
-    /// Puts the second text in each place of the first
+    /// Replaces each occurrence of the first text with the second text.
     case replace(String, String)
 
+    /// Returns the text after the change.
     func applied(to text: String) -> String {
         switch self {
             case .letters(let letterCase): letterCase.applied(to: text)
@@ -19,8 +24,10 @@ enum TextFilter: Sendable, Equatable {
         }
     }
 
-    /// A text without spaces, or with a first word that is too long, is cut in that word: a
-    /// name with no text says less
+    /// Returns the whole words at the start of a text that fit in a number of characters.
+    ///
+    /// If the first word is too long, the result is the start of that word, because an empty text
+    /// cannot name a file.
     private static func words(of text: String, in count: Int) -> String {
         let start = text.prefix(count)
         guard start.endIndex < text.endIndex else {

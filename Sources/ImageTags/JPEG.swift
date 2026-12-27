@@ -2,27 +2,33 @@ import FP
 import Foundation
 import MediaBytes
 
-/// A JPEG file is a row of segments, and then the pixels
+/// Finds the EXIF block in a JPEG file, which is a list of segments and then the pixels.
 enum JPEG {
-    /// Two zeros follow, but not every program writes the second one as a zero
+    /// The label before an EXIF block.
+    ///
+    /// The standard has a second zero after it, but some programs write another byte there.
     static let exifLabel = Data("Exif\0".utf8)
 
-    /// What a segment holds, and where. A marker without content takes no bytes.
+    /// The place of the content of a segment. A segment without content has a length of zero.
     private struct Segment {
         var start = 0
         var length = 0
         var isEXIF = false
     }
 
-    /// The content of the first segment that holds EXIF, or nil if the pixels start before one
+    /// Finds the first segment that contains an EXIF block.
+    ///
+    /// - Returns: The block with its label, or `nil` if there is none before the pixels.
     static func exif(in file: ByteSection) -> Result<ByteSection?, MediaTagsError> {
-        // The first marker, of two bytes, starts the file
+        // A marker of two bytes starts the file
         unfold(from: 2, until: \.isEXIF) { segment(in: file, at: $0) }
             .map { segments in segments.last(where: \.isEXIF) }
             .mapFound { file.section(at: $0.start, count: $0.length) }
     }
 
-    /// The segment at `offset` and where the next one starts, or nil where the pixels start
+    /// Reads the header of the segment at `offset`.
+    ///
+    /// - Returns: The segment and the offset of the next one, or `nil` if the pixels start here.
     private static func segment(in file: ByteSection, at offset: Int) -> Result<
         (value: Segment, next: Int)?, MediaTagsError
     > {
@@ -31,11 +37,11 @@ enum JPEG {
                 return .failure(.damaged)
             }
             return switch marker {
-                // A marker can have any number of these before it
+                // Padding before a marker, which can have any length
                 case 0xFF: .success((Segment(), offset + 1))
                 // Markers without content
                 case 0x01, 0xD0...0xD8: .success((Segment(), offset + 2))
-                // The pixels, and the end
+                // The start of the pixels, and the end of the image
                 case 0xDA, 0xD9: .success(nil)
                 default:
                     length(in: header).map { length in
@@ -50,7 +56,7 @@ enum JPEG {
         }
     }
 
-    /// Of the content. The length in the header counts its own two bytes too.
+    /// Returns the length of the content. The length in the header includes its own two bytes.
     private static func length(in header: Data) -> Result<Int, MediaTagsError> {
         .fromOptional(
             header.integer(UInt16.self, at: 2, .big).flatMap { $0 >= 2 ? Int($0) - 2 : nil },

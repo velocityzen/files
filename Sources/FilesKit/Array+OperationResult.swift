@@ -1,25 +1,28 @@
-/// Helper extensions for working with operation results. A large copy reports its progress
-/// as successes for the same operation before its final result, so these count only each
-/// operation's last result.
 extension Array where Element == OperationResult {
+    /// The number of operations that succeeded.
+    ///
+    /// The copy of a large file reports its progress as several successful results before the last
+    /// one. All properties here use only the last result of each operation.
     public var succeeded: Int {
         finalResults.filter {
             if case .success = $0 { return true }; return false
         }.count
     }
 
+    /// The number of operations that failed.
     public var failed: Int {
         finalResults.filter {
             if case .failure = $0 { return true }; return false
         }.count
     }
 
-    /// Each operation's last result, in the order of those results
+    /// The last result of each operation, in the order of the results.
     var finalResults: [OperationResult] {
         var seen = Set<FileOperation>()
         return reversed().filter { seen.insert($0.operation).inserted }.reversed()
     }
 
+    /// The operations that failed, each with its error.
     public var failedOperations: [(operation: FileOperation, error: Error)] {
         finalResults.compactMap {
             if case .failure(let opError) = $0 {
@@ -29,6 +32,7 @@ extension Array where Element == OperationResult {
         }
     }
 
+    /// All operations, in the order of their last results.
     public var operations: [FileOperation] {
         finalResults.map { result in
             switch result {
@@ -40,7 +44,7 @@ extension Array where Element == OperationResult {
 }
 
 extension OperationResult {
-    /// The operation this result is for
+    /// The operation to which this result belongs.
     var operation: FileOperation {
         switch self {
             case .success(let success): success.operation

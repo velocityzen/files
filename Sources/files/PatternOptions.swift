@@ -1,7 +1,7 @@
 import ArgumentParser
 import FilesKit
 
-/// The options of every command that names media files by their tags
+/// The options for patterns, which several commands use.
 struct PatternOptions: ParsableArguments {
     @Option(
         name: .long,
@@ -27,9 +27,16 @@ struct PatternOptions: ParsableArguments {
     @Flag(name: .customLong("no-patterns"), help: "Turn off the patterns in .files")
     var noPatterns: Bool = false
 
-    /// The patterns of a run: a flag's, or else the one in the right directory's `.files`.
-    /// Only the pattern that applies is read, so a flag also replaces a wrong one. Fails with
-    /// everything that stops a run, so a user can correct all of it at once.
+    /// Returns the patterns for a command.
+    ///
+    /// An option replaces the pattern in the `.files` file of the right directory. The replaced
+    /// pattern is not parsed, so it does not have to be valid.
+    ///
+    /// - Parameters:
+    ///   - config: The settings from the `.files` files.
+    ///   - twoWay: Pass `true` for a two-way sync, which cannot use patterns.
+    /// - Returns: The patterns, or all errors for which the command must stop. The user can then
+    ///   correct all of them at once.
     func patterns(_ config: Config, twoWay: Bool = false) -> Result<
         PathPatterns, SettingErrors
     > {

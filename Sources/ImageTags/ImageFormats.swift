@@ -2,25 +2,30 @@ import FP
 import Foundation
 import MediaBytes
 
-/// Each image format keeps the EXIF block in a place of its own. An image without one is
-/// sound, and has no tags.
+// Each image format stores the EXIF block in a different place. An image without a block is not
+// damaged. It only has no tags.
 extension TagFormat<ImageTags> {
-    /// The file is the block. Most cameras write their raw files so.
+    /// TIFF, and the raw formats that have the structure of TIFF.
+    ///
+    /// The whole file is one EXIF block. Most cameras write their raw files in this way.
     static let tiff = TagFormat(
         fileExtensions: ["tif", "tiff", "dng", "cr2", "nef", "arw", "pef", "orf", "rw2"],
         recognizes: { TIFFDirectory.order(of: $0) != nil },
         read: EXIF.tags(in:))
 
+    /// JPEG, with the EXIF block in a segment before the pixels.
     static let jpeg = TagFormat(
         fileExtensions: ["jpg", "jpeg", "jpe"],
         recognizes: { $0.starts(with: [0xFF, 0xD8, 0xFF]) },
         read: { JPEG.exif(in: $0) |> tags })
 
+    /// PNG, with the EXIF block in the `eXIf` chunk.
     static let png = TagFormat(
         fileExtensions: ["png"],
         recognizes: { $0.starts(with: pngSignature) },
         read: { $0.chunk("eXIf", .png, from: pngSignature.count) |> tags })
 
+    /// WebP, with the EXIF block in the `EXIF` chunk of a RIFF file.
     static let webP = TagFormat(
         fileExtensions: ["webp"],
         recognizes: { $0.name(at: 0) == "RIFF" && $0.name(at: 8) == "WEBP" },
@@ -28,7 +33,7 @@ extension TagFormat<ImageTags> {
             file.form().flatMap { form in form.chunk("EXIF", .riff) } |> tags
         })
 
-    /// HEIC and AVIF, which differ in how they compress the pixels
+    /// HEIC and AVIF. Both have the same structure, but they compress the pixels differently.
     static let heif = TagFormat(
         fileExtensions: ["heic", "heif", "hif", "avif"],
         recognizes: { start in
@@ -36,20 +41,23 @@ extension TagFormat<ImageTags> {
             else {
                 return false
             }
-            // The main brand, then after its version the brands the file is compatible with
+            // The main brand is at offset 8 and its version at offset 12. After them come the
+            // other brands with which the file is compatible.
             return stride(from: 8, to: min(Int(length), start.count), by: 4).contains { offset in
                 offset != 12 && start.name(at: offset).map(heifBrands.contains) == true
             }
         },
         read: { HEIF.exif(in: $0) |> tags })
 
+    /// The raw files of newer Canon cameras.
     static let cr3 = TagFormat(
         fileExtensions: ["cr3"],
         recognizes: { $0.name(at: 4) == "ftyp" && $0.name(at: 8) == "crx " },
         read: CR3.tags(in:))
 
-    /// The raw files of Fujifilm. They hold a JPEG image of the photo, and the header says
-    /// where it starts.
+    /// The raw files of Fujifilm cameras.
+    ///
+    /// They contain a JPEG preview with the EXIF block. The header says where the preview starts.
     static let raf = TagFormat(
         fileExtensions: ["raf"],
         recognizes: { $0.starts(with: Data("FUJIFILMCCD-RAW ".utf8)) },
@@ -61,12 +69,13 @@ extension TagFormat<ImageTags> {
 
     private static let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 
-    /// Those of image collections, still images and sequences. A video has none of them.
+    /// The brands of still images, image collections and image sequences. A video has none of
+    /// these.
     private static let heifBrands: Set<String> = [
         "mif1", "msf1", "heic", "heix", "heim", "heis", "hevc", "hevx", "avif", "avis",
     ]
 
-    /// The tags of the block that was found, if there is one
+    /// Reads the tags in the EXIF block that a search found, or returns no tags if it found none.
     private static func tags(_ block: Result<ByteSection?, MediaTagsError>) -> Result<
         ImageTags, MediaTagsError
     > {
@@ -75,8 +84,9 @@ extension TagFormat<ImageTags> {
             .map { $0 ?? ImageTags() }
     }
 
-    /// The block after the label `Exif`, which JPEG needs before it and some programs write in
-    /// the other formats too
+    /// Returns the EXIF block without the label `Exif` before it.
+    ///
+    /// Only JPEG files need this label, but some programs also write it in other formats.
     private static func withoutLabel(_ block: ByteSection) -> Result<ByteSection, MediaTagsError> {
         block.read(at: 0, upTo: 6)
             .flatMap { start in block.section(from: start.starts(with: JPEG.exifLabel) ? 6 : 0) }

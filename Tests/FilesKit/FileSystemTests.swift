@@ -328,7 +328,7 @@ struct FileContentsProperties {
         }
     }
 
-    /// Changes at chunk boundaries and at the ends; positions wrap around the size
+    /// Changes at chunk boundaries and at the ends. Positions wrap around the size.
     static let change: Gen<Change> = .oneOf(
         .just(.none),
         Gen.oneOf(
@@ -385,8 +385,8 @@ struct FileContentsProperties {
         }
     }
 
-    /// A copy holds the source's bytes; the count it returns is the size; progress only goes
-    /// up, never past the size, and ends at it.
+    /// A copy holds the source's bytes, and the count that it returns is the size. Progress only
+    /// goes up, never past the size, and ends at it.
     @Test(.hegel(testCases: 100))
     func copiesHoldTheSameBytes() throws {
         try property(reaching: ["several chunks"]) { tc in

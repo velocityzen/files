@@ -91,8 +91,8 @@ struct DataValuesProperties {
         try property(reaching: ["ends at a NUL", "ends at the end", "zeros of two characters"]) {
             tc in
             let encoding = try tc.draw(Self.encodings, named: "encoding")
-            // Latin-1 and the Mac encoding hold only the first two. None is a space, so what is read back is the
-            // whole word.
+            // Latin-1 and the Mac encoding hold only the first two. None is a space, so what is
+            // read back is the whole word.
             let alphabet = [.latin1, .macRoman].contains(encoding) ? "Aé" : "AéĀ日😀"
             let word = try tc.draw(
                 .string(of: .characters(alphabet), count: 1...12), named: "word")

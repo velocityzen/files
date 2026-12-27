@@ -1,27 +1,31 @@
 import FilesKit
 import Foundation
 
-/// What `files check` says about one `.files`
+/// The result of `files check` for one `.files` file.
 struct SettingsReport {
+    /// The path of the file.
     let path: String
-    /// In the order of the lines
+    /// The problems, in the order of their lines.
     let problems: [SettingError]
-    /// What each right pattern does
+    /// A sentence with an example path for each valid pattern.
     private let examples: [String]
 
-    /// - Parameter path: Of a `.files`, or of the directory that it is in
+    /// Finds the problems in a `.files` file.
+    ///
+    /// - Parameter path: The path of the file or of its directory.
     static func check(_ path: String) async -> SettingsReport {
         var isDirectory: ObjCBool = false
         let isThere = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
         let file =
             isThere && !isDirectory.boolValue
             ? path : URL(filePath: path).appending(path: ".files").path(percentEncoded: false)
-        guard let config = await Config.read(isThere ? file : path) else {
+        guard let config = await Config.read(from: isThere ? file : path) else {
             return SettingsReport(missing: isThere ? file : path)
         }
         return SettingsReport(path: isThere ? file : path, config)
     }
 
+    /// Creates the report for a file that does not exist.
     private init(missing path: String) {
         self.path = path
         problems = [
@@ -32,9 +36,10 @@ struct SettingsReport {
         examples = []
     }
 
+    /// Creates the report for a file with these settings.
     private init(path: String, _ config: Config) {
         self.path = path
-        // Each pattern alone, so that one wrong pattern does not hide what the others do
+        // Parse each pattern separately, so that the valid ones still give an example
         let results = config.patterns.map { kind, setting in
             (kind, PathPatterns.parse([kind: setting], twoWay: config.twoWay ?? false))
         }
@@ -49,6 +54,7 @@ struct SettingsReport {
         }
     }
 
+    /// The lines to print.
     var text: String {
         let count = problems.isEmpty ? "no problems" : Status.count(problems.count, "problem")
         let lines =

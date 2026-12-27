@@ -1,13 +1,14 @@
 import FilesKit
 import Foundation
 
-/// Shows how far the reading of tags is. It comes before the first copy, and a memory card on a
-/// slow reader takes a while. A terminal gets one row on stderr, which is cleared at the end, so
-/// the results on stdout hold none of it.
+/// Shows the progress while the tags of the files are read.
+///
+/// This occurs before the first copy and can take some time, for example with a slow memory card.
+/// The progress is one row in the standard error output. The row disappears at the end.
 struct TagProgress: Sendable {
-    /// What the status says again once the tags are read
+    /// The status message for the time after all tags are read.
     let message: String
-    /// Writes to the terminal, or nil if stderr is not one
+    /// Writes text to the terminal. It is `nil` if the standard error output is not a terminal.
     let write: (@Sendable (String) -> Void)?
 
     init(then message: String, write: (@Sendable (String) -> Void)? = Self.terminal) {
@@ -15,6 +16,7 @@ struct TagProgress: Sendable {
         self.write = write
     }
 
+    /// Writes text to the standard error output, if this is a terminal.
     private static var terminal: (@Sendable (String) -> Void)? {
         guard isatty(STDERR_FILENO) != 0 else {
             return nil
@@ -22,6 +24,11 @@ struct TagProgress: Sendable {
         return { FileHandle.standardError.write(Data($0.utf8)) }
     }
 
+    /// Shows the progress.
+    ///
+    /// - Parameters:
+    ///   - read: The number of files whose tags are read.
+    ///   - total: The number of all files.
     func show(read: Int, of total: Int) {
         if read < total {
             write?("\r\u{001B}[KReading tags: \(read) of \(total)")

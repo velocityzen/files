@@ -1,44 +1,60 @@
 import Foundation
 
-/// What is wrong with a pattern, and where
+/// An error in the text of a ``PathPattern``.
 public struct PathPatternError: Error, Sendable, Equatable, LocalizedError {
+    /// The problem that a parser found in a pattern.
     public enum Problem: Sendable, Equatable {
+        /// The pattern has no text.
         case empty
+        /// Files of this kind have no tag with this name.
         case unknownTag(String, MediaKind)
+        /// The name of a tag is missing in the braces, as in `{}`.
         case missingTag
+        /// A `{` has no `}` after it.
         case unclosedBrace
+        /// A `}` has no `{` before it.
         case unopenedBrace
+        /// A text in quotes has no closing quote.
         case unclosedQuote
-        /// Something other than the end of the braces after the text in quotes
+        /// The text in quotes is not the last part in the braces, as in `{"Singles"|album}`.
         case textNotLast
+        /// This character has no meaning after a `\`.
         case unknownEscape(Character)
+        /// There is no filter with this name.
         case unknownFilter(String)
-        /// A filter for numbers after a text, one for texts after a number, or one for totals
-        /// after a number that has none
-        case filterForOtherTag(TagFilter, PathTag)
-        /// No number in parentheses after a filter, or one that makes no sense
-        case filterNumber(TagFilter)
-        /// A number in parentheses, or nothing in them, after a filter that takes none
-        case filterWithoutNumber(TagFilter)
-        /// No two texts in parentheses after a filter, or nothing to look for
-        case filterTexts(TagFilter)
+        /// The tag cannot have this filter. For example, `pad` is only for numbers.
+        case unsupportedFilter(TagFilter, PathTag)
+        /// The filter needs a number in parentheses, but there is none, or it is out of range.
+        case invalidFilterNumber(TagFilter)
+        /// The filter has parentheses, but it takes no value.
+        case unexpectedFilterValue(TagFilter)
+        /// The filter needs two texts in parentheses, but one is missing, or the first is empty.
+        case invalidFilterTexts(TagFilter)
+        /// The text after a filter contains a quote without a `\` before it.
         case quoteAfterFilter
+        /// The name of a folder or the file is empty.
         case emptyName
+        /// The name of a folder or the file starts with a dot, so the item is hidden.
         case hiddenName
+        /// The braces contain a `/`. A folder can only start outside the braces.
         case slashInBraces
+        /// The pattern ends with a `/`, so it has no file name.
         case slashAtEnd
     }
 
+    /// The problem in the pattern.
     public let problem: Problem
-    /// The character in the pattern, counted from 1
+    /// The position of the character at which the problem is. The first character is 1.
     public let position: Int
 
+    /// A description of the problem with its position.
     public var errorDescription: String? {
         "\(problem.description) (character \(position))"
     }
 }
 
 extension PathPatternError.Problem: CustomStringConvertible {
+    /// A description of the problem, usually with a hint that helps to correct it.
     public var description: String {
         switch self {
             case .empty: "the pattern is empty"
@@ -53,16 +69,16 @@ extension PathPatternError.Problem: CustomStringConvertible {
                 "`\\\(character)` has no meaning. A `\\` goes before `{`, `}`, `\"`, `#` or `\\`"
             case .unknownFilter(let name):
                 "unknown filter `\(name)`. " + TagFilter.hint(for: name)
-            case .filterForOtherTag(let filter, let tag):
+            case .unsupportedFilter(let filter, let tag):
                 "`\(filter.rawValue)` has no meaning for {\(tag.rawValue)}. It is for "
                     + filter.purpose
-            case .filterNumber(let filter):
+            case .invalidFilterNumber(let filter):
                 "`\(filter.rawValue)` needs a number"
                     + (filter.numbers.map { " from \($0.lowerBound) to \($0.upperBound)" } ?? "")
                     + " in parentheses, as in \(filter.example)"
-            case .filterWithoutNumber(let filter):
+            case .unexpectedFilterValue(let filter):
                 "`\(filter.rawValue)` takes no parentheses. Write \(filter.example)"
-            case .filterTexts(let filter):
+            case .invalidFilterTexts(let filter):
                 "`\(filter.rawValue)` needs a text to look for and a new one in parentheses, as in "
                     + "\(filter.example). A text with a comma, or with a space at an end, needs"
                     + " quotes"
@@ -77,7 +93,9 @@ extension PathPatternError.Problem: CustomStringConvertible {
 }
 
 extension PathTag {
-    /// The tag that was meant, or else all the right ones
+    /// Returns a hint for a tag that does not exist.
+    ///
+    /// The hint is the tag that the user probably meant, or else a list of all tags of the kind.
     fileprivate static func hint(for name: String, in kind: MediaKind) -> String {
         let names = tags(of: kind).map(\.rawValue)
         let kinds = MediaKind.allCases.filter { tags(of: $0).map(\.rawValue).contains(name) }
@@ -90,6 +108,7 @@ extension PathTag {
 }
 
 extension MediaKind {
+    /// The name of the kind in the plural, for a message.
     fileprivate var plural: String {
         switch self {
             case .image: "images"
@@ -100,28 +119,32 @@ extension MediaKind {
 }
 
 extension TagFilter {
-    /// The filter that was meant, or else all of them
+    /// Returns a hint for a filter that does not exist.
+    ///
+    /// The hint is the filter that the user probably meant, or else a list of all filters.
     fileprivate static func hint(for name: String) -> String {
         name.misspelled(oneOf: allCases.map(\.rawValue))
             .map { "Did you mean `\($0)`?" }
             ?? "The filters are \(allCases.map(\.example).joined(separator: ", "))"
     }
 
+    /// The values that can have this filter, for a message.
     fileprivate var purpose: String {
         switch self {
             case .pad: "numbers, such as {track} and {month}"
-            case .gt, .lt, .eq: "{track} and {disc}"
+            case .greaterThan, .lessThan, .equalTo: "{track} and {disc}"
             case .titlecase, .lowercase, .uppercase, .first, .last, .truncate, .replace:
                 "texts, such as {title} and {artist}"
         }
     }
 
+    /// An example of the filter in a pattern, for a message.
     fileprivate var example: String {
         switch self {
             case .pad: "`{track:pad(3)}`"
-            case .gt: "`{disc:gt(1)}`"
-            case .lt: "`{track:lt(100)}`"
-            case .eq: "`{disc:eq(1)}`"
+            case .greaterThan: "`{disc:gt(1)}`"
+            case .lessThan: "`{track:lt(100)}`"
+            case .equalTo: "`{disc:eq(1)}`"
             case .titlecase, .lowercase, .uppercase: "`{title:\(rawValue)}`"
             case .first: "`{artist:first(1)}`"
             case .last: "`{file:last(4)}`"

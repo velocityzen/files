@@ -1,10 +1,12 @@
 import FPBracket
 import Foundation
 
-/// The attributes of a file this module reads and restores
+/// The attributes of a file that a copy must keep.
 struct FileAttributes: Sendable, Equatable {
+    /// The size of the file, in bytes.
     var size: Int64
     var modificationDate: Date?
+    /// The permission bits, such as `0o644`.
     var posixPermissions: Int?
 
     init(size: Int64, modificationDate: Date? = nil, posixPermissions: Int? = nil) {
@@ -27,14 +29,14 @@ struct FileAttributes: Sendable, Equatable {
     }
 }
 
-/// The failure a POSIX call reported in `errno`
+/// Creates an error from `errno`, after a call to the system failed.
 private func posixFailure(_ operation: FileSystemError.Operation, path: String) -> FileSystemError {
     FileSystemError(
         operation: operation, path: path,
         reason: FileSystemError.Reason(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)))
 }
 
-/// Runs a FileManager call and turns what it throws into a `FileSystemError`
+/// Runs a function that uses `FileManager`, and converts its error to a ``FileSystemError``.
 private func perform<Success>(
     _ operation: FileSystemError.Operation,
     path: String,
@@ -51,38 +53,39 @@ private func perform<Success>(
 
 // MARK: - Checks
 
-/// Whether anything exists at the path, following symlinks
+/// Returns `true` if an item exists at the path. This follows symbolic links.
 func fileExists(at path: String) -> Bool {
     FileManager.default.fileExists(atPath: path)
 }
 
-/// Whether a directory exists at the path, following symlinks
+/// Returns `true` if a directory exists at the path. This follows symbolic links.
 func directoryExists(at path: String) -> Bool {
     var isDirectory: ObjCBool = false
     return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
         && isDirectory.boolValue
 }
 
-/// Whether something other than a directory exists at the path, following symlinks
+/// Returns `true` if an item that is not a directory exists at the path. This follows symbolic
+/// links.
 func regularFileExists(at path: String) -> Bool {
     var isDirectory: ObjCBool = false
     return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
         && !isDirectory.boolValue
 }
 
+/// Returns `true` if the user can run the file at the path as a program.
 func isExecutableFile(at path: String) -> Bool {
     FileManager.default.isExecutableFile(atPath: path)
 }
 
 // MARK: - Paths
 
-/// The absolute form of a path, resolved against the working directory the way
-/// `URL(fileURLWithPath:)` resolves it
+/// Returns the absolute form of a path. A relative path starts at the working directory.
 func absolutePath(_ path: String) -> String {
     URL(fileURLWithPath: path).path(percentEncoded: false)
 }
 
-/// The path with every symbolic link, `.` and `..` resolved, or nil if it doesn't exist
+/// Returns the path without symbolic links, `.` and `..`, or `nil` if there is no item at the path.
 func canonicalPath(_ path: String) -> String? {
     guard let resolved = realpath(path, nil) else {
         return nil
@@ -91,20 +94,23 @@ func canonicalPath(_ path: String) -> String? {
     return String(cString: resolved)
 }
 
-/// A relative path inside a directory. It is the path `URL.appendingPathComponent` builds,
-/// joined as text, since that call also checks the disk for whether the result is a
-/// directory, once for every path built.
+/// Returns the path of an item in a directory.
+///
+/// The result is the same as with `appendingPathComponent` of `URL`. That method also reads the
+/// disk to find out whether the item is a directory, which is slow for many paths.
 func joinPath(_ directory: String, _ relativePath: String) -> String {
     directory.hasSuffix("/") ? directory + relativePath : directory + "/" + relativePath
 }
 
-/// Which item a path names on its volume
+/// The numbers that identify an item on its volume. Two paths of one item have the same identity.
 struct ItemIdentity: Hashable {
     let device: UInt64
     let inode: UInt64
 }
 
-/// The identity of the item at the path, a symbolic link itself rather than its target
+/// Returns the identity of the item at the path, or `nil` if there is none.
+///
+/// For a symbolic link, this is the identity of the link itself.
 func itemIdentity(at path: String) -> ItemIdentity? {
     var info = stat()
     guard lstat(path, &info) == 0 else {
@@ -115,14 +121,17 @@ func itemIdentity(at path: String) -> ItemIdentity? {
         inode: UInt64(truncatingIfNeeded: info.st_ino))
 }
 
-/// What kind of item a path names, a symbolic link itself rather than its target
+/// The kind of an item in a directory.
 enum ItemKind {
     case file
     case folder
-    /// A symbolic link, named pipe, socket or device
+    /// A symbolic link, a named pipe, a socket or a device.
     case other
 }
 
+/// Returns the kind of the item at the path, or `nil` if there is none.
+///
+/// This does not follow symbolic links.
 func itemKind(at path: String) -> ItemKind? {
     var info = stat()
     guard lstat(path, &info) == 0 else {
@@ -135,12 +144,17 @@ func itemKind(at path: String) -> ItemKind? {
     }
 }
 
-/// Lists the items a folder holds, each by its name as the volume stores it, the bytes
-/// without the terminating zero, its kind, and a file's size, until `body` returns false or
-/// the list ends. The kind is nil where the listing doesn't give one, as on some volumes or
-/// for a whiteout, and the size is nil where it doesn't give one, as on Linux: only a look-up
-/// can tell those. The name is valid only during the call. Returns false when the folder
-/// can't be opened or read to its end.
+/// Lists the items in a folder.
+///
+/// - Parameters:
+///   - folder: The path of the folder.
+///   - body: A function that receives each item. Return `false` from it to stop the list. It
+///     receives these values:
+///     - The bytes of the name, as the volume stores them. They are valid only during the call.
+///     - The kind of the item, or `nil` if the volume does not report it.
+///     - The size of a file, or `nil` if the system does not report it, which is always the case
+///       on Linux.
+/// - Returns: `false` if the folder cannot be opened or read to its end.
 func listItems(
     in folder: String, _ body: (Slice<UnsafeRawBufferPointer>, ItemKind?, Int64?) -> Bool
 ) -> Bool {
@@ -171,10 +185,15 @@ func listItems(
 }
 
 #if canImport(Darwin)
-/// `listItems(in:_:)` through getattrlistbulk, which gives each item's kind and a file's size
-/// with its name, so a file's size needs no lstat of its own. Each entry in the buffer is
-/// its length, the set of attributes it holds, then those it holds of the error, the name,
-/// the kind and the size, in that order, each at a 4-byte boundary.
+/// Lists the items in a folder with `getattrlistbulk`.
+///
+/// This call gives the name, the kind and the size of many items at once, so it is not necessary to
+/// call `lstat` for each file. An entry in its buffer contains these values in this order, each at
+/// a multiple of four bytes:
+///
+/// 1. The length of the entry.
+/// 2. The set of attributes that the entry has.
+/// 3. The attributes of that set: the error, the name, the kind and the size.
 private func listItemsInBulk(
     in folder: String, _ body: (Slice<UnsafeRawBufferPointer>, ItemKind?, Int64?) -> Bool
 ) -> Bool {
@@ -212,7 +231,7 @@ private func listItemsInBulk(
             }
             var name: Slice<UnsafeRawBufferPointer>?
             if returned.commonattr & attrgroup_t(ATTR_CMN_NAME) != 0 {
-                // The name lies past the fixed fields, from where its reference starts
+                // The offset of the name counts from the start of this reference
                 let reference = field.loadUnaligned(as: attrreference_t.self)
                 let bytes = UnsafeRawBufferPointer(
                     start: field + Int(reference.attr_dataoffset),
@@ -239,7 +258,7 @@ private func listItemsInBulk(
                 size = Int64(field.loadUnaligned(as: off_t.self))
             }
             entry += length
-            // An entry whose attributes failed is left to a look-up
+            // If the attributes of an entry have an error, the caller must read them again
             if let name, !body(name, failed ? nil : kind, failed ? nil : size) {
                 return true
             }
@@ -248,8 +267,9 @@ private func listItemsInBulk(
 }
 #endif
 
-/// Whether two different paths name one item, such as `a` and `A` on a case-insensitive
-/// volume
+/// Returns `true` if two different paths belong to one item.
+///
+/// For example, `a` and `A` are one item on a volume that ignores the letter case.
 func namesSameItem(_ path: String, _ other: String) -> Bool {
     guard path != other, let identity = itemIdentity(at: path) else {
         return false
@@ -259,10 +279,10 @@ func namesSameItem(_ path: String, _ other: String) -> Bool {
 
 // MARK: - Reading
 
-/// The attributes of the item itself, a symbolic link included, as
-/// `FileManager.attributesOfItem` returns them. That call also reads every extended
-/// attribute, the data protection class and the owner's names, which made it most of the
-/// cost of comparing two small files.
+/// Reads the attributes of an item. This does not follow symbolic links.
+///
+/// The values are the same as from `attributesOfItem` of `FileManager`. That method also reads many
+/// other attributes, which takes more time than to compare two small files.
 func fileAttributes(at path: String) -> Result<FileAttributes, FileSystemError> {
     var info = stat()
     guard lstat(path, &info) == 0 else {
@@ -271,21 +291,26 @@ func fileAttributes(at path: String) -> Result<FileAttributes, FileSystemError> 
     return .success(FileAttributes(info))
 }
 
+/// Reads the whole content of a file.
 func fileContents(at path: String, options: Data.ReadingOptions = []) -> Result<
     Data, FileSystemError
 > {
-    // Data(contentsOf:) says why a read failed; FileManager.contents(atPath:) only returns nil
+    // `Data(contentsOf:)` gives the reason of an error, but `contents(atPath:)` of FileManager
+    // returns only `nil`
     perform(.read, path: path) { _ in
         try Data(contentsOf: URL(filePath: path, directoryHint: .notDirectory), options: options)
     }
 }
 
-/// Bytes read from each file at a time when comparing contents
+/// The number of bytes to read from each file at a time when two files are compared.
 private let comparisonChunkSize = 256 * 1024
 
-/// Whether two files hold the same bytes, following symbolic links. They are read a chunk at
-/// a time, so memory stays flat however large the files are, and the first difference ends
-/// the reading.
+/// Compares the content of two files. This follows symbolic links.
+///
+/// This reads the files in small parts, so it needs little memory for files of any size. It stops
+/// at the first difference.
+///
+/// - Returns: `true` if both files have the same bytes.
 func fileContentsEqual(_ left: String, _ right: String) -> Result<Bool, FileSystemError> {
     let files = openForReading(left).flatMap { leftFile in
         openForReading(right).map { rightFile in (leftFile, rightFile) }
@@ -293,13 +318,14 @@ func fileContentsEqual(_ left: String, _ right: String) -> Result<Bool, FileSyst
     return files { leftFile, rightFile in contentsEqual(leftFile, rightFile) }
 }
 
+/// Compares the rest of two open files.
 private func contentsEqual(_ left: OpenFile, _ right: OpenFile) -> Result<Bool, FileSystemError> {
-    // A small file gets a buffer one byte larger than itself, so one chunk reaches its end
+    // For a small file, the buffer is one byte larger than the file, so one read reaches its end
     let chunkSize = left.size().map { min(comparisonChunkSize, $0 + 1) } ?? comparisonChunkSize
     return withHeapBuffer(byteCount: 2 * chunkSize) { buffer in
         let leftBuffer = UnsafeMutableRawBufferPointer(rebasing: buffer[..<chunkSize])
         let rightBuffer = UnsafeMutableRawBufferPointer(rebasing: buffer[chunkSize...])
-        // A heap buffer always has an address; Glibc's memcmp takes no nil
+        // A buffer on the heap always has an address, but `memcmp` on Linux does not accept `nil`
         guard let leftBytes = leftBuffer.baseAddress, let rightBytes = rightBuffer.baseAddress
         else {
             return .success(false)
@@ -316,7 +342,7 @@ private func contentsEqual(_ left: OpenFile, _ right: OpenFile) -> Result<Bool, 
             else {
                 return .success(false)
             }
-            // A chunk that isn't full is the end of both files
+            // If the buffer is not full, both files end here
             if leftCount < chunkSize {
                 return .success(true)
             }
@@ -324,10 +350,11 @@ private func contentsEqual(_ left: OpenFile, _ right: OpenFile) -> Result<Bool, 
     }
 }
 
-/// Runs `body` with a buffer on the heap. Buffers for file contents are hundreds of KB, and a
-/// temporary allocation that large can be reserved on the stack: one of a constant size is
-/// reserved there when the function starts, even if it then goes to the heap. A concurrency
-/// thread has a 512 KB stack, and overflowing it crashes with SIGBUS.
+/// Runs a function with a temporary buffer on the heap.
+///
+/// `withUnsafeTemporaryAllocation` is not safe here, because it can use the stack for a large
+/// buffer. The stack of a Swift concurrency thread has only 512 KB, and the process crashes if it
+/// is full.
 private func withHeapBuffer<Value>(
     byteCount: Int,
     _ body: (UnsafeMutableRawBufferPointer) -> Value
@@ -337,19 +364,22 @@ private func withHeapBuffer<Value>(
     return body(buffer)
 }
 
-/// A file opened for reading, see `openForReading(_:)`
+/// A file that is open to read it. Use `openForReading(_:)` to open one.
 struct OpenFile {
     let descriptor: Int32
     let path: String
 
-    /// The size of the open file, or nil if it can't be read
+    /// Returns the size of the file, or `nil` if it cannot be read.
     func size() -> Int? {
         var info = stat()
         return fstat(descriptor, &info) == 0 ? Int(info.st_size) : nil
     }
 
-    /// Reads from the current offset until the buffer is full or the file ends
-    /// - Returns: The number of bytes read, less than the buffer holds only at the end
+    /// Reads bytes until the buffer is full or the file ends.
+    ///
+    /// - Parameter buffer: The buffer for the bytes.
+    /// - Returns: The number of bytes. It is less than the size of the buffer only at the end of
+    ///   the file.
     func readChunk(into buffer: UnsafeMutableRawBufferPointer) -> Result<Int, FileSystemError> {
         guard let start = buffer.baseAddress else {
             return .success(0)
@@ -368,21 +398,21 @@ struct OpenFile {
         return .success(filled)
     }
 
-    /// Reads up to `count` bytes from the current offset, fewer only at the end of the file
+    /// Reads a number of bytes. The result has fewer bytes only at the end of the file.
     func readData(count: Int) -> Result<Data, FileSystemError> {
         var data = Data(count: count)
         let read = data.withUnsafeMutableBytes { readChunk(into: $0) }
         return read.map { count in data.prefix(count) }
     }
 
-    /// Moves the offset the next read starts at
+    /// Sets the offset at which the next read starts.
     func seek(to offset: Int) -> Result<Void, FileSystemError> {
         lseek(descriptor, off_t(offset), SEEK_SET) >= 0
             ? .success(()) : .failure(posixFailure(.read, path: path))
     }
 }
 
-/// Opens a file read-only, following symbolic links
+/// Opens a file to read it. This follows symbolic links.
 func openFileDescriptor(forReadingAt path: String) -> Result<OpenFile, FileSystemError> {
     let descriptor = open(path, O_RDONLY | O_CLOEXEC)
     return descriptor >= 0
@@ -390,13 +420,22 @@ func openFileDescriptor(forReadingAt path: String) -> Result<OpenFile, FileSyste
         : .failure(posixFailure(.read, path: path))
 }
 
-/// Closes a file opened for reading. Closing a file that was only read can't lose data, so
-/// a failure is not reported.
+/// Closes a file that was open to read it.
+///
+/// This always succeeds. No data can be lost, so an error does not matter.
 func closeFileDescriptor(_ file: OpenFile) -> Result<Void, FileSystemError> {
     _ = close(file.descriptor)
     return .success(())
 }
 
+/// Creates an enumerator for the content of a directory and its subdirectories.
+///
+/// - Parameters:
+///   - url: The directory.
+///   - keys: The attributes to read for each item.
+///   - options: The options of the enumerator.
+///   - onError: A function that receives the error for each item that cannot be read. The
+///     enumerator then continues with the next item.
 func directoryEnumerator(
     at url: URL,
     includingPropertiesForKeys keys: [URLResourceKey],
@@ -421,7 +460,7 @@ func directoryEnumerator(
 
 // MARK: - Writing
 
-/// Sets the permissions and modification date that are present in `attributes`
+/// Sets the permissions and the modification date of a file. Values that are `nil` do not change.
 func setFileAttributes(_ attributes: FileAttributes, at path: String) -> Result<
     Void, FileSystemError
 > {
@@ -431,12 +470,14 @@ func setFileAttributes(_ attributes: FileAttributes, at path: String) -> Result<
     return perform(.setAttributes, path: path) { try $0.setAttributes(values, ofItemAtPath: path) }
 }
 
-/// A file opened for writing, see `createForWriting(_:)` and `openForUpdating(_:)`
+/// A file that is open to write to it.
+///
+/// Use `createForWriting(_:)` or `openForUpdating(_:)` to open one.
 struct OutputFile {
     let descriptor: Int32
     let path: String
 
-    /// Writes all of the bytes at the current offset
+    /// Writes all bytes at the current offset.
     func writeChunk(_ bytes: UnsafeRawBufferPointer) -> Result<Void, FileSystemError> {
         guard let start = bytes.baseAddress else {
             return .success(())
@@ -453,13 +494,15 @@ struct OutputFile {
         return .success(())
     }
 
+    /// Writes all bytes at the current offset.
     func writeChunk(_ data: Data) -> Result<Void, FileSystemError> {
         data.withUnsafeBytes { writeChunk($0) }
     }
 }
 
-/// Creates a file and opens it for writing; anything already at the path, a symbolic link
-/// included, fails it
+/// Creates a file and opens it to write to it.
+///
+/// This fails if an item already exists at the path. A symbolic link also counts.
 func createFileDescriptor(forWritingAt path: String) -> Result<OutputFile, FileSystemError> {
     let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
     return descriptor >= 0
@@ -467,7 +510,7 @@ func createFileDescriptor(forWritingAt path: String) -> Result<OutputFile, FileS
         : .failure(posixFailure(.write, path: path))
 }
 
-/// Opens an existing file for writing at its start, without truncating it
+/// Opens an existing file to write to it. The content of the file stays.
 func openFileDescriptor(forUpdatingAt path: String) -> Result<OutputFile, FileSystemError> {
     let descriptor = open(path, O_WRONLY | O_CLOEXEC)
     return descriptor >= 0
@@ -475,19 +518,25 @@ func openFileDescriptor(forUpdatingAt path: String) -> Result<OutputFile, FileSy
         : .failure(posixFailure(.write, path: path))
 }
 
-/// Closes a written file. Some volumes, network ones especially, only report a failed write
-/// when the file is closed, so that failure is the write's.
+/// Closes a file that was open to write to it.
+///
+/// Some volumes, such as network volumes, report the error of a write only at this point.
 func closeFileDescriptor(_ file: OutputFile) -> Result<Void, FileSystemError> {
     close(file.descriptor) == 0 ? .success(()) : .failure(posixFailure(.write, path: file.path))
 }
 
-/// Bytes read and written at a time when copying contents
+/// The number of bytes to read and write at a time when a file is copied.
 let copyChunkSize = 1024 * 1024
 
-/// Copies what is left to read in `input` to `output`, a chunk at a time, so memory stays
-/// flat however large the file is
-/// - Parameter onChunk: Called with the bytes copied so far after each chunk
-/// - Returns: The number of bytes copied
+/// Copies the rest of one open file to another.
+///
+/// This copies the file in small parts, so it needs little memory for a file of any size.
+///
+/// - Parameters:
+///   - input: The file to read.
+///   - output: The file to write.
+///   - onChunk: A function that receives the number of copied bytes after each part.
+/// - Returns: The number of copied bytes.
 func copyContents(
     from input: OpenFile,
     to output: OutputFile,
@@ -506,7 +555,7 @@ func copyContents(
             if count > 0 {
                 onChunk(copied)
             }
-            // A chunk that isn't full is the end of the file
+            // If the buffer is not full, the file ends here
             if count < buffer.count {
                 return .success(copied)
             }
@@ -514,8 +563,15 @@ func copyContents(
     }
 }
 
-/// Copies a file's bytes into a new file, see `copyContents(from:to:onChunk:)`. Only the
-/// bytes are copied: the new file has fresh metadata.
+/// Copies the bytes of a file to a new file.
+///
+/// The new file does not get the attributes of the source, such as its modification date.
+///
+/// - Parameters:
+///   - source: The path of the file to read.
+///   - destination: The path of the new file.
+///   - onChunk: A function that receives the number of copied bytes after each part.
+/// - Returns: The number of copied bytes.
 func copyFileContents(
     from source: String,
     to destination: String,
@@ -527,6 +583,7 @@ func copyFileContents(
     return files { input, output in copyContents(from: input, to: output, onChunk: onChunk) }
 }
 
+/// Writes bytes to a file, and creates it if it does not exist.
 func writeFile(_ data: Data, to path: String, options: Data.WritingOptions = []) -> Result<
     Void, FileSystemError
 > {
@@ -535,9 +592,11 @@ func writeFile(_ data: Data, to path: String, options: Data.WritingOptions = [])
     }
 }
 
-/// Creates a directory and any missing parents; an existing directory is fine. It is
-/// `mkdir -p` made of POSIX calls, so a failure says why on every platform: Foundation on
-/// Linux reports a file where a parent should be only as an unknown write error.
+/// Creates a directory and all parent directories that do not exist.
+///
+/// This succeeds if the directory already exists. It uses POSIX calls, because their errors have a
+/// clear reason on each platform. Foundation on Linux reports only an unknown error if a parent is
+/// a file.
 func createDirectory(at path: String) -> Result<Void, FileSystemError> {
     if mkdir(path, 0o777) == 0 {
         return .success(())
@@ -554,7 +613,7 @@ func createDirectory(at path: String) -> Result<Void, FileSystemError> {
                 if mkdir(path, 0o777) == 0 {
                     return .success(())
                 }
-                // Something else may have created it in between
+                // Another process can create the directory at the same time
                 return errno == EEXIST
                     ? existingDirectory(at: path)
                     : .failure(posixFailure(.createDirectory, path: path))
@@ -564,36 +623,45 @@ func createDirectory(at path: String) -> Result<Void, FileSystemError> {
     }
 }
 
-/// Success if what already exists at the path is a directory
+/// Succeeds if the item that already exists at the path is a directory.
 private func existingDirectory(at path: String) -> Result<Void, FileSystemError> {
     directoryExists(at: path)
         ? .success(())
         : .failure(FileSystemError(operation: .createDirectory, path: path, reason: .alreadyExists))
 }
 
+/// Copies an item with all its attributes.
 func copyItem(at source: String, to destination: String) -> Result<Void, FileSystemError> {
     perform(.copy, path: source, destination: destination) {
         try $0.copyItem(atPath: source, toPath: destination)
     }
 }
 
-/// Whether copies clone files where the volume can. Tests turn it off to reach the streamed
-/// copy, which Linux and volumes that cannot clone take.
+/// The switch for file clones.
+///
+/// A clone is a copy that uses the same blocks on the disk as its source. Tests turn clones off to
+/// test the normal copy, which Linux and some volumes need.
 enum Cloning {
     @TaskLocal static var isEnabled = true
 }
 
-/// Clones a file on a volume whose files can share blocks, such as APFS, keeping what
-/// `copyItem` keeps. The clone is created whole or not at all, and an item already at the
-/// destination fails it, a symbolic link included. Returns nil where the volume can't clone,
-/// such as across volumes or on Linux, or on any other failure, for a copy to do the work and
-/// report what fails.
+/// Clones a file, if the volume can do this.
+///
+/// A clone uses the same blocks on the disk as its source, so it needs almost no time and space. It
+/// keeps the same attributes as a copy. There is never an incomplete clone at the destination.
+///
+/// - Parameters:
+///   - source: The path of the file.
+///   - destination: The path of the clone.
+/// - Returns: An error if an item already exists at the destination. A symbolic link also counts.
+///   The result is `nil` if the clone is not possible for a different reason, for example on Linux
+///   or between two volumes. In that case, copy the file.
 func cloneItem(at source: String, to destination: String) -> Result<Void, FileSystemError>? {
     #if canImport(Darwin)
     guard Cloning.isEnabled else {
         return nil
     }
-    // copyfile's forced clone drops the access control list, so clonefile is asked to keep it
+    // `copyfile` does not keep the access control list of a clone, but `clonefile` can
     if clonefile(source, destination, UInt32(CLONE_NOFOLLOW | CLONE_ACL)) == 0 {
         return .success(())
     }
@@ -608,14 +676,17 @@ func cloneItem(at source: String, to destination: String) -> Result<Void, FileSy
     #endif
 }
 
+/// Moves an item. This fails if an item already exists at the destination.
 func moveItem(at source: String, to destination: String) -> Result<Void, FileSystemError> {
     perform(.move, path: source, destination: destination) {
         try $0.moveItem(atPath: source, toPath: destination)
     }
 }
 
-/// Moves a file into place, atomically replacing an existing file at the destination. The
-/// moved file keeps its own metadata instead of merging in the old file's.
+/// Moves a file, and replaces a file that already exists at the destination.
+///
+/// The change occurs in one step, so there is always a complete file at the destination. The new
+/// file keeps its own attributes.
 func moveReplacingItem(at source: String, to destination: String) -> Result<
     Void, FileSystemError
 > {
@@ -632,11 +703,12 @@ func moveReplacingItem(at source: String, to destination: String) -> Result<
     }
 }
 
+/// Deletes an item. A directory is deleted with its content.
 func removeItem(at path: String) -> Result<Void, FileSystemError> {
     perform(.remove, path: path) { try $0.removeItem(atPath: path) }
 }
 
-/// Removes an item; one that is already gone counts as removed
+/// Deletes an item. This also succeeds if there is no item at the path.
 func removeItemIfPresent(at path: String) -> Result<Void, FileSystemError> {
     removeItem(at: path).flatMapError { error in
         error.reason == .notFound ? .success(()) : .failure(error)

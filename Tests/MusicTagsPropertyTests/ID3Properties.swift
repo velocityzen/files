@@ -60,10 +60,10 @@ struct ID3Properties {
                     hasLength: try tc.draw(.bool(probability: 0.2), named: "has length"))
             ]
         }
-        let isUnsynchronised = try tc.draw(.bool(), named: "is unsynchronised")
+        let isUnsynchronized = try tc.draw(.bool(), named: "is unsynchronized")
         return ID3Tag(
             version: version, frames: frames,
-            isUnsynchronised: isUnsynchronised && !hasPlainSizes,
+            isUnsynchronized: isUnsynchronized && !hasPlainSizes,
             hasExtendedHeader: try tc.draw(.bool(probability: 0.3), named: "has extended header"),
             hasFooter: try tc.draw(.bool(probability: 0.3), named: "has footer"),
             hasPlainSizes: hasPlainSizes, padding: try tc.draw(.int(in: 0...30), named: "padding"))
@@ -89,7 +89,7 @@ struct ID3Properties {
     func tagReadsBack() throws {
         try property(
             reaching: [
-                "version 2", "version 3", "version 4", "plain sizes", "unsynchronised", "mp3",
+                "version 2", "version 3", "version 4", "plain sizes", "unsynchronized", "mp3",
                 "flac", "wav", "aiff",
             ]
         ) { tc in
@@ -109,7 +109,7 @@ struct ID3Properties {
 
             try tc.event("\(container)")
             try tc.event("version \(tag.version)")
-            if tag.isUnsynchronised { try tc.event("unsynchronised") }
+            if tag.isUnsynchronized { try tc.event("unsynchronized") }
             if tag.hasPlainSizes { try tc.event("plain sizes") }
         }
     }

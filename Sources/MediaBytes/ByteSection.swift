@@ -1,14 +1,19 @@
 import FP
 import Foundation
 
-/// A part of a file, such as one chunk. Its offsets count from its own start, and nothing
-/// outside it can be read. Reads share the limit of the file's reader.
+/// A part of a file, such as one chunk.
+///
+/// Offsets count from the start of the section. A read outside the section fails, so a parser
+/// cannot leave the part that it works on. All sections of a file share the read limit of its
+/// ``ByteReader``.
 package struct ByteSection {
     private let reader: ByteReader
+    /// The offset of the section in the file.
     private let start: Int
+    /// The size of the section, in bytes.
     package let size: Int
 
-    /// The whole file
+    /// Creates a section that covers the whole file.
     package init(_ reader: ByteReader) {
         self.init(reader: reader, start: 0, size: reader.size)
     }
@@ -19,22 +24,32 @@ package struct ByteSection {
         self.size = size
     }
 
-    /// Exactly `count` bytes from `offset`
+    /// Reads exactly `count` bytes, starting at `offset`.
+    ///
+    /// - Returns: The bytes, or ``MediaTagsError/damaged`` if the range is not inside the section.
     package func read(at offset: Int, count: Int) -> Result<Data, MediaTagsError> {
         section(at: offset, count: count).flatMap { reader.read(at: $0.start, count: count) }
     }
 
-    /// Up to `count` bytes from `offset`, fewer where the section ends
+    /// Reads up to `count` bytes, starting at `offset`. Returns fewer if the section ends first.
     package func read(at offset: Int, upTo count: Int) -> Result<Data, MediaTagsError> {
         read(at: offset, count: min(count, max(0, size - offset)))
     }
 
-    /// Every byte
+    /// Reads the whole section.
     package func readAll() -> Result<Data, MediaTagsError> {
         read(at: 0, count: size)
     }
 
-    /// One integer. Several that are side by side cost less as one read.
+    /// Reads one unsigned integer.
+    ///
+    /// To read several integers that are side by side, read their bytes once and use
+    /// `Data.integer(_:at:_:)`. One read costs less than many.
+    ///
+    /// - Parameters:
+    ///   - type: The type of the integer, which also gives its width.
+    ///   - offset: The offset of the first byte.
+    ///   - order: The order of the bytes.
     package func integer<Value: FixedWidthInteger & UnsignedInteger>(
         _ type: Value.Type, at offset: Int, _ order: ByteOrder
     ) -> Result<Value, MediaTagsError> {
@@ -42,15 +57,20 @@ package struct ByteSection {
             .flatMap { .fromOptional($0.integer(type, at: 0, order), error: .damaged) }
     }
 
+    /// Returns the part of this section that has `count` bytes and starts at `offset`.
+    ///
+    /// This reads nothing from the file.
+    ///
+    /// - Returns: The part, or ``MediaTagsError/damaged`` if it is not inside this section.
     package func section(at offset: Int, count: Int) -> Result<ByteSection, MediaTagsError> {
-        // Compared without adding the two, which could overflow
+        // The sum of the offset and the count can overflow, so compare without it
         guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
             return .failure(.damaged)
         }
         return .success(ByteSection(reader: reader, start: start + offset, size: count))
     }
 
-    /// Everything from `offset` to the end
+    /// Returns the part of this section from `offset` to the end.
     package func section(from offset: Int) -> Result<ByteSection, MediaTagsError> {
         section(at: offset, count: max(0, size - offset))
     }

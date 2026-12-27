@@ -10,7 +10,7 @@ struct SettingErrorTests {
     /// The problems of a `.files` with this text, without the ones of patterns
     private static func problems(_ text: String) async throws -> [SettingError] {
         try await Sides.with(left: [".files": Data(text.utf8)]) { sides in
-            let config = await Config.read(sides.leftPath + "/.files")
+            let config = await Config.read(from: sides.leftPath + "/.files")
             return ((config?.errors ?? []) + (config?.warnings ?? [])).sortedByLine()
         }
     }
@@ -63,7 +63,7 @@ struct SettingErrorTests {
         let problems = try await Self.problems("# first\r\n\r\ntwoWay = no\r\n\(line)\r\n")
         #expect(problems.map(\.message) == [message])
         #expect(problems.map(\.line) == [4])
-        #expect(problems.map(\.stops) == [stops])
+        #expect(problems.map(\.isFatal) == [stops])
         #expect(
             problems.first?.localizedDescription.hasSuffix(".files, line 4: \(message)") == true)
     }

@@ -15,9 +15,9 @@ struct VideoSampleTests {
             title: values["Title"], show: values["TVShow"] ?? values["Show"],
             season: (values["TVSeason"] ?? values["SeasonNumber"]).flatMap { Int($0) },
             episode: (values["TVEpisode"] ?? values["EpisodeSort"]).flatMap { Int($0) },
-            captured: ["CreationDate", "CreateDate", "DateTimeOriginal", "DateCreated"]
+            captureDate: ["CreationDate", "CreateDate", "DateTimeOriginal", "DateCreated"]
                 .lazy.compactMap { values[$0] }.first.flatMap(CaptureDate.init),
-            make: values["Make"], camera: values["Model"])
+            cameraMake: values["Make"], cameraModel: values["Model"])
     }
 
     @Test("The tags are the ones that ExifTool reads", arguments: try samples.get())
@@ -25,7 +25,8 @@ struct VideoSampleTests {
         var expected = Self.tags(sample.values)
         switch sample.file {
             // ExifTool leaves the seconds out of a date with slashes
-            case "exiftool/video/Pentax.avi": expected.captured = CaptureDate("2009:10:27 12:14:34")
+            case "exiftool/video/Pentax.avi":
+                expected.captureDate = CaptureDate("2009:10:27 12:14:34")
             // ExifTool prints the title and the number of each level under one name
             case "tagged/video/Levels.mkv":
                 expected.title = "Título 日本"

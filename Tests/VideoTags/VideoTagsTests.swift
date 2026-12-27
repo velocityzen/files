@@ -10,6 +10,6 @@ struct VideoTagsTests {
             VideoTags.read(from: "/missing/file")
                 == .failure(.unreadable("no such file or directory")))
         // This source file is text
-        #expect(VideoTags.read(from: #filePath) == .failure(.wrongKind))
+        #expect(VideoTags.read(from: #filePath) == .failure(.unsupportedFormat))
     }
 }

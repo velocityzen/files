@@ -351,7 +351,7 @@ struct ConfigTests {
             try? TestHelpers.cleanupTestDirectory(rightDir)
         }
 
-        // Without config (exact matching) — files are unrelated
+        // Without the settings, only equal names match, so the files are unrelated
         let diffExact = try await directoryDifference(
             left: leftDir.path(percentEncoded: false),
             right: rightDir.path(percentEncoded: false)
@@ -360,7 +360,7 @@ struct ConfigTests {
         #expect(diffExact.onlyInLeft.contains("report.txt"))
         #expect(diffExact.onlyInRight.contains("reprot.txt"))
 
-        // With config values — fuzzy match + size tolerance → common
+        // With the settings, the similar names match, and the sizes are close enough
         let diffFuzzy = try await directoryDifference(
             left: leftDir.path(percentEncoded: false),
             right: rightDir.path(percentEncoded: false),
@@ -522,7 +522,7 @@ struct ConfigProperties {
             case 1: return .unreadable
             default: break
         }
-        // A key line knows its key and the value it should set; a noise line sets nothing
+        // A key line knows its key and the value that it sets. A noise line sets nothing.
         var lines: [(order: Int, line: String, key: String?, expected: String?)] = []
         let keyLines = try tc.draw(
             .array(of: .element(of: Array(Self.keys.indices)), count: 0...12))

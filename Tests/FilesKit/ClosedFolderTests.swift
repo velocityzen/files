@@ -212,8 +212,8 @@ struct ReadingProblemTests {
     @Test("A folder in the place of a .files or a .filesignore is none")
     func folders() async throws {
         try await Sides.with(left: [".files/a": Data(), ".filesignore/a": Data()]) { sides in
-            #expect(await Config.read(joinPath(sides.leftPath, ".files")) == nil)
-            #expect(await Config.read(joinPath(sides.leftPath, "none/.files")) == nil)
+            #expect(await Config.read(from: joinPath(sides.leftPath, ".files")) == nil)
+            #expect(await Config.read(from: joinPath(sides.leftPath, "none/.files")) == nil)
             #expect(itemKind(at: joinPath(sides.leftPath, ".files")) == .folder)
             let ignore = await Ignore.load(leftPath: sides.leftPath, rightPath: sides.rightPath)
             #expect(ignore.errors.isEmpty)

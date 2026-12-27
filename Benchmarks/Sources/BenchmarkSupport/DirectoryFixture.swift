@@ -1,25 +1,36 @@
 import Foundation
 
-/// Two directory trees to compare, `left` and `right`, of `count` 4 KB files, ten per folder.
+/// Two directories to compare, for benchmarks.
 ///
-/// 80% of the files are the same on both sides, so their contents are read and compared;
-/// 10% have the same size but a different last byte; and 10% are renamed on the right with
-/// two letters swapped, so fuzzy matching has pairs to find.
+/// Each file has 4 KB, and each folder has ten files. The files are of these kinds:
 ///
-/// When every name differs, no right file has its left file's name: half are renamed with two
-/// letters swapped, and half have names unlike any left name. Fuzzy matching then compares
-/// every left name with every right name.
+/// - 80 percent are the same on both sides.
+/// - 10 percent have the same size but a different last byte.
+/// - 10 percent have a similar name on the right side, with two letters in the wrong order.
 ///
-/// Creating it is a benchmark's setup and removing it its teardown, so the path is chosen
-/// when the benchmark is registered.
+/// If ``everyNameDiffers`` is `true`, no name exists on both sides. Half of the right files have a
+/// similar name, and the others have a completely different name. Fuzzy matching must then compare
+/// each left name with each right name.
+///
+/// Create the files in the setup of a benchmark and remove them in its teardown.
 public struct DirectoryFixture: Sendable {
+    /// The path of the temporary folder.
     public let root: String
+    /// The number of files on each side.
     public let count: Int
+    /// A Boolean value that indicates whether all names are different on the two sides.
     public let everyNameDiffers: Bool
 
+    /// The path of the left directory.
     public var left: String { root + "/left" }
+    /// The path of the right directory.
     public var right: String { root + "/right" }
 
+    /// Creates a fixture with a new temporary path. It does not write any files.
+    ///
+    /// - Parameters:
+    ///   - count: The number of files on each side.
+    ///   - everyNameDiffers: Pass `true` for different names on the two sides.
     public init(count: Int, everyNameDiffers: Bool = false) {
         self.count = count
         self.everyNameDiffers = everyNameDiffers
@@ -27,11 +38,12 @@ public struct DirectoryFixture: Sendable {
             .appendingPathComponent("files-benchmark-\(UUID().uuidString)")
     }
 
-    /// Every relative path on the left, the paths `Ignore` is matched against
+    /// The relative paths of all left files.
     public var leftPaths: [String] {
         (0..<count).map(Self.leftPath)
     }
 
+    /// Writes all files.
     public func create() throws {
         for index in 0..<count {
             let contents = Data(repeating: UInt8(index % 251), count: 4096)
@@ -52,6 +64,7 @@ public struct DirectoryFixture: Sendable {
         }
     }
 
+    /// Deletes all files of the fixture.
     public func remove() {
         try? FileManager.default.removeItem(atPath: root)
     }
@@ -60,12 +73,14 @@ public struct DirectoryFixture: Sendable {
         "album \(index / 10)/photo-\(index).jpg"
     }
 
-    /// "phtoo-49.jpg": two letters swapped, which fuzzy matching at 0.8 still pairs up
+    /// Returns a path with a similar name, such as `phtoo-49.jpg`.
+    ///
+    /// Fuzzy matching with a precision of 0.8 finds the pair.
     private static func renamedPath(_ index: Int) -> String {
         "album \(index / 10)/phtoo-\(index).jpg"
     }
 
-    /// "scan 49.png": a name no left name is like
+    /// Returns a path with a name that is not similar to a left name, such as `scan 49.png`.
     private static func otherPath(_ index: Int) -> String {
         "album \(index / 10)/scan \(index).png"
     }

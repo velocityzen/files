@@ -1,22 +1,30 @@
 import FP
 import Foundation
 
-/// One value of a list in a movie box
+/// One value that describes an MP4 or QuickTime file.
 package struct MovieValue: Sendable, Equatable {
-    /// Ways to read the bytes
+    /// The way in which the bytes store the value.
     private enum Kind: Equatable {
-        /// As the number says that QuickTime gives to each way
+        /// A type number that QuickTime defines. For example, 1 is UTF-8 and 2 is UTF-16.
         case type(UInt32)
-        /// Text of an old list, in an encoding that no program is careful with
+        /// A text from the user data. The file does not reliably say which encoding it has.
         case oldText
     }
 
+    /// The short or long name of the value, such as `©nam`.
     package let name: String
     private let kind: Kind
+    /// The bytes of the value, without its type and its language.
     package let bytes: Data
 
-    /// The first value of an item, or nil if it has none. The type and the language, four bytes
-    /// each, come before the value.
+    /// Reads the first value of an item in a metadata list.
+    ///
+    /// The type and the language come before the value. Each has four bytes.
+    ///
+    /// - Parameters:
+    ///   - item: The box of the item.
+    ///   - name: The name to give to the value.
+    /// - Returns: The value, or `nil` if the item has none.
     static func read(_ item: Chunk, named name: String) -> Result<MovieValue?, MediaTagsError> {
         item.content.chunk("data", .iso)
             .mapFound { $0.readAll() }
@@ -27,8 +35,11 @@ package struct MovieValue: Sendable, Equatable {
             }
     }
 
-    /// The first text of an entry in the oldest list. Its length and its language, two bytes
-    /// each, come before it.
+    /// Reads the first text of an entry in the user data.
+    ///
+    /// The length and the language of the text come before it. Each has two bytes.
+    ///
+    /// - Returns: The text, or `nil` if the entry is too short to have one.
     static func readText(_ entry: Chunk) -> Result<MovieValue?, MediaTagsError> {
         entry.content.readAll().map { bytes in
             bytes.integer(UInt16.self, at: 0, .big).map { length in
@@ -39,6 +50,7 @@ package struct MovieValue: Sendable, Equatable {
         }
     }
 
+    /// The value as text, or `nil` if it is empty or not valid text.
     package var text: String? {
         switch kind {
             case .type(2): bytes.text(.utf16(.big))

@@ -1,6 +1,11 @@
 extension Sequence {
-    /// The first value that `read` finds, or nil if it finds none. The elements after it are
-    /// not read, and a failure before it is the answer.
+    /// Returns the first value that `read` finds in the elements of the sequence.
+    ///
+    /// The search stops at the first value or the first failure. It does not read the elements
+    /// after that.
+    ///
+    /// - Parameter read: Reads one element, and returns `nil` if the element has no value.
+    /// - Returns: The first value, or `nil` if no element has one.
     package func firstValue<Value, Failure: Error>(
         _ read: (Element) -> Result<Value?, Failure>
     ) -> Result<Value?, Failure> {

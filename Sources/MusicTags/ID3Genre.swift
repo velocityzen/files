@@ -1,12 +1,21 @@
-/// The genres that ID3 has numbers for
+/// Converts the genres of ID3 tags to names. ID3 has a number for each common genre.
 enum ID3Genre {
-    /// The genre that a frame says: a name, a number, or a number in brackets, which can have a
-    /// name after it that says more, as in `(4)Eurodisco`
+    /// Returns the genre in the text of an ID3v2 frame.
+    ///
+    /// The text can have one of these forms:
+    ///
+    /// - A name, such as `Disco`.
+    /// - A number, such as `4`.
+    /// - A number in parentheses, such as `(4)`.
+    /// - A number in parentheses and a more exact name, such as `(4)Eurodisco`. The name counts.
+    ///
+    /// - Parameter text: The text of the frame.
+    /// - Returns: The name of the genre, or `nil` if no genre has the number.
     static func name(of text: String) -> String? {
         if text.allSatisfy(\.isASCIIDigit) {
             return Int(text).flatMap(name(at:))
         }
-        // Two brackets are for a name that starts with one
+        // Two parentheses at the start mean that the name itself starts with a parenthesis
         guard text.hasPrefix("("), !text.hasPrefix("(("), let end = text.firstIndex(of: ")") else {
             return text.hasPrefix("((") ? String(text.dropFirst()) : text
         }
@@ -18,18 +27,19 @@ enum ID3Genre {
                 case "CR": "Cover"
                 default: Int(code).flatMap(name(at:))
             }
-        // Brackets around other text are part of a name
+        // Parentheses around other text are part of the name
         guard coded != nil || !code.isEmpty && code.allSatisfy(\.isASCIIDigit) else {
             return text
         }
         return rest.isEmpty || rest.hasPrefix("(") ? coded : String(rest)
     }
 
+    /// Returns the genre with a number, or `nil` if no genre has the number.
     static func name(at number: Int) -> String? {
         names.indices.contains(number) ? names[number] : nil
     }
 
-    /// The first 80 are of ID3v1, and the others were added by Winamp
+    /// The names, by number. The first 80 are from the ID3v1 standard. Winamp added the others.
     private static let names = [
         "Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop",
         "Jazz", "Metal", "New Age", "Oldies", "Other", "Pop", "R&B", "Rap", "Reggae", "Rock",

@@ -58,7 +58,7 @@ struct MatroskaProperties {
             let expected = VideoTags(
                 title: WrittenText.read(title) ?? WrittenText.read(tagTitle),
                 show: WrittenText.read(show), season: season, episode: episode,
-                captured: seconds.flatMap {
+                captureDate: seconds.flatMap {
                     CaptureDate(secondsSince1970: $0 + 978_307_200)
                 })
             #expect(

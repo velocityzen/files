@@ -32,7 +32,7 @@ package enum Fuzzing {
         switch readTags(from: ByteReader(file, limit: limit), in: formats) {
             case .success(let tags): try tc.event(tags == empty ? "no tags" : "tags")
             case .failure(.damaged): try tc.event("damaged")
-            case .failure(.wrongKind): try tc.event("wrong kind")
+            case .failure(.unsupportedFormat): try tc.event("wrong kind")
             case .failure(let error): Issue.record("\(error)")
         }
     }

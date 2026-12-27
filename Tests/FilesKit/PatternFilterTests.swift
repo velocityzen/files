@@ -15,7 +15,7 @@ struct PatternFilterTests {
         let tags = MusicTags(
             title: "T", album: "A", track: track, trackTotal: tracks, disc: disc, discTotal: discs)
         return try PathPattern.parse(pattern, for: .music).get()
-            .path(for: MediaFile(name: "a.mp3", modified: nil, tags: .music(tags)))
+            .path(for: MediaFile(name: "a.mp3", modificationDate: nil, tags: .music(tags)))
     }
 
     @Test("A disc has a number only if the album has several")
@@ -94,18 +94,22 @@ struct PatternFilterTests {
         arguments: [
             ("{disc:ne(1)}", .unknownFilter("ne"), 7), ("{disc:}", .unknownFilter(""), 7),
             ("{title:Caps}", .unknownFilter("Caps"), 8),
-            ("{track:lowercase}", .filterForOtherTag(.lowercase, .track), 8),
-            ("{title:eq(1)}", .filterForOtherTag(.eq, .title), 8),
-            ("{title:lowercase()}", .filterWithoutNumber(.lowercase), 17),
-            ("{title:TitleCase(2)}", .filterWithoutNumber(.titlecase), 17),
-            ("{disc:lt(0)}", .filterNumber(.lt), 9), ("{disc:eq}", .filterNumber(.eq), 9),
-            ("{title:pad(3)}", .filterForOtherTag(.pad, .title), 8),
-            ("{year:gt(1)}", .filterForOtherTag(.gt, .year), 7),
-            ("{disc:gt}", .filterNumber(.gt), 9), ("{disc:gt()}", .filterNumber(.gt), 9),
-            ("{disc:gt(-1)}", .filterNumber(.gt), 9), ("{disc:gt(1000)}", .filterNumber(.gt), 9),
-            ("{disc:gt(1", .filterNumber(.gt), 9), ("{disc:gt(٣)}", .filterNumber(.gt), 9),
-            ("{track:pad(0)}", .filterNumber(.pad), 11),
-            ("{track:pad(99999999999999999999)}", .filterNumber(.pad), 11),
+            ("{track:lowercase}", .unsupportedFilter(.lowercase, .track), 8),
+            ("{title:eq(1)}", .unsupportedFilter(.equalTo, .title), 8),
+            ("{title:lowercase()}", .unexpectedFilterValue(.lowercase), 17),
+            ("{title:TitleCase(2)}", .unexpectedFilterValue(.titlecase), 17),
+            ("{disc:lt(0)}", .invalidFilterNumber(.lessThan), 9),
+            ("{disc:eq}", .invalidFilterNumber(.equalTo), 9),
+            ("{title:pad(3)}", .unsupportedFilter(.pad, .title), 8),
+            ("{year:gt(1)}", .unsupportedFilter(.greaterThan, .year), 7),
+            ("{disc:gt}", .invalidFilterNumber(.greaterThan), 9),
+            ("{disc:gt()}", .invalidFilterNumber(.greaterThan), 9),
+            ("{disc:gt(-1)}", .invalidFilterNumber(.greaterThan), 9),
+            ("{disc:gt(1000)}", .invalidFilterNumber(.greaterThan), 9),
+            ("{disc:gt(1", .invalidFilterNumber(.greaterThan), 9),
+            ("{disc:gt(٣)}", .invalidFilterNumber(.greaterThan), 9),
+            ("{track:pad(0)}", .invalidFilterNumber(.pad), 11),
+            ("{track:pad(99999999999999999999)}", .invalidFilterNumber(.pad), 11),
             ("a{disc:", .unclosedBrace, 2), ("a{disc:gt(1)-", .unclosedBrace, 2),
             ("{disc:gt(1)-{title}", .unclosedBrace, 1),
             ("{disc:gt(1)/}{title}", .slashInBraces, 12),
@@ -140,7 +144,7 @@ struct LetterCaseTests {
     @Test("The filters work with any text, in any spelling, and leave the text around them")
     func inPattern() throws {
         let tags = MusicTags(title: "hells BELLS", artist: "AC DC", genre: "Rock")
-        let file = MediaFile(name: "Rip One.mp3", modified: nil, tags: .music(tags))
+        let file = MediaFile(name: "Rip One.mp3", modificationDate: nil, tags: .music(tags))
         for (pattern, path) in [
             ("{title:TitleCase}", "Hells BELLS"), ("{title:lowercase}", "hells bells"),
             ("{title:UPPERCASE}", "HELLS BELLS"), ("{file:lowercase}", "rip one"),
@@ -251,7 +255,7 @@ struct PatternFilterProperties {
             let fileExtension = isOfMusic ? "mp3" : "mp4"
             #expect(
                 pattern.path(
-                    for: MediaFile(name: "x.\(fileExtension)", modified: nil, tags: tags))
+                    for: MediaFile(name: "x.\(fileExtension)", modificationDate: nil, tags: tags))
                     == .success("a\(expected)z.\(fileExtension)"))
 
             if isLeftOut { try tc.event("left out") }

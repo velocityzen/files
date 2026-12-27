@@ -4,6 +4,10 @@ import FilesKit
 import Foundation
 
 extension Files {
+    /// Cuts the audio file of an album into tracks.
+    ///
+    /// The exit code is 0 if all tracks are written, 1 if one of them fails, and 2 if the cue sheet
+    /// is not valid.
     struct CutCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "cut",
@@ -59,7 +63,7 @@ extension Files {
             try await cut(tracks).get()
         }
 
-        /// Reads the cue sheet and works out the tracks; cue sheet errors exit with 2
+        /// Reads the cue sheet and plans its tracks. An error in the cue sheet gives exit code 2.
         private func planTracks() -> Result<[CueTrack], ExitCode> {
             CueSheet.load(from: cuePath, encoding: encoding.flatMap(Self.stringEncoding(named:)))
                 .tap(noteEncoding)
@@ -68,12 +72,13 @@ extension Files {
                 .mapError { _ in ExitCode(2) }
         }
 
+        /// Prints an error in the cue sheet.
         private func reportCueError(_ error: CueSheetError) {
             OutputFormatter.printDiagnostic("Error: \(error.localizedDescription)")
             Status.failed(error.localizedDescription)
         }
 
-        /// A detected legacy encoding may be a wrong guess, so say which one was used
+        /// Tells the user which encoding was detected, because the detection can be wrong.
         private func noteEncoding(_ loaded: CueSheet.Loaded) {
             guard loaded.encoding != .utf8 && encoding == nil else {
                 return
@@ -83,12 +88,13 @@ extension Files {
             )
         }
 
-        /// The album title, or the cue sheet's name when it has none
+        /// Returns the title of the album, or the name of the cue sheet if there is no title.
         private func albumName(_ tracks: [CueTrack]) -> String {
             tracks.first?.tags.album
                 ?? URL(fileURLWithPath: cuePath).deletingPathExtension().lastPathComponent
         }
 
+        /// The folder for the tracks. The default is the folder of the cue sheet.
         private var outputDirectory: String {
             output
                 ?? URL(fileURLWithPath: cuePath).deletingLastPathComponent()
@@ -96,7 +102,7 @@ extension Files {
         }
 
         #if canImport(AVFoundation)
-        /// Cuts the tracks, printing each as it finishes; any failed track exits with 1
+        /// Cuts the tracks and prints each result. If a track fails, the exit code is 1.
         private func cut(_ tracks: [CueTrack]) async -> Result<Void, ExitCode> {
             let album = albumName(tracks)
             Status.working("Cutting \(album)", progress: 0)
@@ -111,6 +117,7 @@ extension Files {
             return summarize(results, album: album)
         }
 
+        /// Prints the result of one track.
         private func printResult(_ result: CueTrackResult) {
             result.match(
                 { printTrack($0.track, mark: "✓") },
@@ -121,6 +128,7 @@ extension Files {
             )
         }
 
+        /// Prints the number of tracks that succeeded and failed.
         private func summarize(_ results: [CueTrackResult], album: String) -> Result<
             Void, ExitCode
         > {
@@ -137,12 +145,14 @@ extension Files {
             return .success(())
         }
         #else
+        /// Prints an error, because this command needs Core Audio.
         private func cut(_ tracks: [CueTrack]) async -> Result<Void, ExitCode> {
             OutputFormatter.printDiagnostic("Error: cut requires macOS (Core Audio)")
             return .failure(ExitCode(1))
         }
         #endif
 
+        /// Prints the file name of a track, with an optional mark before it.
         private func printTrack(_ track: CueTrack, mark: String? = nil) {
             print([mark, track.fileName].compactMap { $0 }.joined(separator: " "))
             if verbose {
@@ -152,7 +162,9 @@ extension Files {
             }
         }
 
-        /// Converts an IANA charset name such as "windows-1251" or "shift_jis"
+        /// Returns the encoding for an IANA name, such as `windows-1251` or `shift_jis`.
+        ///
+        /// - Returns: The encoding, or `nil` if the name is unknown. Linux supports only `utf-8`.
         static func stringEncoding(named name: String) -> String.Encoding? {
             #if canImport(Darwin)
             let encoding = CFStringConvertIANACharSetNameToEncoding(name as CFString)

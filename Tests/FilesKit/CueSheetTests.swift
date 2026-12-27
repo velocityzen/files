@@ -523,8 +523,8 @@ struct CueSheetParsingProperties {
         var discNumber: String?
         var totalDiscs: String?
         var files: [FileModel]
-        /// How many album lines come before the first FILE line, modulo their count plus one;
-        /// the others come right after it, still before any TRACK
+        /// How many album lines come before the first FILE line, modulo their count plus one.
+        /// The others come right after it, still before any TRACK.
         var albumLinesFirst: Int = .max
 
         /// The sheet the parser should build
@@ -983,8 +983,8 @@ struct CueSheetParsingProperties {
     }
 
     /// A sheet saved in an encoding, as a file, and the encoding it was saved in. Most of its
-    /// values are in the encoding's script; with `anyText`, some are anything, which the
-    /// encoding may not hold. Text it can't hold is saved as UTF-8.
+    /// values are in the encoding's script. With `anyText`, some are anything, which the
+    /// encoding cannot always hold. Text that it cannot hold is saved as UTF-8.
     static func save(_ tc: TestCase) throws -> (
         sheet: SheetModel, data: Data, encoding: String.Encoding, path: String
     ) {

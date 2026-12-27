@@ -78,7 +78,7 @@ struct ByteReaderProperties {
                         try tc.event("overflows")
                     }
                 } else if cost > left {
-                    #expect(result == .failure(.tooCostly))
+                    #expect(result == .failure(.readLimitExceeded))
                     try tc.event("over the limit")
                 } else {
                     let end = read.offset + read.count

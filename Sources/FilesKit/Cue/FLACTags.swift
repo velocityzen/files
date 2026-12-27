@@ -2,21 +2,26 @@ import FP
 import FPBracket
 import Foundation
 
-/// Reads and replaces the Vorbis comments of a FLAC file
+/// Reads and writes the tags of FLAC files.
 enum FLACTags {
-    /// Padding left after metadata that had to be rewritten, so later tag changes, by this
-    /// or any other tagger, fit in place
+    /// The size of the padding in a file that is written again, in bytes.
+    ///
+    /// Later changes to the tags can use this space, so the file does not have to be written again.
     static let rewritePadding = 8 * 1024
 
+    /// Reads the tags of a FLAC file.
     static func read(at path: String) -> Result<VorbisComments, FLACTagsError> {
         metadata(of: path).flatMap { $0.comments(path: path) }
     }
 
-    /// Replaces all comments with `fields`, keeping the encoder's vendor string
+    /// Replaces all tags of a FLAC file. The name of the encoder does not change.
     ///
-    /// New metadata that fits where the old was, its padding included, is written over it in
-    /// place, so the audio is left alone. Otherwise the file is rewritten next to itself, with
-    /// `rewritePadding` after the metadata, and moved into place.
+    /// If the new metadata fits in the place of the old metadata and its padding, only that part of
+    /// the file changes. If it does not fit, a new file with more padding replaces the old one.
+    ///
+    /// - Parameters:
+    ///   - fields: The names and values of the tags.
+    ///   - path: The path of the file.
     static func write(_ fields: [(key: String, value: String)], to path: String) -> Result<
         Void, FLACTagsError
     > {
@@ -30,13 +35,16 @@ enum FLACTags {
             }
     }
 
-    /// The metadata at the start of the file, read rather than mapped. The file is written
-    /// over or replaced next, and a mapped file that changes under the process can crash it.
+    /// Reads the metadata of a file.
+    ///
+    /// This does not map the file into memory. The file changes next, and a process can crash if a
+    /// file that it mapped changes.
     private static func metadata(of path: String) -> Result<FLACMetadata, FLACTagsError> {
         let withFile = openForReading(path).mapError(FLACTagsError.fileSystem)
         return withFile { FLACMetadata.read(from: $0, path: path) }
     }
 
+    /// Writes the metadata over the start of a file.
     private static func writeInPlace(_ header: Data, to path: String) -> Result<
         Void, FLACTagsError
     > {
@@ -44,8 +52,8 @@ enum FLACTags {
         return withFile { $0.writeChunk(header) }.mapError(FLACTagsError.fileSystem)
     }
 
-    /// Writes the new metadata to a file next to the old one, copies the audio frames after
-    /// it, and moves it into place
+    /// Writes the new metadata and the old audio to a temporary file, which then replaces the old
+    /// file.
     private static func rewrite(_ path: String, with metadata: FLACMetadata) -> Result<
         Void, FLACTagsError
     > {

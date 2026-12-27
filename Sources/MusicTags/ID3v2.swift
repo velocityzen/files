@@ -2,26 +2,32 @@ import FP
 import Foundation
 import MediaBytes
 
-/// The tag at the start of an MP3 file, and in a chunk of WAV and AIFF: frames, each with the
-/// name of what it holds. Three versions are in use, and each writes sizes in its own way.
+/// Reads the ID3v2 tag, which MP3 files have at the start, and WAV and AIFF files in a chunk.
+///
+/// The tag is a list of frames, and each frame has a name and one value. Three versions of the tag
+/// are in use: 2.2, 2.3 and 2.4. Each version stores the sizes of its frames differently.
 enum ID3v2 {
+    /// The first three bytes of each tag.
     static let marker = Data("ID3".utf8)
 
-    /// The names of versions 2.3 and 2.4, and then those of 2.2
+    /// The names of the frames. The names of versions 2.3 and 2.4 have four letters, and the names
+    /// of version 2.2 have three.
     static let names = TagNames(
         title: ["TIT2", "TT2"], artist: ["TPE1", "TP1"], album: ["TALB", "TAL"],
         albumArtist: ["TPE2", "TP2"], track: ["TRCK", "TRK"], disc: ["TPOS", "TPA"],
         date: ["TDRC", "TYER", "TYE", "TDRL"], genre: ["TCON", "TCO"], composer: ["TCOM", "TCM"])
     private static let wanted = names.all
 
+    /// A tag and the space that it takes in the file.
     struct Tag {
         var tags = MusicTags()
-        /// In bytes, from the marker to the end
+        /// The size of the whole tag from its marker, in bytes.
         var size = 0
     }
 
-    /// The tag that starts the section. Frames that hold none of the values are not read,
-    /// whatever their size.
+    /// Reads the tag at the start of a section.
+    ///
+    /// This does not load frames that are not wanted, such as a cover picture.
     static func read(_ section: ByteSection) -> Result<Tag, MediaTagsError> {
         section.read(at: 0, count: ID3v2Header.length)
             .flatMap { .fromOptional(ID3v2Header($0), error: .damaged) }
@@ -34,13 +40,14 @@ enum ID3v2 {
             }
     }
 
+    /// Reads the texts of the wanted frames.
     private static func texts(in content: ByteSection, _ header: ID3v2Header) -> Result<
         [TagText], MediaTagsError
     > {
         guard let layout = header.layout else {
             return .success([])
         }
-        return synchronised(content, header)
+        return synchronized(content, header)
             .flatMap { withoutExtendedHeader($0, header) }
             .flatMap { ID3v2Frame.all(in: $0, layout) }
             .map { frames in frames.filter { wanted.contains($0.name) } }
@@ -48,16 +55,19 @@ enum ID3v2 {
             .map { $0.compact() }
     }
 
-    /// Before version 2.4 the sizes count the bytes as they were before zeros were put between
-    /// them, so the zeros go first, and that takes reading everything
-    private static func synchronised(_ content: ByteSection, _ header: ID3v2Header) -> Result<
+    /// Undoes the unsynchronization of a whole tag, if necessary. See `Data.synchronized`.
+    ///
+    /// Before version 2.4, the sizes of the frames do not include the added zeros. The zeros must
+    /// therefore be removed before the frames are read, and this loads the whole tag.
+    private static func synchronized(_ content: ByteSection, _ header: ID3v2Header) -> Result<
         ByteSection, MediaTagsError
     > {
-        header.isUnsynchronised && header.layout != .v24
-            ? content.readAll().map { ByteSection(ByteReader($0.synchronised)) }
+        header.isUnsynchronized && header.layout != .v24
+            ? content.readAll().map { ByteSection(ByteReader($0.synchronized)) }
             : .success(content)
     }
 
+    /// Returns the content without the optional second header at its start.
     private static func withoutExtendedHeader(
         _ content: ByteSection, _ header: ID3v2Header
     ) -> Result<ByteSection, MediaTagsError> {
@@ -65,24 +75,31 @@ enum ID3v2 {
             return .success(content)
         }
         return content.integer(UInt32.self, at: 0, .big)
-            // Version 2.4 counts these four bytes too
+            // In version 2.4 the size includes its own four bytes
             .map { header.layout == .v24 ? $0.synchsafe : Int($0) + 4 }
             .flatMap { .fromOptional($0, error: .damaged) }
             .flatMap { content.section(from: $0) }
     }
 }
 
-/// The ten bytes that start a tag
+/// The first ten bytes of an ID3v2 tag.
 struct ID3v2Header {
+    /// The length of the header, in bytes.
     static let length = 10
 
-    /// Nil for a version that nobody defined yet
+    /// The layout of the frames, or `nil` if the version of the tag is not known.
     let layout: ID3v2Layout?
-    let isUnsynchronised: Bool
+    /// A Boolean value that indicates whether the tag has added zeros. See
+    /// `Data.synchronized`.
+    let isUnsynchronized: Bool
+    /// A Boolean value that indicates whether a second header comes before the frames.
     let hasExtendedHeader: Bool
+    /// The size of the tag without its header and its footer, in bytes.
     let contentSize: Int
+    /// The size of the whole tag, in bytes.
     let tagSize: Int
 
+    /// Decodes a header. The result is `nil` if the bytes are not a valid header.
     init?(_ bytes: Data) {
         guard bytes.starts(with: ID3v2.marker),
             let version = bytes.integer(UInt8.self, at: 3, .big),
@@ -92,20 +109,21 @@ struct ID3v2Header {
             return nil
         }
         let hasSecondFlag = flags & 0x40 != 0
-        // In version 2.2 this flag is for a compression that nobody defined
+        // In version 2.2 this flag means compression, but no compression was ever defined
         self.layout = version == 2 && hasSecondFlag ? nil : ID3v2Layout(version: version)
-        self.isUnsynchronised = flags & 0x80 != 0
+        self.isUnsynchronized = flags & 0x80 != 0
         self.hasExtendedHeader = version > 2 && hasSecondFlag
         self.contentSize = size
-        // The footer of version 2.4 is a copy of the header
+        // Version 2.4 can have a footer, which is as long as the header
         self.tagSize = Self.length + size + (version == 4 && flags & 0x10 != 0 ? Self.length : 0)
     }
 }
 
-/// How a version writes its frames
+/// The way in which a version of ID3v2 writes its frames.
 enum ID3v2Layout {
     case v22, v23, v24
 
+    /// Creates the layout of a version, such as 3 for version 2.3.
     init?(version: UInt8) {
         switch version {
             case 2: self = .v22
@@ -115,12 +133,17 @@ enum ID3v2Layout {
         }
     }
 
+    /// The length of the name of a frame, in bytes.
     var nameLength: Int { self == .v22 ? 3 : 4 }
+    /// The length of the header of a frame, in bytes.
     var headerLength: Int { self == .v22 ? 6 : 10 }
 }
 
 extension UInt32 {
-    /// A size in the lower seven bits of each byte, or nil if a higher bit is set
+    /// The number that is stored in the lower seven bits of each byte.
+    ///
+    /// ID3 calls such a number synchsafe, because it never contains a byte that looks like the
+    /// start of audio. The value is `nil` if the highest bit of a byte is set.
     var synchsafe: Int? {
         guard self & 0x8080_8080 == 0 else {
             return nil
@@ -131,9 +154,11 @@ extension UInt32 {
 }
 
 extension Data {
-    /// The bytes without the zero that is after each 255, put there so that no player takes
-    /// them for sound
-    var synchronised: Data {
+    /// The bytes without the zero after each byte with the value 255.
+    ///
+    /// Old players can mistake a byte of 255 in a tag for the start of audio. To prevent this, ID3
+    /// adds a zero after it and calls the result unsynchronized. This property removes the zeros.
+    var synchronized: Data {
         Data(zip([0] + self, self).lazy.filter { $0 != 255 || $1 != 0 }.map(\.1))
     }
 }

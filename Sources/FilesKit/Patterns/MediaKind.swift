@@ -3,13 +3,26 @@ import ImageTags
 import MusicTags
 import VideoTags
 
-/// The kinds of files that have tags. A kind has its own tags, and its own pattern.
+/// A kind of media file. Each kind has its own tags and its own ``PathPattern``.
 public enum MediaKind: String, CaseIterable, Sendable {
+    /// Photos and other images.
     case image
+    /// Music and other audio files.
     case music
+    /// Films, episodes and recordings.
     case video
 
-    /// The kind that a file's name says it is, by its extension, or nil if it is none of them
+    /// Creates the kind of a file from the extension in its name.
+    ///
+    /// The letter case of the extension does not matter. The result is `nil` if the extension does
+    /// not belong to a supported media file.
+    ///
+    /// ```swift
+    /// MediaKind(fileName: "IMG_0001.JPG")  // .image
+    /// MediaKind(fileName: "notes.txt")  // nil
+    /// ```
+    ///
+    /// - Parameter fileName: The name or the path of the file.
     public init?(fileName: String) {
         guard let pathExtension = FileName.split(fileName).pathExtension?.lowercased(),
             let kind = Self.allCases.first(where: { $0.fileExtensions.contains(pathExtension) })
@@ -19,7 +32,7 @@ public enum MediaKind: String, CaseIterable, Sendable {
         self = kind
     }
 
-    /// In lower case, without the dot
+    /// The extensions of the files of this kind, in lowercase and without the dot.
     public var fileExtensions: Set<String> {
         switch self {
             case .image: ImageTags.fileExtensions

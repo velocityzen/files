@@ -2,8 +2,12 @@ import FP
 import Foundation
 import MediaBytes
 
-/// AVI files are RIFF files, with their values in two lists
+/// Reads the tags of AVI files, which are RIFF files with the tags in two lists.
 enum AVI {
+    /// Reads the tags of a file.
+    ///
+    /// The `hdrl` list has the date at which the camera recorded the video. The `INFO` list has the
+    /// title, and the date at which the file was created.
     static func tags(in file: ByteSection) -> Result<VideoTags, MediaTagsError> {
         file.form()
             .flatMap { form in form.chunks(.riff) }
@@ -17,16 +21,18 @@ enum AVI {
             .map { recorded, created, title in
                 VideoTags(
                     title: title,
-                    captured: recorded.flatMap(date) ?? created.flatMap(date))
+                    captureDate: recorded.flatMap(date) ?? created.flatMap(date))
             }
     }
 
-    /// Cameras write `2009/10/27 12:14:34`, or `Mon Mar 10 15:04:43 2003` as C prints a date
+    /// Decodes a date in one of the two forms that cameras write: `2009/10/27 12:14:34` or
+    /// `Mon Mar 10 15:04:43 2003`.
     private static func date(_ text: String) -> CaptureDate? {
-        CaptureDate(text) ?? dateOfC(text)
+        CaptureDate(text) ?? dateInCFormat(text)
     }
 
-    private static func dateOfC(_ text: String) -> CaptureDate? {
+    /// Decodes a date such as `Mon Mar 10 15:04:43 2003`, the form of the C function `asctime`.
+    private static func dateInCFormat(_ text: String) -> CaptureDate? {
         let months = [
             "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
         ]

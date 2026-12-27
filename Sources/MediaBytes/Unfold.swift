@@ -1,6 +1,14 @@
-/// Reads values that follow one another in a file, where only reading one tells where the next
-/// one is. Ends after the first value for which `isLast` is true, or where `next` gives nil.
-/// Every read costs something (see `ByteReader`), so a file can't make this go on forever.
+/// Collects values that follow one another, where each value says where the next one is.
+///
+/// This always ends for a file, because each read has a cost and the total cost has a limit. See
+/// ``ByteReader``.
+///
+/// - Parameters:
+///   - start: The state of the first step, such as an offset in a file.
+///   - isLast: Returns `true` for the last value to collect.
+///   - next: Reads the value at a state and returns it with the next state. It returns `nil` if
+///     there are no more values.
+/// - Returns: The values in order, or the first failure.
 package func unfold<State, Value, Failure: Error>(
     from start: State, until isLast: (Value) -> Bool = { _ in false },
     _ next: (State) -> Result<(value: Value, next: State)?, Failure>

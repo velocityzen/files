@@ -676,7 +676,7 @@ The `--match-precision` option enables fuzzy matching of filenames using Levensh
 
 When fuzzy matching is enabled, matched files with different names will almost always have different content. The `--size-tolerance` option controls how to handle these pairs:
 
-- **`0.0` (default)**: Exact content comparison — files are compared byte-by-byte
+- **`0.0` (default)**: Exact content comparison. Files are compared byte by byte
 - **`0.2`**: Files with sizes within 20% of each other are treated as the same file (renamed)
 - **`0.5`**: Files with sizes within 50% are treated as the same file
 
@@ -702,9 +702,9 @@ files /backup /current --match-precision 0.8 --verbose
 
 Output shows fuzzy-matched files as "modified":
 ```
-Modified (2):
-  ~ report.txt (matched with: reprot.txt)
-  ~ document.txt (matched with: documnet.txt)
+Modified: (2):
+ ^ document.txt (matched with: documnet.txt)
+ ^ report.txt (matched with: reprot.txt)
 ```
 
 #### Sync with fuzzy matching
@@ -715,9 +715,9 @@ files sync /source /dest --match-precision 0.8 --verbose
 ```
 
 This will:
-- Match "report.txt" (source) with "reprot.txt" (destination)
-- Update the file with correct content
-- Create new "report.txt" in destination
+- Match `report.txt` in the source with `reprot.txt` in the destination
+- Write `report.txt` with the content of the source to the destination
+- Keep `reprot.txt` as it is. With `--deletions`, the sync deletes it
 
 #### Fuzzy matching with size tolerance
 
@@ -735,7 +735,7 @@ This matches files with 80% filename similarity. Fuzzy-matched pairs with sizes 
 files /dir1 /dir2 --match-precision 0.9
 ```
 
-Only files with very similar names will match (e.g., "file1.txt" and "file2.txt" won't match, but "report.txt" and "reprot.txt" will).
+Only files with very similar names match. For example, `document.txt` matches `documnt.txt`, but `report.txt` does not match `reprot.txt`. The two swapped letters count as two changes in a name of 10 characters, which is 20%.
 
 ## Comparing on Network Volumes
 
@@ -765,16 +765,19 @@ Output:
 ```
 ✗ Directories differ
 
-Only in LEFT (3):
+Only in LEFT: (3):
   Use --verbose to see file list
 
-Only in RIGHT (2):
+Only in RIGHT: (2):
   Use --verbose to see file list
 
-Modified (1):
+Modified: (1):
   Use --verbose to see file list
 
-Summary: 3 left-only, 2 right-only, 1 modified, 10 unchanged
+Unchanged: (2):
+  Use --verbose to see file list
+
+Summary: 3 left-only, 2 right-only, 1 modified, 2 unchanged
 ```
 
 ### Verbose output
@@ -787,19 +790,23 @@ Output:
 ```
 ✗ Directories differ
 
-Only in LEFT (3):
-  - old-file.txt
-  - deprecated/config.json
-  - temp/data.csv
+Only in LEFT: (3):
+ + deprecated/config.json
+ + old-file.txt
+ + temp/data.csv
 
-Only in RIGHT (2):
-  + new-feature.swift
-  + assets/logo.png
+Only in RIGHT: (2):
+ + assets/logo.png
+ + new-feature.swift
 
-Modified (1):
-  ~ config.yaml
+Modified: (1):
+ ^ config.yaml
 
-Summary: 3 left-only, 2 right-only, 1 modified, 10 unchanged
+Unchanged: (2):
+ ~ README.md
+ ~ main.swift
+
+Summary: 3 left-only, 2 right-only, 1 modified, 2 unchanged
 ```
 
 ### JSON output
@@ -808,16 +815,22 @@ Summary: 3 left-only, 2 right-only, 1 modified, 10 unchanged
 files /path/to/dir1 /path/to/dir2 --format json
 ```
 
-Status lines such as `Using config:` and `DRY RUN` go to stderr, so stdout holds only the JSON. `matches` maps a left file to the right file it was paired with when their names differ: a fuzzy match, a name that differs only in case on a case-insensitive volume, or a name in another Unicode form. Each side's path is that side's own spelling.
+Status lines such as `Using config:` and `DRY RUN` go to stderr, so stdout holds only the JSON. The order of the keys is not fixed.
+
+`matches` maps a left file to the right file it was paired with when their names differ: a fuzzy match, a name that differs only in case on a case-insensitive volume, or a name in another Unicode form. Each side's path is that side's own spelling.
+
+`skipped` lists the items that are not part of the comparison, and `skipReasons` gives the reason for each of them. `newPaths` maps a left file to the path that a pattern gives it.
 
 Output:
 ```json
 {
   "onlyInLeft": [
+    "deprecated/config.json",
     "old-file.txt",
-    "deprecated/config.json"
+    "temp/data.csv"
   ],
   "onlyInRight": [
+    "assets/logo.png",
     "new-feature.swift"
   ],
   "modified": [
@@ -828,9 +841,12 @@ Output:
     "main.swift"
   ],
   "matches": {},
+  "skipped": [],
+  "skipReasons": {},
+  "newPaths": {},
   "summary": {
-    "onlyInLeftCount": 2,
-    "onlyInRightCount": 1,
+    "onlyInLeftCount": 3,
+    "onlyInRightCount": 2,
     "modifiedCount": 1,
     "commonCount": 2,
     "identical": false
@@ -850,8 +866,9 @@ Identical: no
 Only in left: 3
 Only in right: 2
 Modified: 1
-Unchanged: 10
-Total files: 16
+Unchanged: 2
+Skipped: 0
+Total files: 8
 ```
 
 ### Non-recursive comparison
@@ -888,6 +905,7 @@ Output:
 ```
 🔍 DRY RUN - No changes will be made
 
+
 Would perform 4 operation(s)
 
 Copy (3)
@@ -907,6 +925,10 @@ files sync /source/dir /backup/dir --verbose
 
 Output:
 ```
+ ^ config.yaml (340 B)
+ + docs/guide.md (2.10 KB)
+ + new-file.txt (512 B)
+ + src/main.swift (1.30 KB)
 Performed 4 operation(s)
 
 Copy (3)
@@ -932,6 +954,7 @@ Output:
 ```
 🔍 DRY RUN - No changes will be made
 
+
 Would perform 5 operation(s)
 
 Copy (3)
@@ -954,6 +977,11 @@ files sync /source/dir /backup/dir --deletions --verbose
 
 Output:
 ```
+ - old-file.txt
+ ^ config.yaml (340 B)
+ + docs/guide.md (2.10 KB)
+ + new-file.txt (512 B)
+ + src/main.swift (1.30 KB)
 Performed 5 operation(s)
 
 Copy (3)
@@ -980,15 +1008,19 @@ files sync /dir1 /dir2 --two-way --conflict-resolution newest --verbose
 
 Output:
 ```
+ + another-file.md (2.10 KB)
+ ^ conflicting-file.txt (340 B)
+ + unique-in-dir1.txt (512 B)
+ + unique-in-dir2.txt (1.30 KB)
 Performed 4 operation(s)
 
-Copy (3):
-  copied unique-in-dir1.txt
-  copied unique-in-dir2.txt
-  copied another-file.md
+Copy (3)
+ + another-file.md
+ + unique-in-dir1.txt
+ + unique-in-dir2.txt
 
-Update (1):
-  updated conflicting-file.txt
+Update (1)
+ ^ conflicting-file.txt
 
 Summary: 4 succeeded, 0 failed
 ```
@@ -1015,28 +1047,40 @@ files sync /dir1 /dir2 --two-way --conflict-resolution skip --verbose
 files sync /source /dest --dry-run --format json
 ```
 
+`left` is the file to read, and `right` is the file to write or delete. In a two-way sync, `left` can be a file in the destination. `type` is a symbol:
+
+| Symbol | Operation |
+|--------|-----------|
+| `+` | Copy a file |
+| `^` | Update a file |
+| `-` | Delete a file |
+| `!` | Skip a file. `reason` says why |
+| `i` | Report a file that is only in the destination. This needs `--show-more-right` |
+
+If a pattern gives a file a new path, the operation also has a `newPath`. In a dry run, `existingPath` shows the name under which the destination already has the file. `succeeded` also counts the skipped files, and in a dry run it counts the planned operations.
+
 Output:
 ```json
 {
   "operations": [
     {
-      "type": "copy",
+      "type": "+",
       "path": "new-file.txt",
-      "source": "/source/new-file.txt",
-      "destination": "/dest/new-file.txt"
+      "left": "/source/new-file.txt",
+      "right": "/dest/new-file.txt"
     },
     {
-      "type": "update",
+      "type": "^",
       "path": "modified.txt",
-      "source": "/source/modified.txt",
-      "destination": "/dest/modified.txt"
+      "left": "/source/modified.txt",
+      "right": "/dest/modified.txt"
     }
   ],
+  "failedOperations": [],
   "summary": {
     "total": 2,
-    "succeeded": 0,
-    "failed": 0,
-    "skipped": 2
+    "succeeded": 2,
+    "failed": 0
   }
 }
 ```

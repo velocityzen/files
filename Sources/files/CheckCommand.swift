@@ -3,6 +3,7 @@ import FilesKit
 import Foundation
 
 extension Files {
+    /// Finds problems in `.files` files. It does not read any media files.
     struct CheckCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "check",
@@ -24,13 +25,13 @@ extension Files {
         var paths: [String] = []
 
         func run() async throws {
-            var isRight = true
+            var isValid = true
             for path in paths.isEmpty ? ["."] : paths {
                 let report = await SettingsReport.check(path)
                 print(report.text)
-                isRight = isRight && report.problems.isEmpty
+                isValid = isValid && report.problems.isEmpty
             }
-            if !isRight { throw ExitCode(2) }
+            if !isValid { throw ExitCode(2) }
         }
     }
 }

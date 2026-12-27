@@ -1,19 +1,30 @@
 import FP
 import Foundation
 
-/// MP4 and QuickTime files, whether they hold sound or pictures too, keep everything that
-/// describes them in one box
+/// Reads the values that describe an MP4 or QuickTime file.
+///
+/// These files keep all descriptions in one box with the name `moov`, for audio and for video.
 package enum Movie {
-    /// The box, or nil in a file without one. It can come after gigabytes of pictures, which
-    /// are stepped over.
+    /// Finds the `moov` box of a file.
+    ///
+    /// The box can come after gigabytes of audio and video. Those are skipped, not read.
+    ///
+    /// - Returns: The content of the box, or `nil` if the file has none.
     package static func box(in file: ByteSection) -> Result<ByteSection?, MediaTagsError> {
         file.chunk("moov", .iso)
     }
 
-    /// The values with the wanted names in the lists of items. A list is in one of two boxes,
-    /// and names its items in one of two ways: with four characters, as iTunes does, or with
-    /// long names, such as `com.apple.quicktime.make`. Those are in a box of their own, and an
-    /// item has the number of its name.
+    /// Reads the values that have one of the wanted names.
+    ///
+    /// A list of values can be in two places: in the `meta` box of the movie, or in the `meta` box
+    /// of its user data. It can also name its values in two ways. iTunes uses names of four
+    /// characters, such as `©nam`. Phones use long names, such as `com.apple.quicktime.make`. A
+    /// separate `keys` box holds the long names, and each value refers to its name by number.
+    ///
+    /// - Parameters:
+    ///   - movie: The content of the `moov` box.
+    ///   - wanted: The short and long names of the values to read.
+    /// - Returns: The values in file order. The user data comes first.
     package static func items(
         in movie: ByteSection, named wanted: Set<String>
     ) -> Result<[MovieValue], MediaTagsError> {
@@ -25,6 +36,7 @@ package enum Movie {
             .map { $0.flatMap(\.self) }
     }
 
+    /// Reads the values with the wanted names from one `meta` box.
     private static func items(
         inMetadata metadata: ByteSection, named wanted: Set<String>
     ) -> Result<[MovieValue], MediaTagsError> {
@@ -43,7 +55,13 @@ package enum Movie {
             .map { $0.compact() }
     }
 
-    /// The texts with the wanted names in the oldest list, which many cameras write
+    /// Reads the texts that have one of the wanted names from the user data.
+    ///
+    /// This is the oldest way to describe a QuickTime file. Many cameras still use it.
+    ///
+    /// - Parameters:
+    ///   - movie: The content of the `moov` box.
+    ///   - wanted: The names of four characters of the texts to read.
     package static func userTexts(
         in movie: ByteSection, named wanted: Set<String>
     ) -> Result<[MovieValue], MediaTagsError> {
@@ -54,30 +72,42 @@ package enum Movie {
             .map { $0.compact() }
     }
 
-    /// When the file says it was made. It is in UTC by the standard, but some cameras write
-    /// their own time.
-    package static func created(_ movie: ByteSection) -> Result<CaptureDate?, MediaTagsError> {
+    /// Reads the creation date in the header of the movie.
+    ///
+    /// The standard says that this date is in UTC, but some cameras write their local time.
+    ///
+    /// - Parameter movie: The content of the `moov` box.
+    /// - Returns: The date, or `nil` if the header has none.
+    package static func creationDate(
+        in movie: ByteSection
+    ) -> Result<CaptureDate?, MediaTagsError> {
         movie.chunk("mvhd", .iso)
             .mapFound { header in header.read(at: 0, upTo: 12) }
-            .map { header in header.flatMap(created) }
+            .map { header in header.flatMap(creationDate(ofHeader:)) }
     }
 
-    /// The seconds after a version, as wide as the version says
-    private static func created(_ header: Data) -> CaptureDate? {
+    /// Decodes the creation date in the first bytes of an `mvhd` box.
+    ///
+    /// The first byte is the version of the box. In version 0 the date has 32 bits, and in later
+    /// versions it has 64 bits.
+    private static func creationDate(ofHeader header: Data) -> CaptureDate? {
         let written =
             header.first == 0
             ? header.integer(UInt32.self, at: 4, .big).map(Int.init)
             : header.integer(UInt64.self, at: 4, .big).flatMap(Int.init(exactly:))
         return written.flatMap { seconds in
-            // Counted from 1904. A date before 1970 is from a program that counted from 1970.
+            // The format counts seconds from 1904. A date before 1970 comes from a program that
+            // counted from 1970 by mistake.
             let from1904To1970 = (66 * 365 + 17) * 86_400
             return CaptureDate(
                 secondsSince1970: seconds >= from1904To1970 ? seconds - from1904To1970 : seconds)
         }
     }
 
-    /// The box that holds the oldest list, and most often one of the others. Some dashcams keep data of
-    /// their own in it, which are no boxes, and then it counts as missing.
+    /// Finds the user data of a movie, which is the `udta` box.
+    ///
+    /// Some dashcams store private data in this box instead of a list of boxes. The result is `nil`
+    /// for such a file, as if the box did not exist.
     private static func userData(in movie: ByteSection) -> Result<ByteSection?, MediaTagsError> {
         movie.chunk("udta", .iso).flatMapFound { box in
             box.read(at: 0, upTo: 4).map { start in
@@ -87,17 +117,21 @@ package enum Movie {
         }
     }
 
-    /// The boxes in a `meta` box. MP4 puts a version of four bytes before them, and QuickTime
-    /// does not.
+    /// Returns the part of a `meta` box that contains its boxes.
+    ///
+    /// MP4 writes a version of four bytes before the boxes, and QuickTime does not.
     private static func boxes(in metadata: ByteSection) -> Result<ByteSection, MediaTagsError> {
         metadata.read(at: 0, upTo: 8).flatMap { start in
             metadata.section(from: start.name(at: 4) == "hdlr" ? 0 : 4)
         }
     }
 
-    /// The names in a box of keys, by the four bytes that an item with the name has instead of
-    /// one. Each is written as a box is: a length, a kind of name, and the name. A version and
-    /// a count come first.
+    /// Reads the long names in a `keys` box.
+    ///
+    /// The box starts with a version and a count. Each name after them has the layout of a box: a
+    /// length, the type of the name, and the name itself.
+    ///
+    /// - Returns: The long names, by the four bytes that a value has in place of a short name.
     private static func keys(in box: ByteSection) -> Result<[String: String], MediaTagsError> {
         box.readAll()
             .flatMap { bytes in ByteSection(ByteReader(bytes)).chunks(.iso, from: 8) }
@@ -109,7 +143,8 @@ package enum Movie {
             }
     }
 
-    /// A number as the name of an item has it
+    /// Returns a number in the form in which a value refers to its long name: four bytes, each
+    /// as one character.
     private static func number(_ value: Int) -> String {
         String(
             String.UnicodeScalarView(

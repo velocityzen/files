@@ -236,8 +236,8 @@ struct DirectoryDifferenceTests {
         "Every read limit finds the same files in every mode; below 1 reads one at a time",
         arguments: [-1, 0, 1, 3, 64])
     func readLimits(concurrentReads: Int) async throws {
-        // More pairs than most limits; the changed files keep their size, so their contents
-        // are read
+        // More pairs than most limits. The changed files keep their size, so their contents
+        // are read.
         let names = (0..<10).map { "file\($0).txt" }
         let leftFiles = Dictionary(uniqueKeysWithValues: names.map { ($0, "same \($0)") })
         var rightFiles = leftFiles
@@ -779,8 +779,8 @@ struct DirectoryDifferenceTests {
         let diff = try result.unwrap()
 
         // file1.txt should match flie1.txt, file2.txt has no match
-        // However, due to set iteration order being non-deterministic, we can't guarantee which one matches
-        // So we just verify that only one matches and one doesn't
+        // However, due to set iteration order being non-deterministic, we can't guarantee which one
+        // matches So we just verify that only one matches and one doesn't
         let totalMatches = diff.modified.count + diff.common.count
         #expect(totalMatches <= 1)  // At most one fuzzy match
         #expect(diff.onlyInLeft.count >= 1)  // At least one file didn't match
@@ -1442,9 +1442,9 @@ struct FuzzySizeMatchingTests {
             sizeTolerance: 0.5
         ).unwrap()
 
-        // Exact match uses content comparison — different content → modified
+        // An exact match compares the content, which is different here
         #expect(diff.modified.contains("same.txt"))
-        // Fuzzy match uses size tolerance — similar sizes → common
+        // A fuzzy match uses the size tolerance, and the sizes are similar here
         #expect(diff.common.contains("report.txt"))
     }
 }
@@ -1697,8 +1697,8 @@ struct DirectoryDifferenceProperties {
     /// skipped on both sides with everything at or inside them, also under another spelling
     /// that the volume takes as the same name: nothing is read through a link or from a
     /// pipe. A full comparison lists every one and sorts the remaining files as if they were
-    /// not there, however loosely it pairs names. The other modes skip only items it skips;
-    /// the one that skips right-only files agrees with it on the left's files, and so does
+    /// not there, however loosely it pairs names. The other modes skip only items it skips.
+    /// The one that skips right-only files agrees with it on the left's files, and so does
     /// the one for leaf folders with exact names. (A fuzzy leaf comparison pairs fewer files.)
     @Test(.hegel(testCases: 200))
     func specialItemsAreSkippedOnBothSides() async throws {

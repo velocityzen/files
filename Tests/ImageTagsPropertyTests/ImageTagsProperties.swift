@@ -68,11 +68,11 @@ struct ImageTagsProperties {
             }
             if let make = try tc.draw(.optional(Self.text), named: "make") {
                 try add(0x010F, make, to: &image)
-                expected.make = value(make)
+                expected.cameraMake = value(make)
             }
             if let model = try tc.draw(.optional(Self.text), named: "model") {
                 try add(0x0110, model, to: &image)
-                expected.camera = value(model)
+                expected.cameraModel = value(model)
             }
             let anyLens = Gen<String>.oneOf(Self.text, .element(of: ["----", "-"]))
             if let lens = try tc.draw(.optional(anyLens), named: "lens") {
@@ -96,7 +96,7 @@ struct ImageTagsProperties {
                 }
             }
             if let digitized { try add(0x9004, digitized.text, to: &details) }
-            expected.captured = original?.date ?? digitized?.date
+            expected.captureDate = original?.date ?? digitized?.date
 
             let block = EXIFBlock(
                 isBigEndian: format == .rw2
@@ -114,8 +114,8 @@ struct ImageTagsProperties {
                 try tc.event("no block")
                 return
             }
-            if expected.make != nil, expected.camera != nil, expected.lens != nil,
-                expected.captured != nil
+            if expected.cameraMake != nil, expected.cameraModel != nil, expected.lens != nil,
+                expected.captureDate != nil
             {
                 try tc.event("all tags")
             }

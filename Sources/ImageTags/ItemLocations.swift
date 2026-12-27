@@ -2,18 +2,22 @@ import FP
 import Foundation
 import MediaBytes
 
-/// The `iloc` box of a HEIF file: for each item, where its pieces are. How wide the numbers in
-/// it are is part of what it says.
+/// The `iloc` box of a HEIF file, which says where the pieces of each item are.
+///
+/// The box also says how many bytes each of its numbers has, so this reads the widths first.
 struct ItemLocations {
+    /// The places of one item.
     struct Location {
+        /// The number of the item.
         let item: Int
+        /// The way in which offsets count: from the file, from the `idat` box, or from an item.
         let method: Int
-        /// The number of the file that has the bytes, or 0 for this one
+        /// The number of the file that contains the bytes, or 0 for this file.
         let otherFile: Int
         let pieces: [ItemExtents.Piece]
     }
 
-    /// In bytes. A number of no bytes is 0.
+    /// The width of each number in the box, in bytes. A number with no bytes has the value 0.
     private struct Widths {
         let item: Int
         let method: Int
@@ -24,10 +28,15 @@ struct ItemLocations {
     }
 
     private let widths: Widths
+    /// The number of items.
     let count: Int
-    /// From the first item on
+    /// The numbers in the box, from the first item.
     let fields: BigEndianFields
 
+    /// Reads the start of the box, up to the first item.
+    ///
+    /// - Parameter bytes: The content of the box.
+    /// - Returns: The locations, or `nil` if the box is damaged or has a version that is not known.
     static func read(_ bytes: Data) -> ItemLocations? {
         var fields = BigEndianFields(bytes)
         guard let version = fields.next(bytes: 1), version <= 2, fields.next(bytes: 3) != nil,
@@ -43,14 +52,17 @@ struct ItemLocations {
             count: count, fields: fields)
     }
 
-    /// The location that starts at `fields`, and what is after it
+    /// Reads one location.
+    ///
+    /// - Parameter fields: The numbers in the box, from the start of the location.
+    /// - Returns: The location and the numbers after it.
     func next(in fields: BigEndianFields) -> Result<(Location, BigEndianFields), MediaTagsError> {
         var fields = fields
         guard let item = fields.next(bytes: widths.item),
             let method = fields.next(bytes: widths.method),
             let otherFile = fields.next(bytes: 2), let base = fields.next(bytes: widths.base),
             let count = fields.next(bytes: 2),
-            // Pieces that take no bytes could be any number of them, and would cost nothing
+            // If a piece has no bytes in the box, a damaged count costs nothing and has no limit
             count <= 1 || widths.index + widths.offset + widths.length > 0,
             let pieces = (0..<count).map({ _ in piece(&fields, base: base) }).sequence()
         else {
@@ -60,6 +72,7 @@ struct ItemLocations {
             (Location(item: item, method: method, otherFile: otherFile, pieces: pieces), fields))
     }
 
+    /// Reads one piece. The result is `nil` if a number is missing or too large.
     private func piece(_ fields: inout BigEndianFields, base: Int) -> ItemExtents.Piece? {
         guard fields.next(bytes: widths.index) != nil,
             let offset = fields.next(bytes: widths.offset),
@@ -72,7 +85,7 @@ struct ItemLocations {
     }
 }
 
-/// Big-endian numbers of different widths, one after another
+/// Reads big-endian numbers of different widths, one after another.
 struct BigEndianFields {
     private var rest: Data
 
@@ -80,8 +93,10 @@ struct BigEndianFields {
         rest = bytes
     }
 
-    /// The next number, 0 for one of no bytes, or nil if it is not all there or has no place in
-    /// an `Int`
+    /// Reads the next number.
+    ///
+    /// - Parameter width: The number of bytes. A number with no bytes has the value 0.
+    /// - Returns: The number, or `nil` if bytes are missing or the number is too large for `Int`.
     mutating func next(bytes width: Int) -> Int? {
         guard width <= 8, let bytes = rest.bytes(at: 0, count: width) else {
             return nil

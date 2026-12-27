@@ -1,8 +1,9 @@
 // swift-tools-version: 6.4
 import PackageDescription
 
-/// For the tag libraries and their tests. Async functions run on the caller's actor, as in the
-/// fp packages.
+/// The settings for the tag libraries and their tests.
+///
+/// Async functions run on the actor of the caller, as in the fp-swift packages.
 let tagSettings: [SwiftSetting] = [
     .swiftLanguageMode(.v6),
     .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
@@ -18,7 +19,7 @@ let package = Package(
             name: "FilesKit",
             targets: ["FilesKit"]
         ),
-        // Each kind of media tags is a library of its own, to use without FilesKit
+        // You can use each tag library without FilesKit
         .library(
             name: "ImageTags",
             targets: ["ImageTags"]
@@ -41,7 +42,7 @@ let package = Package(
         .package(url: "https://github.com/velocityzen/fp-swift", from: "4.9.0"),
         .package(url: "https://github.com/velocityzen/fp-swift-bracket", from: "3.0.3"),
         .package(url: "https://github.com/velocityzen/ProgramStatus", from: "0.4.1"),
-        // Property-based tests. Test targets only, so FilesKit's users never fetch it.
+        // Property-based tests. Only test targets use this package.
         .package(url: "https://github.com/velocityzen/hegel-swift", from: "0.53.0"),
     ],
     targets: [
@@ -58,7 +59,7 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
-        // What the tag libraries share: reading bytes that a damaged file can't lead astray
+        // The code that all tag libraries use to read bytes safely, also from a damaged file
         .target(
             name: "MediaBytes",
             dependencies: [
@@ -122,8 +123,8 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
-        // Files in many formats for the tag tests. Only tests depend on it, so no product
-        // contains the samples, which have a license of their own.
+        // Media files in many formats for the tag tests. The files have their own license, so no
+        // product contains them.
         .target(
             name: "MediaSamples",
             path: "Tests/MediaSamples",
@@ -134,12 +135,12 @@ let package = Package(
     ]
 )
 
-// Each tag library has example tests in one target and property tests in another, as fp-swift
-// has. Hegel's engine builds only on macOS and Linux.
+// Each tag library has one target with example tests and one with property tests, as in fp-swift.
+// The engine of Hegel is available only on macOS and Linux.
 let hegel: Target.Dependency = .product(
     name: "HegelTesting", package: "hegel-swift", condition: .when(platforms: [.macOS, .linux]))
 
-// Damaged files for the property tests of every tag library
+// Makes damaged files for the property tests of all tag libraries
 package.targets.append(
     .target(
         name: "MediaFuzzing",
@@ -149,7 +150,7 @@ package.targets.append(
     )
 )
 
-/// A library and the bytes that its tests make files of
+/// Returns the dependencies that all tests of a library need.
 func tested(_ library: String) -> [Target.Dependency] {
     Set([library, "MediaBytes"]).sorted().map { .target(name: $0) }
 }

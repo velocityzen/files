@@ -1,13 +1,21 @@
 extension Result {
-    /// The next step for something that was found. If nothing was found, the step is left out
-    /// and nothing is the answer.
+    /// Runs the next step on an optional value, if there is one.
+    ///
+    /// Use this after a search that can find nothing. If the value is `nil`, the step does not run
+    /// and the result is a success with `nil`.
+    ///
+    /// - Parameter next: A step that can also find nothing.
     package func flatMapFound<Found, Next>(
         _ next: (Found) -> Result<Next?, Failure>
     ) -> Result<Next?, Failure> where Success == Found? {
         flatMap { found in found.map(next) ?? .success(nil) }
     }
 
-    /// The same for a step that always gives a value
+    /// Runs the next step on an optional value, if there is one.
+    ///
+    /// This is the same as ``flatMapFound(_:)``, for a step that always gives a value.
+    ///
+    /// - Parameter next: A step that gives a value or fails.
     package func mapFound<Found, Next>(
         _ next: (Found) -> Result<Next, Failure>
     ) -> Result<Next?, Failure> where Success == Found? {

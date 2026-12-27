@@ -2,12 +2,15 @@ import FP
 import Foundation
 import MediaBytes
 
-/// MKV and WebM files. One element, the segment, holds everything: general information, tags,
-/// and clusters with the video, which are never read.
+/// Reads the tags of MKV and WebM files.
+///
+/// One element, the segment, contains all other elements: general information, tags, and clusters
+/// with the audio and video. This parser never reads the clusters.
 enum Matroska {
+    /// The first four bytes of each MKV or WebM file.
     static let marker = Data([0x1A, 0x45, 0xDF, 0xA3])
 
-    /// What an element is, as the format numbers it
+    /// The numbers that the format gives to its elements.
     enum Identifier {
         static let segment: UInt32 = 0x1853_8067
         static let cluster: UInt32 = 0x1F43_B675
@@ -24,7 +27,7 @@ enum Matroska {
         static let tags: UInt32 = 0x1254_C367
     }
 
-    /// Empty tags if nothing describes the file
+    /// Reads the tags of a file. Each tag is `nil` if nothing describes the file.
     static func tags(in file: ByteSection) -> Result<VideoTags, MediaTagsError> {
         file.elements { $0.identifier == Identifier.segment }
             .map { elements in
@@ -39,18 +42,21 @@ enum Matroska {
             .map { $0 ?? VideoTags() }
     }
 
+    /// Combines the general information and the tags. The title in the information comes first.
     private static func videoTags(
         _ information: Information, _ tags: MatroskaTags
     ) -> VideoTags {
         VideoTags(
             title: information.title ?? tags.title, show: tags.show, season: tags.season,
-            episode: tags.episode, captured: information.date)
+            episode: tags.episode, captureDate: information.date)
     }
 
     // MARK: - Finding elements
 
-    /// The elements before the first cluster. If the information or the tags are not among
-    /// them, they are looked up in the list that says where everything is.
+    /// Finds the elements that describe the file.
+    ///
+    /// These are usually before the first cluster. If the information or the tags are not there,
+    /// this looks for them in the seek list, which says where each element of the segment is.
     private static func descriptions(in segment: ByteSection) -> Result<
         [EBMLElement], MediaTagsError
     > {
@@ -68,15 +74,22 @@ enum Matroska {
             }
     }
 
-    /// Where an element is, from the start of the segment
+    /// An entry in a seek list, which says where one element is.
     private struct Place {
         let identifier: UInt32
+        /// The offset of the element, from the start of the segment.
         let position: Int
     }
 
-    /// The places in every list among the elements, and in the lists that those name. The
-    /// first list can have no room for all, so a program writes a second at the end. If a
-    /// file was cut and has lost that one, the places in the first still count.
+    /// Reads the places in all seek lists of a segment.
+    ///
+    /// If the first list has no room for all elements, programs write a second one at the end of
+    /// the file. The first list has an entry for the second. If the file was cut and the second
+    /// list is missing, the places in the first list are still used.
+    ///
+    /// - Parameters:
+    ///   - elements: The elements before the first cluster.
+    ///   - segment: The content of the segment.
     private static func places(
         in elements: [EBMLElement], of segment: ByteSection
     ) -> Result<[Place], MediaTagsError> {
@@ -93,6 +106,7 @@ enum Matroska {
             .map { places, more in places + more.flatMap(\.self) }
     }
 
+    /// Reads the places in one seek list.
     private static func places(in list: EBMLElement) -> Result<[Place], MediaTagsError> {
         list.children()
             .map { children in children.filter { $0.identifier == Identifier.seek } }
@@ -100,6 +114,7 @@ enum Matroska {
             .map { $0.compact() }
     }
 
+    /// Reads one entry of a seek list, or `nil` if a part of the entry is missing.
     private static func place(_ entry: EBMLElement) -> Result<Place?, MediaTagsError> {
         entry.children()
             .bind { parts in parts.number(Identifier.seekIdentifier) }
@@ -113,7 +128,10 @@ enum Matroska {
             }
     }
 
-    /// Nil if something else is there, because a program moved the element and left the list
+    /// Reads the element at a place.
+    ///
+    /// The result is `nil` if a different element is there. This occurs if a program moved the
+    /// element and did not update the seek list.
     private static func element(
         at place: Place, in segment: ByteSection
     ) -> Result<EBMLElement?, MediaTagsError> {
@@ -124,11 +142,13 @@ enum Matroska {
 
     // MARK: - Information
 
+    /// The general information about the file.
     private struct Information {
         var title: String?
         var date: CaptureDate?
     }
 
+    /// Reads the general information of a segment.
     private static func information(in elements: [EBMLElement]) -> Result<
         Information, MediaTagsError
     > {
@@ -140,7 +160,8 @@ enum Matroska {
             }
     }
 
-    /// The nanoseconds since 2001, which are fewer than none before it
+    /// Decodes a date. The format stores the number of nanoseconds since the start of 2001, which
+    /// is negative for an earlier date.
     private static func date(_ bytes: Data) -> CaptureDate? {
         bytes.integer(UInt64.self, at: 0, .big).map(Int64.init(bitPattern:)).flatMap { time in
             let (seconds, rest) = time.quotientAndRemainder(dividingBy: 1_000_000_000)

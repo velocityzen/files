@@ -9,7 +9,7 @@ import Testing
 @Suite("Filters for texts")
 struct TextFilterTests {
     private static let file = MediaFile(
-        name: "Rip_One.mp3", modified: nil,
+        name: "Rip_One.mp3", modificationDate: nil,
         tags: .music(
             MusicTags(title: "Hope, Up and Down", artist: "The AC/DC", album: "e\u{301}👍🏽x")))
 
@@ -53,22 +53,22 @@ struct TextFilterTests {
     @Test(
         "A wrong filter says what is wrong and where",
         arguments: [
-            ("{title:first}", .filterNumber(.first), 13),
-            ("{title:last(0)}", .filterNumber(.last), 12),
-            ("{title:truncate(256)}", .filterNumber(.truncate), 16),
-            ("{title:first(-1)}", .filterNumber(.first), 13),
-            ("{track:first(1)}", .filterForOtherTag(.first, .track), 8),
-            ("{year:replace(1, 2)}", .filterForOtherTag(.replace, .year), 7),
-            ("{title:replace}", .filterTexts(.replace), 15),
-            ("{title:replace()}", .filterTexts(.replace), 15),
-            ("{title:replace(a)}", .filterTexts(.replace), 15),
-            ("{title:replace(, a)}", .filterTexts(.replace), 15),
-            ("{title:replace(\"\", a)}", .filterTexts(.replace), 15),
-            ("{title:replace(a, b, c)}", .filterTexts(.replace), 15),
-            ("{title:replace(\"a\" b, c)}", .filterTexts(.replace), 15),
-            ("{title:replace(a\"b, c)}", .filterTexts(.replace), 15),
-            ("{title:replace(a, b", .filterTexts(.replace), 15),
-            ("{title:replace(a, b}", .filterTexts(.replace), 15),
+            ("{title:first}", .invalidFilterNumber(.first), 13),
+            ("{title:last(0)}", .invalidFilterNumber(.last), 12),
+            ("{title:truncate(256)}", .invalidFilterNumber(.truncate), 16),
+            ("{title:first(-1)}", .invalidFilterNumber(.first), 13),
+            ("{track:first(1)}", .unsupportedFilter(.first, .track), 8),
+            ("{year:replace(1, 2)}", .unsupportedFilter(.replace, .year), 7),
+            ("{title:replace}", .invalidFilterTexts(.replace), 15),
+            ("{title:replace()}", .invalidFilterTexts(.replace), 15),
+            ("{title:replace(a)}", .invalidFilterTexts(.replace), 15),
+            ("{title:replace(, a)}", .invalidFilterTexts(.replace), 15),
+            ("{title:replace(\"\", a)}", .invalidFilterTexts(.replace), 15),
+            ("{title:replace(a, b, c)}", .invalidFilterTexts(.replace), 15),
+            ("{title:replace(\"a\" b, c)}", .invalidFilterTexts(.replace), 15),
+            ("{title:replace(a\"b, c)}", .invalidFilterTexts(.replace), 15),
+            ("{title:replace(a, b", .invalidFilterTexts(.replace), 15),
+            ("{title:replace(a, b}", .invalidFilterTexts(.replace), 15),
             ("{title:replace(a, \"b)}", .unclosedQuote, 19),
             ("{title:replace(a, b/c)}", .slashInBraces, 20),
             ("{title:replace(a, \"/\")}", .slashInBraces, 20),
@@ -85,7 +85,7 @@ struct TextFilterTests {
         for (escape, isRight) in [("\\", true), ("", false)] {
             let text = "musicPath = {title:replace(\"\(escape)#\", \"No\")} # numbers"
             try await Sides.with(left: [".files": Data(text.utf8)]) { sides in
-                let config = await Config.read(joinPath(sides.leftPath, ".files"))
+                let config = await Config.read(from: joinPath(sides.leftPath, ".files"))
                 let patterns = PathPatterns.parse(try #require(config).patterns)
                 #expect(((try? patterns.get()) != nil) == isRight)
             }
@@ -186,7 +186,7 @@ struct TextFilterProperties {
             }
             let isEmpty = text.trimmingSpaces().isEmpty
             let file = MediaFile(
-                name: "x.mp3", modified: nil, tags: .music(MusicTags(title: title)))
+                name: "x.mp3", modificationDate: nil, tags: .music(MusicTags(title: title)))
             #expect(tag.text(in: file) == (isEmpty ? nil : text + suffix), "\(written)")
             if isEmpty { try tc.event("nothing left") }
             if filters.count > 1 { try tc.event("several") }

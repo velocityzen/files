@@ -1,11 +1,17 @@
 extension FileName {
-    /// A name in two parts, at its last dot: `a.b.mp3` is `a.b` and `mp3`. A name has no
-    /// extension if it is hidden and has no other dot, if it ends in a dot, or if a space or a
-    /// control character follows the last dot.
+    /// Splits a file name at its last dot. For example, `a.b.mp3` becomes `a.b` and `mp3`.
     ///
-    /// The dot is found a scalar at a time, since a dot after U+0D4E is part of one `Character`
-    /// with it. `NSString.pathExtension` finds it on macOS, and misses it on Linux. The parts are
-    /// slices of the name, because a scan splits the name of every file.
+    /// The extension is `nil` in these cases:
+    ///
+    /// - The name has no dot, or only dots at its start, such as `.gitignore`.
+    /// - The name ends with a dot.
+    /// - The text after the last dot contains white space or a control character.
+    ///
+    /// This compares Unicode scalars, not characters, because a dot can combine with a letter
+    /// before it to one `Character`. The `pathExtension` of `NSString` finds such a dot on macOS,
+    /// but not on Linux.
+    ///
+    /// The parts are slices, which need no copy. A scan splits the name of each file.
     static func split(_ name: String) -> (stem: Substring, pathExtension: Substring?) {
         let scalars = name.unicodeScalars
         guard let dot = scalars.lastIndex(of: "."),

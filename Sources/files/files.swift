@@ -2,6 +2,7 @@ import ArgumentParser
 import FilesKit
 import Foundation
 
+/// The `files` command. Each subcommand is in an extension of this type.
 @main
 struct Files: AsyncParsableCommand {
     static let configuration = CommandConfiguration(

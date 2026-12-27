@@ -136,9 +136,9 @@ struct MP4Properties {
 
             expected.title =
                 WrittenText.read(title) ?? WrittenText.read(keyTitle) ?? WrittenText.read(oldTitle)
-            expected.make = WrittenText.read(keyMake) ?? WrittenText.read(oldMake)
-            expected.camera = WrittenText.read(keyCamera) ?? WrittenText.read(oldCamera)
-            expected.captured = keyDate?.date ?? oldDate?.date ?? headerDate
+            expected.cameraMake = WrittenText.read(keyMake) ?? WrittenText.read(oldMake)
+            expected.cameraModel = WrittenText.read(keyCamera) ?? WrittenText.read(oldCamera)
+            expected.captureDate = keyDate?.date ?? oldDate?.date ?? headerDate
 
             // The list with keys has a box of its own, or the one where iTunes has its list
             let items = texts + numbers
@@ -186,7 +186,7 @@ struct MP4Properties {
                 VideoTags.read(file.bytes(brand: "mp42", box("udta", data)))
                     == .success(
                         VideoTags(
-                            captured: CaptureDate(
+                            captureDate: CaptureDate(
                                 year: 2001, month: 9, day: 9, hour: 1, minute: 46, second: 40))))
         }
     }

@@ -1,20 +1,30 @@
 import FP
 import Foundation
 
-/// Files this large that cannot be cloned are copied a chunk at a time, reporting progress as
-/// they go
+/// The minimum size of a file whose copy reports its progress, in bytes.
+///
+/// A clone of a file needs almost no time, so it never reports progress.
 let minSizeToChunk = copyChunkSize * 10
 
+/// An operation of a sync on one file.
 public struct FileOperation: Sendable, Equatable, Hashable {
+    /// The type of an operation.
     public enum OperationType: Sendable, CustomStringConvertible {
+        /// Copy a file that the other side does not have.
         case copy
+        /// Delete a file that exists only on the right side.
         case delete
+        /// Replace a file with the version from the other side.
         case update
+        /// Report a file that exists only on the right side, and change nothing.
         case info
-        /// A file sync left alone, with the reason in `FileOperation.reason`
+        /// Leave a file as it is. ``FileOperation/reason`` says why.
         case skip
-        case compare  // Special type for comparison/validation errors
+        /// Compare the two directories. An operation of this type is only for an error that occurs
+        /// before the first change.
+        case compare
 
+        /// The symbol of the operation in the output of a command, such as `+` for a copy.
         public var description: String {
             switch self {
                 case .copy: "+"
@@ -27,29 +37,48 @@ public struct FileOperation: Sendable, Equatable, Hashable {
         }
     }
 
+    /// The type of the operation.
     public let type: OperationType
+    /// The path of the file, relative to its directory.
+    ///
+    /// For an operation of the type ``OperationType/compare``, this is the text of the error.
     public let relativePath: String
-    public let left: String?  // nil for delete operations
+    /// The absolute path of the file to read, or `nil` if the operation reads no file.
+    ///
+    /// In a two-way sync, this file can be on the right side, because the sync can copy in both
+    /// directions.
+    public let left: String?
+    /// The absolute path of the file to write or to delete.
     public let right: String
-    /// Why sync left the file alone, for `.skip`
+    /// The reason why the sync leaves the file as it is, for the type ``OperationType/skip``.
     public internal(set) var reason: String? = nil
-    /// The path in the destination that a pattern gives the file, if one does
+    /// The relative path that a pattern gives the copy, or `nil` if the path does not change.
     public internal(set) var newPath: String? = nil
-    /// The path of a file in the destination that has the same content already, for a copy to a
-    /// new path. The copy gives the destination this content twice. Only a dry run looks for it.
+    /// The relative path of a file in the destination that already has the same content.
+    ///
+    /// The sync looks for such a file only in a dry run, and only for a copy with a new path. It
+    /// tells the user that the destination gets the same content twice.
     public internal(set) var existingPath: String? = nil
-    /// Whether an update writes over the file it compared. A one-way update of a fuzzy pair
-    /// writes the left's file by the left's name, next to the right's file, so like a copy it
-    /// never replaces what is there, such as a file a pattern ignores.
+    /// A Boolean value that indicates whether an update replaces the file that was compared.
+    ///
+    /// It is `false` for a one-way update of two files with different names. The new file then gets
+    /// the name of the left file, and the right file stays. Like a copy, this update never replaces
+    /// a file.
     var replacesComparedFile = true
 
-    /// The file's path, and where its copy goes if a pattern names it:
-    /// `DCIM/IMG_0001.JPG -> 2026/IMG_0001.JPG`
+    /// The relative path of the file, with its new path if a pattern gives it one.
+    ///
+    /// For example: `DCIM/IMG_0001.JPG -> 2026/IMG_0001.JPG`
     public var pathDescription: String {
         relativePath.arrow(to: newPath)
     }
 
-    /// Creates a special comparison operation for representing directory comparison errors
+    /// Creates an operation that represents an error of the whole comparison.
+    ///
+    /// - Parameters:
+    ///   - leftPath: The path of the left directory.
+    ///   - rightPath: The path of the right directory.
+    ///   - error: The text of the error, which becomes the ``relativePath``.
     public static func compareOperation(leftPath: String, rightPath: String, error: String)
         -> FileOperation
     {
@@ -63,59 +92,84 @@ public struct FileOperation: Sendable, Equatable, Hashable {
 }
 
 extension [FileOperation] {
-    /// Sorted by the left's path. A sort of the operations themselves copies every field of two
-    /// of them for each comparison, so only their places in the array are sorted.
+    /// Returns the operations in the order of their paths.
+    ///
+    /// This sorts the indexes of the array, not the operations. A sort of the operations is slower,
+    /// because each comparison copies all fields of two operations.
     fileprivate func sortedByPath() -> [FileOperation] {
         indices.sorted { self[$0].relativePath < self[$1].relativePath }.map { self[$0] }
     }
 }
 
 extension String {
-    /// `old -> new`, or the path alone if it has no other
-    public func arrow(to newPath: String?) -> String {
+    /// Returns the path with its new path, such as `old -> new`.
+    ///
+    /// - Parameter newPath: The new path. If it is `nil` or the same path, the result has no arrow.
+    package func arrow(to newPath: String?) -> String {
         newPath.map { $0 == self ? self : "\(self) -> \($0)" } ?? self
     }
 }
 
-/// Conflict resolution strategy for two-way sync
+/// The rule for a two-way sync when a file is different on both sides.
 public enum ConflictResolution: Sendable {
+    /// Keep the file with the later modification date.
     case keepNewest
+    /// Keep the file on the left side.
     case keepLeft
+    /// Keep the file on the right side.
     case keepRight
+    /// Keep both files as they are.
     case skip
 }
 
+/// The direction of a sync.
 public enum SyncMode: Sendable {
+    /// Change only the right side, so that it gets the files of the left side.
     case oneWay
+    /// Change both sides, so that each side gets the files that only the other side has.
     case twoWay(conflictResolution: ConflictResolution)
 }
 
+/// An operation that succeeded.
 public struct OperationSuccess: Sendable {
+    /// The operation.
     public let operation: FileOperation
+    /// The number of bytes that the operation copied until now.
     public let bytesTransferred: Int64
 }
 
+/// An operation that failed.
 public struct OperationError: Error, Sendable {
+    /// The operation.
     public let operation: FileOperation
+    /// The reason why the operation failed.
     public let error: Error
 
+    /// A description of the error for the user.
     public var localizedDescription: String {
         "\(error.localizedDescription)"
     }
 }
 
-/// The result type for a single operation
+/// The result of one operation of a sync.
 public typealias OperationResult = Result<OperationSuccess, OperationError>
 
+/// An error that prevents a sync or stops one of its operations.
 public enum DirectorySyncError: Error, Sendable, LocalizedError {
+    /// There is no directory at this path.
     case invalidDirectory(String)
+    /// A directory or a file cannot be read. The text gives the reason.
     case accessDenied(String)
+    /// An operation failed. The text gives the reason.
     case operationFailed(String)
-    /// One directory is inside the other, so each side's files are also the other's
+    /// The first directory is inside the second one, so the sync cannot keep their files apart.
     case nestedDirectories(String, String)
-    /// A pattern leads from a file's tags to its path, and nothing leads back
+    /// The sync has two directions, but also patterns.
+    ///
+    /// A pattern makes a path from the tags of a file. The opposite direction is not possible.
     case patternsInTwoWaySync
 
+    /// A description of the error for the user.
     public var errorDescription: String? {
         switch self {
             case .nestedDirectories(let inner, let outer): "\(inner) is inside \(outer)"
@@ -127,7 +181,7 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
         }
     }
 
-    /// Converts a DirectoryDifferenceError to a DirectorySyncError
+    /// Converts an error of a comparison to an error of a sync.
     static func from(error: DirectoryDifferenceError) -> DirectorySyncError {
         switch error {
             case .invalidDirectory(let path):
@@ -138,35 +192,68 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
     }
 }
 
-/// Synchronizes two directories
+/// Copies the differences between two directories, so that they contain the same files.
+///
+/// The function first compares the directories. It then returns a stream that does the operations
+/// one after another and reports the result of each one.
+///
+/// ```swift
+/// let results = await directorySync(
+///     left: "Camera", right: "Backup", mode: .oneWay, dryRun: true)
+/// for await result in results {
+///     switch result {
+///         case .success(let success):
+///             print(success.operation.type, success.operation.pathDescription)
+///         case .failure(let failure):
+///             print(failure.localizedDescription)
+///     }
+/// }
+/// ```
+///
+/// ### Errors
+///
+/// If the comparison fails, the stream reports one failed operation of the type
+/// ``FileOperation/OperationType/compare`` and then ends. If one operation fails, the sync
+/// continues with the next one.
+///
+/// ### Progress of large files
+///
+/// The copy of a file of 10 MiB or more can report several successful results. Each one has the
+/// number of bytes that are copied until then. Properties such as `succeeded` of the array of
+/// results use only the last result of each operation.
+///
+/// ### Cancellation
+///
+/// If you cancel the task during the comparison, nothing changes, and the stream reports one
+/// `CancellationError`. If you cancel the task that reads the stream, or stop reading the stream,
+/// the sync stops after the current operation. There is never an incomplete file at a destination.
+///
 /// - Parameters:
-///   - leftPath: Path to the left directory
-///   - rightPath: Path to the right directory
-///   - mode: Sync mode (one-way or two-way with conflict resolution)
-///   - recursive: Whether to sync subdirectories recursively (default: true)
-///   - deletions: Whether to delete files in destination that don't exist in source, so the
-///     destination mirrors the source exactly: the right file of each pair whose names
-///     differ, fuzzy-matched too, is deleted and the left's file copied by its name. Deleting
-///     also removes the folders the deletions leave empty (default: false)
-///   - showMoreRight: If true, scan leaf directories on the right side for additional diff information (one-way sync without deletions only, default: false)
-///   - dryRun: If true, only plan operations without executing them (default: false)
-///   - ignore: Optional ignore patterns to skip certain files (default: nil, will auto-load from .filesignore files)
-///   - matchPrecision: How similar two names must be to pair them, from 0.0 to 1.0 (default: 1.0, exact names only).
-///     One-way sync without deletions updates a changed pair by the left's name, next to the right's file
-///   - sizeTolerance: Maximum allowed file size difference ratio for fuzzy-matched files (0.0 to 1.0, default: 0.0)
-///   - concurrentReads: How many pairs of files are read and compared at once, at least 1 (default: `defaultConcurrentReads`)
-///   - patterns: Where the copies of images, music and videos go, by their tags (default: none,
-///     so every file keeps its path). A copy at such a path never replaces a file. A sync that
-///     can't tell the new path of some file deletes nothing. One-way sync only
-///   - onTagsRead: Told how far the reading of tags is, which comes before the first operation
-/// - Returns: An AsyncStream that yields OperationResult for each completed operation. A
-///   copy of 10 MiB or more also yields successes along the way, with the
-///   bytes copied so far; the `Array` helpers count only each operation's last result.
-/// - Note: If directory validation fails, the stream will yield a single initialization error and finish
-/// - Note: When the task that compares the directories is cancelled, sync changes nothing
-///   and yields a single `CancellationError`. When the task that reads the stream is
-///   cancelled, or stops reading and drops the stream, sync stops before its next
-///   operation: the one under way finishes, so no file is left half copied.
+///   - leftPath: The path of the left directory, which is the source of a one-way sync.
+///   - rightPath: The path of the right directory, which is the destination of a one-way sync.
+///   - mode: The direction of the sync.
+///   - recursive: Pass `false` to ignore subdirectories.
+///   - deletions: Pass `true` to delete all files that exist only on the right side, and the
+///     folders that are then empty. A right file whose name is only similar to the name of a left
+///     file is also deleted, and the left file is copied. This has no effect in a two-way sync.
+///   - showMoreRight: Pass `true` to also report files that exist only on the right side, without a
+///     change to them. This includes only files in folders that have files but no subfolders on the
+///     left side. It applies only to a one-way sync without deletions.
+///   - dryRun: Pass `true` to report all operations as successful but change nothing.
+///   - ignore: The rules for the files to ignore. If it is `nil`, the function loads the rules from
+///     the `.filesignore` files.
+///   - matchPrecision: The minimum similarity of two file names that match, from 0.0 to 1.0. With
+///     1.0, only equal names match. If a one-way sync without deletions updates a file with a
+///     similar name, it writes the new file beside the old one.
+///   - sizeTolerance: The maximum difference in size between two files with similar names, as a
+///     part of the smaller size. With 0.0, the content of the files must be equal.
+///   - concurrentReads: The maximum number of pairs of files to compare at the same time.
+///   - patterns: The patterns that make new paths for images, music and videos from their tags. A
+///     copy to a new path never replaces a file. If the new path of a file is not known, the sync
+///     deletes nothing. You can use patterns only in a one-way sync.
+///   - onTagsRead: A function that receives the progress while the tags are read. This occurs
+///     before the first operation.
+/// - Returns: A stream of the results, in the order of the operations.
 public func directorySync(
     left leftPath: String,
     right rightPath: String,
@@ -198,9 +285,9 @@ public func directorySync(
                 .all
         }
 
-    // A side inside the other is also a folder of the other: a mirror into the folder that
-    // holds the source deletes the source, and a sync into a folder of the source copies the
-    // destination into itself on every run
+    // If one directory is inside the other, a sync can cause damage. If the source is inside the
+    // destination, a sync with deletions deletes the source. If the destination is inside the
+    // source, each sync copies the destination into itself.
     if let (inner, outer) = nested(leftPath, rightPath) {
         return .fastFail(
             on: FileOperation.compareOperation(
@@ -251,11 +338,10 @@ public func directorySync(
             )
     }
 
-    // Operations hold absolute paths; resolve the bases once and join each relative path
+    // Operations have absolute paths. Resolve the two directories only once.
     let leftBase = absolutePath(leftPath)
     let rightBase = absolutePath(rightPath)
 
-    // Plan sync operations based on mode
     let planResult = await planFileOperations(
         diff: diff,
         leftPath: leftBase,
@@ -281,8 +367,8 @@ public func directorySync(
             )
     }
 
-    // Items that are neither files nor folders, such as symbolic links and named pipes,
-    // are left alone on both sides, and so are files with no path of their own
+    // The sync never changes items that are not files or folders, such as symbolic links. It also
+    // does not copy files for which a pattern gives no usable path.
     operations += diff.skipped.map {
         FileOperation(
             type: .skip, relativePath: $0, left: joinPath(leftBase, $0),
@@ -293,7 +379,7 @@ public func directorySync(
     if rightMode == .leafFoldersOnly {
         operations += diff.onlyInRight
             .map {
-                createFileOperation(
+                makeFileOperation(
                     type: .info,
                     relativePath: $0,
                     leftBasePath: leftBase,
@@ -335,8 +421,10 @@ public func directorySync(
     return executeFileOperationsStream(operations)
 }
 
-/// The two paths as inner and outer when one directory is inside the other, after
-/// resolving symbolic links
+/// Finds out whether one directory is inside the other. This resolves symbolic links.
+///
+/// - Returns: The path of the inner directory and the path of the outer one, or `nil` if the
+///   directories are separate.
 private func nested(_ left: String, _ right: String) -> (inner: String, outer: String)? {
     let resolve = { (path: String) in
         URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().pathComponents
@@ -355,7 +443,7 @@ private func nested(_ left: String, _ right: String) -> (inner: String, outer: S
     return nil
 }
 
-/// Plans sync operations based on the directory difference and sync mode
+/// Makes the list of operations for a sync in any mode.
 private func planFileOperations(
     diff: DirectoryDifference,
     leftPath: String,
@@ -378,8 +466,8 @@ private func planFileOperations(
     }
 }
 
-/// Creates a sync operation by joining the relative path onto absolute base directories
-private func createFileOperation(
+/// Makes an operation for a file that has the same relative path on both sides.
+private func makeFileOperation(
     type: FileOperation.OperationType,
     relativePath: String,
     leftBasePath: String?,
@@ -393,14 +481,15 @@ private func createFileOperation(
     )
 }
 
-/// Plans one-way sync operations (left -> right)
+/// Makes the list of operations for a one-way sync.
 private func planOneWaySync(
     diff: DirectoryDifference,
     leftPath: String,
     rightPath: String,
     deletions: Bool
 ) -> [FileOperation] {
-    // The copy of a file whose new path is unknown looks like a file that only the right has
+    // If the new path of a file is not known, its copy looks like a file that only the right side
+    // has. A deletion then deletes the copy, so nothing is deleted in this case.
     let unknown = diff.skipReasons.values.filter(\.isPathUnknown).count
     guard !deletions || unknown == 0 else {
         let kept = diff.onlyInRight.count
@@ -417,7 +506,7 @@ private func planOneWaySync(
         ]
     }
 
-    // A file with a new path never updates what is there: a different file took the name
+    // A file with a new path never replaces a different file that already has this path
     let named = diff.newPaths
     let taken = diff.modified.filter { named[$0] != nil }
     let takenOps = taken.map { path in
@@ -429,13 +518,13 @@ private func planOneWaySync(
             newPath: named[path])
     }
 
-    // A mirror makes the right match the left exactly, so it gives the right the left's
-    // names: the right file of a pair whose names differ, by fuzzy matching or because the
-    // volume takes them as one name, such as `A` for the right's `a` on a case-insensitive
-    // volume, is deleted, and the left's file is copied by the left's name. Names that
-    // differ only in Unicode form are one name, so that file is updated where it is.
-    // A pattern's name for a file is the right's own already, and so is the spelling of a
-    // folder that such files keep in place.
+    // A sync with deletions also gives the right files the names of the left files. If the names of
+    // a pair differ, it deletes the right file and copies the left file. This applies to similar
+    // names and to a different letter case. It does not apply in these cases:
+    //
+    // - The names differ only in their Unicode form. Swift strings are then equal.
+    // - A pattern made the name of the file.
+    // - The names differ only in letter case, and a file with a new path keeps the folder in place.
     let kept = foldersOfNamedFiles(diff)
     let renamed =
         deletions
@@ -445,7 +534,6 @@ private func planOneWaySync(
                     && folders(of: right).contains { kept.contains(caseFolded($0)) })
         } : [:]
 
-    // Copy files only in left
     let copyOps = diff.onlyInLeft.union(renamed.keys).map {
         FileOperation(
             type: .copy,
@@ -456,11 +544,10 @@ private func planOneWaySync(
         )
     }
 
-    // Delete files only in right (only if deletions flag is true)
     let deleteOps =
         deletions
         ? diff.onlyInRight.union(renamed.values).map {
-            createFileOperation(
+            makeFileOperation(
                 type: .delete,
                 relativePath: $0,
                 leftBasePath: nil,
@@ -468,9 +555,9 @@ private func planOneWaySync(
             )
         } : []
 
-    // Update modified files. A file the volume names another way is updated where it is,
-    // by the right's name, so a volume that tells the names apart never makes a second
-    // file. A fuzzy pair is written by the left's name: the right's file stays as it is.
+    // If the volume uses both names of a pair for one file, the update writes to the right name, so
+    // that there is never a second file. If the names are only similar, the update writes to the
+    // left name, and the right file stays.
     let updateOps = diff.modified.subtracting(renamed.keys).subtracting(taken).map {
         relativePath in
         let rightName = diff.rightPath(for: relativePath)
@@ -488,13 +575,13 @@ private func planOneWaySync(
         return update
     }
 
-    // Deletions go first. On a case-insensitive volume a file renamed only in case on the
-    // left is a copy of `A` and a deletion of `a`, and both name the same file on the right:
-    // deleting after the copy would delete the copy.
+    // Deletions must come first. If only the letter case of a name changed, there is a copy of `A`
+    // and a deletion of `a`. On a volume that ignores the letter case, both are the same file, and
+    // a later deletion deletes the copy.
     return deleteOps.sortedByPath() + (copyOps + updateOps + takenOps).sortedByPath()
 }
 
-/// Plans two-way sync operations with conflict resolution
+/// Makes the list of operations for a two-way sync.
 private func planTwoWaySync(
     diff: DirectoryDifference,
     leftPath: String,
@@ -502,7 +589,7 @@ private func planTwoWaySync(
     conflictResolution: ConflictResolution
 ) async -> Result<[FileOperation], DirectorySyncError> {
     let leftToRightOps = diff.onlyInLeft.map {
-        createFileOperation(
+        makeFileOperation(
             type: .copy,
             relativePath: $0,
             leftBasePath: leftPath,
@@ -511,7 +598,7 @@ private func planTwoWaySync(
     }
 
     let rightToLeftOps = diff.onlyInRight.map {
-        createFileOperation(
+        makeFileOperation(
             type: .copy,
             relativePath: $0,
             leftBasePath: rightPath,
@@ -535,9 +622,9 @@ private func planTwoWaySync(
     }
 }
 
-/// Resolves conflicts for all modified files during two-way sync
-/// A fuzzy-matched pair is resolved between its two actual files, and the losing file
-/// is overwritten in place, so each side keeps its own name
+/// Makes the operations for all files that are different on both sides.
+///
+/// If the names of a pair are only similar, each side keeps its own name.
 private func resolveModifiedFiles(
     diff: DirectoryDifference,
     leftPath: String,
@@ -570,7 +657,7 @@ private func resolveModifiedFiles(
     return .success(operations)
 }
 
-/// Resolves a conflict between two modified files based on modification dates
+/// Makes the operation that keeps the file with the later modification date.
 @concurrent
 private func resolveConflictByNewest(
     relativePath: String,
@@ -589,7 +676,6 @@ private func resolveConflictByNewest(
             }
 
             if leftDate > rightDate {
-                // Left is newer, copy to right
                 return FileOperation(
                     type: .update,
                     relativePath: relativePath,
@@ -597,7 +683,6 @@ private func resolveConflictByNewest(
                     right: rightFile
                 )
             } else if rightDate > leftDate {
-                // Right is newer, copy to left
                 return FileOperation(
                     type: .update,
                     relativePath: relativePath,
@@ -605,7 +690,7 @@ private func resolveConflictByNewest(
                     right: leftFile
                 )
             } else {
-                // Neither is newer, so the strategy can't choose
+                // The dates are equal, so there is no newest file
                 return FileOperation(
                     type: .skip, relativePath: relativePath, left: leftFile, right: rightFile,
                     reason: "changed on both sides at the same time")
@@ -613,7 +698,9 @@ private func resolveConflictByNewest(
         }
 }
 
-/// Resolves a conflict between two modified files
+/// Makes the operation for one file that is different on both sides.
+///
+/// - Returns: The operation, or `nil` if the rule is to keep both files.
 @concurrent
 private func resolveConflict(
     relativePath: String,
@@ -652,7 +739,7 @@ private func resolveConflict(
     }
 }
 
-/// Executes sync operations and returns a stream of operation results
+/// Runs the operations and returns a stream of their results.
 private func executeFileOperationsStream(
     _ operations: [FileOperation]
 ) -> AsyncStream<OperationResult> {
@@ -660,7 +747,7 @@ private func executeFileOperationsStream(
         let task = Task {
             await executeFileOperations(operations, with: continuation)
         }
-        // A reader that is cancelled, or drops the stream, stops the sync
+        // If nobody reads the stream any more, the sync must stop
         continuation.onTermination = { termination in
             if case .cancelled = termination {
                 task.cancel()
@@ -669,6 +756,7 @@ private func executeFileOperationsStream(
     }
 }
 
+/// Runs operations one after another, until the task is canceled.
 private func executeFileOperations(
     _ operations: [FileOperation],
     with continuation: AsyncStream<OperationResult>.Continuation
@@ -685,11 +773,12 @@ private func executeFileOperations(
     }
 }
 
+/// Runs one operation and reports its result.
 private func executeFileOperation(
     _ operation: FileOperation,
     with continuation: AsyncStream<OperationResult>.Continuation
 ) async {
-    // A detached task starts without task-local values, so the cloning switch is carried over
+    // A detached task does not inherit task-local values, so pass the switch for clones to it
     let cloning = Cloning.isEnabled
     await Task.detached {
         await Cloning.$isEnabled.withValue(cloning) {
@@ -702,13 +791,13 @@ private func executeFileOperation(
                     continuation.yield(result)
 
                 case .info, .skip, .compare:
-                    // just forward operations
                     continuation.success(operation: operation, bytesTransferred: 0)
             }
         }
     }.value
 }
 
+/// Copies or updates one file, and reports its progress and its result.
 private func copyOperation(
     for operation: FileOperation,
     with continuation: AsyncStream<OperationResult>.Continuation
@@ -737,27 +826,39 @@ private func copyOperation(
         )
 }
 
-/// The right's folders that hold a file which a pattern names, case-folded. A mirror can't give
-/// such a folder the left's spelling: the folder stays as long as the file does.
+/// Returns the right folders that contain a file with a path from a pattern, in lowercase.
+///
+/// Such a folder keeps its name as long as the file is in it, so a sync cannot change the letter
+/// case of the name.
 private func foldersOfNamedFiles(_ diff: DirectoryDifference) -> Set<String> {
     Set(diff.newPaths.keys.flatMap { folders(of: diff.rightPath(for: $0)) }.map(caseFolded))
 }
 
+/// Returns a form of a path that is the same for all letter cases.
 private func caseFolded(_ path: String) -> String {
     path.folding(options: .caseInsensitive, locale: nil)
 }
 
-/// Copies next to the destination first and moves the copy into place, so a failed or
-/// interrupted copy never touches an existing file. A file with nothing at its destination is
-/// cloned straight into place where the volume can clone: a clone appears whole or not at
-/// all, so it needs no copy beside it.
+/// Copies a file to its destination, without a risk for a file that already exists there.
 ///
-/// A copy was planned for a path with nothing at it, so it never replaces an item: on a
-/// case-insensitive volume the path can name a file whose name differs only in case, and
-/// replacing that file would lose it. An update replaces the file it compared, never a
-/// folder. Neither follows or replaces a symbolic link, a dangling one included, or any
-/// other item that is not a file. Both can replace a folder that holds no file, only
-/// folders or nothing, which holds nothing to lose.
+/// This writes a temporary file beside the destination first. The file moves to the destination
+/// only when it is complete, so a copy that fails does not change an existing file. If the volume
+/// can clone files and there is no item at the destination, the temporary file is not necessary.
+///
+/// These rules apply to an item that already exists at the destination:
+///
+/// - An update replaces the file that was compared.
+/// - A copy never replaces a file. On a volume that ignores the letter case, a different file can
+///   appear at the path of a copy.
+/// - A folder without any files is replaced, also if it contains other folders.
+/// - Any other folder, a symbolic link or a special item causes an error.
+///
+/// - Parameters:
+///   - source: The path of the file.
+///   - destination: The path of the copy.
+///   - replacingFile: Pass `true` for an update.
+///   - attributes: The attributes of the source.
+///   - onProgress: A function that receives the number of copied bytes.
 private func copyIntoPlace(
     _ source: String,
     to destination: String,
@@ -803,7 +904,7 @@ private func copyIntoPlace(
     }
 }
 
-/// Whether a folder holds nothing but folders that hold nothing but folders, or nothing
+/// Returns `true` if there is no file in a folder or in any of its subfolders.
 private func holdsOnlyFolders(_ path: String) -> Bool {
     guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else {
         return false
@@ -813,15 +914,16 @@ private func holdsOnlyFolders(_ path: String) -> Bool {
     }
 }
 
-/// Removes a folder that holds only folders, the deepest first
+/// Deletes a folder that contains only folders. The deepest folders are deleted first.
 private func removeFolders(at path: String) {
     for name in (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? [] {
         removeFolders(at: joinPath(path, name))
     }
-    // rmdir removes a folder only when it is empty
+    // `rmdir` deletes a folder only if it is empty
     _ = rmdir(path)
 }
 
+/// Copies a file with its attributes. A large file is cloned, or copied with progress reports.
 private func copyFile(
     _ source: String,
     to destination: String,
@@ -831,27 +933,28 @@ private func copyFile(
     if attributes.size < minSizeToChunk {
         return copyItem(at: source, to: destination)
     }
-    // A clone shares the source's blocks and takes no time, so it has no progress to report
+    // A clone needs almost no time, so it does not report progress
     if let cloned = cloneItem(at: source, to: destination) {
         return cloned
     }
-    // A streamed copy has fresh metadata, so keep what copyItem would keep
+    // This copies only the bytes, so set the attributes afterward, as `copyItem` does
     return copyFileWithProgress(
         from: source, to: destination, expectedFileSize: attributes.size, onProgress: onProgress
     )
     .flatMap { _ in setFileAttributes(attributes, at: destination) }
 }
 
-/// Deletes the file, then each folder above it that the deletion left empty, up to the
-/// right directory itself. The right then holds no folder the left does not, so a left
-/// file can take the place of a right folder that the deletions emptied.
+/// Deletes a file, and then each parent folder that is empty after that.
+///
+/// This does not delete the right directory itself. It is necessary to delete empty folders,
+/// because a left file can have the same path as such a folder.
 private func deleteOperation(for operation: FileOperation) -> OperationResult {
     removeItemIfPresent(at: operation.right)
         .map {
             var folder = URL(fileURLWithPath: operation.right)
             for _ in 1..<max(1, operation.relativePath.split(separator: "/").count) {
                 folder.deleteLastPathComponent()
-                // rmdir removes a folder only when it is empty
+                // `rmdir` deletes a folder only if it is empty
                 guard rmdir(folder.path(percentEncoded: false)) == 0 else {
                     break
                 }
@@ -861,7 +964,13 @@ private func deleteOperation(for operation: FileOperation) -> OperationResult {
         .mapError { OperationError(operation: operation, error: $0) }
 }
 
-/// Copies a file in chunks, calling `onProgress` with the bytes copied so far at intervals
+/// Copies the bytes of a file and reports the progress at intervals.
+///
+/// - Parameters:
+///   - source: The path of the file.
+///   - destination: The path of the copy, which must not exist.
+///   - expectedFileSize: The size of the file at the start. The copy fails if the size changes.
+///   - onProgress: A function that receives the number of copied bytes.
 func copyFileWithProgress(
     from source: String,
     to destination: String,
@@ -870,14 +979,14 @@ func copyFileWithProgress(
 ) -> Result<Void, FileSystemError> {
     var lastReported: Int64 = 0
     return copyFileContents(from: source, to: destination) { copied in
-        // Report progress only at intervals; the caller reports the final total
+        // The caller reports the final number of bytes
         if copied - lastReported >= minSizeToChunk {
             onProgress(copied)
             lastReported = copied
         }
     }
     .flatMap { copied in
-        // The destination is a temporary file, so only the source is named
+        // The destination is a temporary file, so the error contains only the source
         copied == expectedFileSize
             ? .success(())
             : .failure(

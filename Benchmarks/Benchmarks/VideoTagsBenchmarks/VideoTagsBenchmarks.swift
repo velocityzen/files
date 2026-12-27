@@ -2,10 +2,13 @@ import Benchmark
 import BenchmarkSupport
 import VideoTags
 
-// `VideoTags.read` on a sample of each format, and on an MP4 file with 20 MB of pictures before
-// its tags, which must cost what the small one costs. The files are in the disk cache after
-// warmup. "(baseline)" is the hand-written floor: opening a file and reading its first 64
-// bytes.
+// These benchmarks measure `VideoTags.read` with a sample of each format.
+//
+// One MP4 file has 20 MB of pictures before its tags. It must not take longer than the small file.
+// The MKV files with tags for each track show how long one tag takes.
+//
+// The files are in the disk cache after the warmup. A name with "(baseline)" is the minimum: it
+// opens a file and reads the first 64 bytes.
 
 let benchmarks: @Sendable () -> Void = {
     let samples = [
@@ -41,5 +44,20 @@ let benchmarks: @Sendable () -> Void = {
         try MediaFixture.write(MediaFixture.largeVideo(), to: large)
     } teardown: {
         MediaFixture.remove(large)
+    }
+
+    for (count, scaling) in [(16, BenchmarkScalingFactor.kilo), (256, .one)] {
+        let path = MediaFixture.temporaryPath("tracks.mkv")
+        Benchmark(
+            "VideoTags.read track tags", configuration: .files(["n": "\(count)"], scaling: scaling)
+        ) { benchmark in
+            for _ in benchmark.scaledIterations {
+                blackHole(VideoTags.read(from: path))
+            }
+        } setup: {
+            try MediaFixture.write(MediaFixture.mkv(taggedTracks: count), to: path)
+        } teardown: {
+            MediaFixture.remove(path)
+        }
     }
 }

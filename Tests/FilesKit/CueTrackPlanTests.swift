@@ -212,8 +212,8 @@ struct CueTrackPlanTests {
 // MARK: - Properties
 
 /// `CueSheet.plan` against its documented layout: a track runs from its INDEX 01 to the next
-/// track's INDEX 01 in the same file, or to the end of its file; the first track of each file
-/// starts at the beginning of the file, so no audio is dropped; names never collide.
+/// track's INDEX 01 in the same file, or to the end of its file. The first track of each file
+/// starts at the beginning of the file, so no audio is dropped. Names never collide.
 @Suite("Cue track planning properties", .hegel)
 struct CueTrackPlanProperties {
     static let audioFiles = ["a.flac", "b.wav", "c.AIFF", "d.ape", "e.wv", "f.aif"]
@@ -318,7 +318,7 @@ struct CueTrackPlanProperties {
         .oneOf(.element(of: ["1", "2", "Rock", "1999"]), .string(count: 0...6)))
 
     /// Layouts whose files each hold a run of tracks. `ordered` keeps every start after the one
-    /// before it in the same file; otherwise starts can tie or go back, and some go missing.
+    /// before it in the same file. Otherwise starts can tie or go back, and some go missing.
     static func layout(ordered: Bool) -> Gen<Layout> {
         Gen { tc in
             let fileCount = try tc.draw(.int(in: 1...3))
@@ -400,7 +400,7 @@ struct CueTrackPlanProperties {
         }
     }
 
-    /// Every track of an ordered sheet becomes one cut, in order; within each file the cuts
+    /// Every track of an ordered sheet becomes one cut, in order. Within each file the cuts
     /// tile the audio found for it: the first starts at 0, each ends where the next starts, and
     /// the last runs to the end of the file.
     @Test(.hegel(testCases: 300))
@@ -530,9 +530,9 @@ struct CueTrackPlanProperties {
         }
     }
 
-    /// Each cut is tagged with its track's title, ISRC, number, and the number of tracks; its
-    /// performer and songwriter, or the album's when it has none; and the album's title,
-    /// performer, genre, date and disc fields.
+    /// Each cut is tagged with its track's title, ISRC, number, and the number of tracks. It has
+    /// the track's performer and songwriter, or the album's when the track has none. It also has
+    /// the album's title, performer, genre, date and disc fields.
     @Test(.hegel(testCases: 300))
     func tagsFollowTheTracks() throws {
         try property(reaching: ["a track's own performer", "the album's songwriter"]) { tc in

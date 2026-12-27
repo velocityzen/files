@@ -146,7 +146,7 @@ enum TestHelpers {
 
     /// The built `files` executable, which sits next to the test bundle
     static var filesExecutable: URL {
-        // macOS loads tests from a .xctest bundle; Linux runs them as an executable
+        // macOS loads tests from a .xctest bundle, but Linux runs them as an executable
         let bundleURL = Bundle(for: BundleToken.self).bundleURL
         let productsURL =
             bundleURL.pathExtension == "xctest" ? bundleURL.deletingLastPathComponent() : bundleURL
@@ -156,7 +156,7 @@ enum TestHelpers {
     private final class BundleToken {}
 
     /// Runs the `files` executable in `directory` and captures its output. Status reports go
-    /// to a temporary file instead of the terminal running the tests, and come back decoded;
+    /// to a temporary file instead of the terminal running the tests, and come back decoded.
     /// `environment` adds to or overrides the inherited variables, `FILES_STATUS` included.
     static func runFiles(
         _ arguments: [String], in directory: URL, environment: [String: String] = [:]

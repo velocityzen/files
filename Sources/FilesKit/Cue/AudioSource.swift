@@ -1,22 +1,31 @@
 import FP
 import Foundation
 
-/// An audio file that tracks are cut from, found next to the cue sheet
+/// An audio file that contains the tracks of a cue sheet.
 struct AudioSource: Sendable, Equatable {
-    /// Audio extensions that can be cut, in the order a missing source is looked for
+    /// The extensions of the supported audio files, in the order in which a search tries them.
     static let extensions = ["flac", "wav", "aiff", "aif", "ape", "wv"]
 
+    /// The path of the audio file.
     let path: String
-    /// FLAC, WAV and AIFF keep their format; APE and WavPack become FLAC
+    /// The extension of the tracks that are cut from this file.
+    ///
+    /// Tracks from FLAC, WAV and AIFF files keep the format. Tracks from Monkey's Audio and WavPack
+    /// files become FLAC files.
     let outputExtension: String
 
-    /// Finds the audio file a FILE line names
-    /// - Parameter isOnlyFile: Whether the sheet has a single FILE, which may then also be
-    ///   named like the cue sheet itself
+    /// Finds the audio file that a `FILE` line of a cue sheet names.
+    ///
+    /// - Parameters:
+    ///   - name: The name in the `FILE` line.
+    ///   - cuePath: The path of the cue sheet. The search starts in its folder.
+    ///   - isOnlyFile: Pass `true` if the sheet has only one `FILE` line. The audio file can then
+    ///     also have the name of the cue sheet.
+    /// - Returns: The audio file, or an error if it is missing or not supported.
     static func resolve(_ name: String, cuePath: String, isOnlyFile: Bool) -> Result<
         AudioSource, CueSheetError
     > {
-        // The renamed paths are only built when no exact one exists, which is rare
+        // The renamed paths are lazy, because they are necessary only if no exact path exists
         let candidates = candidates(for: name, cuePath: cuePath, isOnlyFile: isOnlyFile)
         let found =
             candidates.exact.first(where: regularFileExists(at:))
@@ -25,11 +34,13 @@ struct AudioSource: Sendable, Equatable {
             .flatMap(make)
     }
 
+    /// Makes a source for the audio file at a path. Fails if its format is not supported.
     static func make(path: String) -> Result<AudioSource, CueSheetError> {
         Result.fromOptional(outputExtension(forSource: path), error: .unsupportedFormat(path))
             .map { AudioSource(path: path, outputExtension: $0) }
     }
 
+    /// Returns the extension of the tracks for a source, or `nil` if it is not supported.
     private static func outputExtension(forSource path: String) -> String? {
         let pathExtension = (path as NSString).pathExtension.lowercased()
         return switch pathExtension {
@@ -39,9 +50,11 @@ struct AudioSource: Sendable, Equatable {
         }
     }
 
-    /// Where the audio may be, best match first. Rips are often re-encoded after the cue
-    /// sheet was written, so the same name with another audio extension also counts. Cue
-    /// sheets written on Windows can hold backslashes and absolute paths.
+    /// Returns the paths at which the audio file can be. The best match comes first.
+    ///
+    /// People often convert the audio file after they make the cue sheet, so the same name with a
+    /// different audio extension also counts. Cue sheets from Windows can contain backslashes and
+    /// absolute paths, so the search also tries the last part of the path alone.
     private static func candidates(for name: String, cuePath: String, isOnlyFile: Bool)
         -> (exact: [String], renamed: some Sequence<String>)
     {

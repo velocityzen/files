@@ -1,18 +1,33 @@
 import Foundation
 
+/// An error that occurs while a cue sheet is read or its tracks are planned.
+///
+/// The first line of a cue sheet has the number 1.
 public enum CueSheetError: Error, Sendable, Equatable, LocalizedError {
+    /// The cue sheet at this path cannot be read.
     case unreadable(String)
+    /// The encoding of the cue sheet at this path cannot be detected.
     case unknownEncoding(String)
+    /// An `INDEX` line has a time that is not valid.
     case invalidTime(line: Int, String)
+    /// A `TRACK` line has a number that is not valid.
     case invalidTrackNumber(line: Int, String)
+    /// A `TRACK` line comes before the first `FILE` line.
     case trackOutsideFile(line: Int)
+    /// An `INDEX` line comes before the first `TRACK` line.
     case indexOutsideTrack(line: Int)
+    /// The cue sheet has no tracks.
     case noTracks
+    /// The track has no `INDEX 01`, so its start is not known.
     case missingStart(track: Int)
+    /// The track starts before the previous track, or at the same time.
     case tracksOutOfOrder(track: Int)
+    /// The audio file with this name is not in the folder of the cue sheet.
     case missingAudioFile(String)
+    /// The audio file at this path has a format that is not supported.
     case unsupportedFormat(String)
 
+    /// A description of the error for the user.
     public var errorDescription: String? {
         switch self {
             case .unreadable(let path):

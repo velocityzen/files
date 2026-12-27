@@ -1,11 +1,13 @@
 import Foundation
 
 extension String {
-    /// The path without its last component, as `NSString`'s `deletingLastPathComponent` gives
-    /// it: "a/b" gives "a", "/a" gives "/", and "a" gives "". Foundation on Linux traps on a
-    /// path of one character, such as "a", so this answers that case itself.
+    /// The path without its last component.
+    ///
+    /// For example, `a/b` gives `a`, `/a` gives `/`, and `a` gives an empty text. The result is the
+    /// same as with `deletingLastPathComponent` of `NSString`. That property crashes on Linux for a
+    /// path with one character, so this property handles that case itself.
     var parentPath: String {
-        // NSString ignores trailing slashes
+        // NSString ignores slashes at the end
         guard let last = lastIndex(where: { $0 != "/" }) else {
             return isEmpty ? "" : "/"
         }

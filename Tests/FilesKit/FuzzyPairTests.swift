@@ -375,7 +375,7 @@ struct FuzzyPairProperties {
         return matches
     }
 
-    /// How good a pair is; smaller ranks first
+    /// How good a pair is. A smaller rank comes first.
     struct Rank: Comparable {
         let similarity: Double
         let sameDirectory: Bool

@@ -3,23 +3,34 @@ import AVFoundation
 import FP
 import FPBracket
 
-/// A track source open for reading in the sample format that carries its samples unchanged
+/// An open audio file from which tracks are cut.
 struct OpenSource {
     let file: AVAudioFile
+    /// The format in which samples are read and written. It keeps each sample as it is.
     let clientFormat: AVAudioCommonFormat
 }
 
-/// Opens a source for the length of a scope. APE and WavPack are decoded with ffmpeg first,
-/// and the decoded copy is removed when the scope ends.
+/// Opens an audio file for as long as the body of the bracket runs.
+///
+/// FFmpeg decodes a Monkey's Audio or WavPack file to a temporary file first. The bracket deletes
+/// that file when the body returns.
+///
+/// - Parameter path: The path of the audio file.
 func openSource(_ path: String) -> Bracket<OpenSource, CueCutError> {
     readablePath(of: path)
         .flatMap { readable in Bracket.fromAcquire { open(readable, reportingAs: path) } }
 }
 
+/// Returns the path of a file that Core Audio can read: the file itself or a decoded copy.
 private func readablePath(of path: String) -> Bracket<String, CueCutError> {
     needsFFmpeg(path) ? decodedWithFFmpeg(path) : .of(path)
 }
 
+/// Opens a file in the format that keeps its samples as they are.
+///
+/// - Parameters:
+///   - readable: The path of the file to open.
+///   - path: The path of the original audio file, for an error message.
 private func open(_ readable: String, reportingAs path: String) -> Result<
     OpenSource, CueCutError
 > {
@@ -29,19 +40,21 @@ private func open(_ readable: String, reportingAs path: String) -> Result<
         .map { format, file in OpenSource(file: file, clientFormat: format) }
 }
 
-/// The sample format that carries the source's samples unchanged, so cuts are bit-exact. The
-/// FLAC encoder also takes its bit depth from it: Int16 writes 16-bit FLAC, Int32 24-bit.
+/// Returns the format that keeps the samples of an audio file as they are.
+///
+/// The format also decides the bit depth of a new FLAC file. `Int16` gives 16 bits, and `Int32`
+/// gives 24 bits.
 private func clientFormat(for format: AVAudioFormat, path: String) -> Result<
     AVAudioCommonFormat, CueCutError
 > {
-    // streamDescription points into `format`, which the parameter keeps alive
+    // The pointer is valid, because the parameter keeps `format` in memory
     let description = format.streamDescription.pointee
     switch description.mFormatID {
         case kAudioFormatLinearPCM:
             return .success(linearPCMFormat(description))
 
         case kAudioFormatFLAC:
-            // FLAC reports the source bit depth with the Apple Lossless flags
+            // Core Audio uses the flags of Apple Lossless for the bit depth of a FLAC file
             switch description.mFormatFlags {
                 case kAppleLosslessFormatFlag_16BitSourceData:
                     return .success(.pcmFormatInt16)
@@ -49,7 +62,7 @@ private func clientFormat(for format: AVAudioFormat, path: String) -> Result<
                     kAppleLosslessFormatFlag_24BitSourceData:
                     return .success(.pcmFormatInt32)
                 default:
-                    // Core Audio can't write 32-bit FLAC
+                    // Core Audio cannot write FLAC files with 32 bits
                     return .failure(.unsupportedAudio(path))
             }
 
@@ -58,6 +71,7 @@ private func clientFormat(for format: AVAudioFormat, path: String) -> Result<
     }
 }
 
+/// Returns the format for uncompressed audio, with the smallest type that keeps all bits.
 private func linearPCMFormat(_ description: AudioStreamBasicDescription) -> AVAudioCommonFormat {
     if description.mFormatFlags & kAudioFormatFlagIsFloat != 0 {
         return description.mBitsPerChannel > 32 ? .pcmFormatFloat64 : .pcmFormatFloat32

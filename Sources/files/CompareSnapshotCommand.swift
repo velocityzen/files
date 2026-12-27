@@ -3,6 +3,10 @@ import FilesKit
 import Foundation
 
 extension Files {
+    /// Compares two JSON files from the `compare` command.
+    ///
+    /// The exit code is 0 if the files show the same differences, 1 if they do not, and 2 if an
+    /// error occurs.
     struct CompareSnapshotCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "compare-snapshot",
@@ -54,7 +58,6 @@ extension Files {
 
                 Status.done(Status.comparison(diff, of: subject))
 
-                // Exit with non-zero if there are differences
                 throw diff.hasDifferences ? ExitCode(1) : ExitCode.success
             } catch let error as DirectoryDifferenceError {
                 OutputFormatter.printError(error)

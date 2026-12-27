@@ -2,15 +2,18 @@ import FP
 import Foundation
 import MediaBytes
 
-/// CR3, the raw files of newer Canon cameras. They are built as movies are, and Canon keeps
-/// the two directories of EXIF in a box of its own, each as a TIFF structure.
+/// Reads CR3 files, the raw files of newer Canon cameras.
+///
+/// These files have the structure of an MP4 file. A private box of Canon contains the two EXIF
+/// directories, each as a TIFF structure of its own.
 enum CR3 {
-    /// The number that says that a box of no standard kind is from Canon
+    /// The identifier at the start of a private box of Canon.
     private static let canon = Data([
         0x85, 0xC0, 0xB6, 0x87, 0x82, 0x0F, 0x11, 0xE0,
         0x81, 0x11, 0xF4, 0xCE, 0x46, 0x2B, 0x6A, 0x48,
     ])
 
+    /// Reads the tags of a CR3 file. Each tag is `nil` if the file has no box of Canon.
     static func tags(in file: ByteSection) -> Result<ImageTags, MediaTagsError> {
         file.chunk("moov", .iso)
             .mapFound { movie in movie.chunks(.iso) }
@@ -19,7 +22,7 @@ enum CR3 {
             .map { $0 ?? ImageTags() }
     }
 
-    /// What follows the number in a box from Canon, or nil for any other box
+    /// Returns the content of a private box of Canon, or `nil` for any other box.
     private static func canonBox(_ box: Chunk) -> Result<ByteSection?, MediaTagsError> {
         guard box.name == "uuid" else {
             return .success(nil)
@@ -29,6 +32,7 @@ enum CR3 {
         }
     }
 
+    /// Reads the two EXIF directories in the box: `CMT1` for the image and `CMT2` for the details.
     private static func tags(inCanonBox box: ByteSection) -> Result<ImageTags, MediaTagsError> {
         box.chunk("CMT1", .iso).mapFound(TIFFDirectory.first)
             .bind { _ in box.chunk("CMT2", .iso).mapFound(TIFFDirectory.first) }

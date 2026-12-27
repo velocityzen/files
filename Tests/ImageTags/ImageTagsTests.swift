@@ -10,6 +10,6 @@ struct ImageTagsTests {
             ImageTags.read(from: "/missing/file")
                 == .failure(.unreadable("no such file or directory")))
         // This source file is text
-        #expect(ImageTags.read(from: #filePath) == .failure(.wrongKind))
+        #expect(ImageTags.read(from: #filePath) == .failure(.unsupportedFormat))
     }
 }

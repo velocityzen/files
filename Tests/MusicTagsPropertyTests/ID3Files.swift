@@ -15,7 +15,7 @@ struct ID3Tag: Sendable {
 
     var version: Int
     var frames: [Frame]
-    var isUnsynchronised = false
+    var isUnsynchronized = false
     var hasExtendedHeader = false
     var hasFooter = false
     /// Sizes of version 2.4 written as in 2.3, which old versions of iTunes did
@@ -28,7 +28,7 @@ struct ID3Tag: Sendable {
 
     /// A zero after each 255 that would look like the start of sound with the byte after it,
     /// that has a zero after it already, or that is the last byte
-    static func unsynchronised(_ bytes: [UInt8]) -> [UInt8] {
+    static func unsynchronized(_ bytes: [UInt8]) -> [UInt8] {
         zip(bytes, bytes.dropFirst() + [0]).flatMap { byte, next in
             byte == 255 && (next == 0 || next >= 0xE0) ? [byte, 0] : [byte]
         }
@@ -46,10 +46,10 @@ struct ID3Tag: Sendable {
                 let length = frame.hasLength ? Self.synchsafe(frame.content.count) : []
                 let content =
                     group + length
-                    + (isUnsynchronised ? Self.unsynchronised(frame.content) : frame.content)
+                    + (isUnsynchronized ? Self.unsynchronized(frame.content) : frame.content)
                 let flags: UInt8 =
                     (frame.isGrouped ? 0x40 : 0) | (frame.hasLength ? 0x01 : 0)
-                    | (isUnsynchronised ? 0x02 : 0)
+                    | (isUnsynchronized ? 0x02 : 0)
                 let size =
                     hasPlainSizes ? big(content.count, 4) : Self.synchsafe(content.count)
                 return name + size + [0, flags] + content
@@ -64,10 +64,10 @@ struct ID3Tag: Sendable {
                 default: []
             }
         let plain = extended + frames.flatMap(bytes) + [UInt8](repeating: 0, count: padding)
-        let content = isUnsynchronised && version < 4 ? Self.unsynchronised(plain) : plain
+        let content = isUnsynchronized && version < 4 ? Self.unsynchronized(plain) : plain
         let hasFooter = hasFooter && version == 4
         let flags: UInt8 =
-            (isUnsynchronised ? 0x80 : 0) | (extended.isEmpty ? 0 : 0x40) | (hasFooter ? 0x10 : 0)
+            (isUnsynchronized ? 0x80 : 0) | (extended.isEmpty ? 0 : 0x40) | (hasFooter ? 0x10 : 0)
         let header = [UInt8(version), 0, flags] + Self.synchsafe(content.count)
         let footer = hasFooter ? Array("3DI".utf8) + header : []
         return Array("ID3".utf8) + header + content + footer

@@ -1632,7 +1632,8 @@ struct DirectorySyncProperties {
                 case .oneWay(let deletions):
                     #expect(left == leftBefore)
                     if deletions {
-                        // A mirror keeps none of the right's own files, so it only puts the left's there
+                        // A mirror keeps none of the right's own files, so it only puts the left's
+                        // there
                         for (path, content) in right {
                             #expect(
                                 content == rightBefore[path] || content == leftBefore[path],
@@ -2218,18 +2219,21 @@ struct DirectorySyncProperties {
 
     static let mirrorExamples: [Example] =
         ([
-            // A file renamed only in case: the copy replaced `a`, then the deletion of `a` deleted it
+            // A file renamed only in case: the copy replaced `a`, then the deletion of `a` deleted
+            // it
             ["trees": Trees.Pair(left: ["A": "1"], right: ["a": "2"])],
             // The mirror left the emptied folder `a/b`, and `a` could not take its place
             ["trees": Trees.Pair(left: ["a": "1"], right: ["a/a": "2", "a/b/a": "2"])],
             // A folder renamed only in case kept its old name, so every mirror copied it again
             ["trees": Trees.Pair(left: ["A/a": "1"], right: ["a/a": "1"])],
-            // A fuzzy pair was updated under the left's name, and the right's file was never deleted
+            // A fuzzy pair was updated under the left's name, and the right's file was never
+            // deleted
             [
                 "trees": Trees.Pair(left: ["track01.flac": "1"], right: ["track1.flac": "2"]),
                 "matchPrecision": 0.8,
             ],
-            // A fuzzy pair within the size tolerance was the same file, so the left's was never copied
+            // A fuzzy pair within the size tolerance was the same file, so the left's was never
+            // copied
             [
                 "trees": Trees.Pair(left: ["track01.flac": "1"], right: ["track1.flac": "2"]),
                 "matchPrecision": 0.8,
@@ -2448,7 +2452,7 @@ struct DirectorySyncProperties {
 
     /// A streamed copy of 10 MiB or more reports its progress as successes for the same
     /// operation, the bytes so far rising to the file's size, and still counts as one
-    /// operation; a smaller one reports only its result. A clone reports only its result,
+    /// operation. A smaller one reports only its result. A clone reports only its result,
     /// whatever its size. Copies and updates, one-way and two-way, report alike: a copy of
     /// exactly 10 MiB once counted twice.
     @Test(.hegel(testCases: 8))

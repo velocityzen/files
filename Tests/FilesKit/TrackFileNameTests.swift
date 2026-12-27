@@ -219,7 +219,7 @@ struct TrackFileNameProperties {
     }
 
     /// A track's name starts with its number padded with zeros to the sheet's width, and ends
-    /// with the extension; the width fits the largest number and is at least two.
+    /// with the extension. The width fits the largest number and is at least two.
     @Test(.hegel(testCases: 1_000))
     func namesStartWithThePaddedNumber() throws {
         // A title ending with U+0D4E makes the extension's dot part of its last `Character`
