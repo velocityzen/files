@@ -4,6 +4,8 @@ Date: 2026-12-26. Commit: `22b47a6` on `main`. Scope: the full repository, in al
 
 This report replaces the report of 2026-10-31. Git keeps the old text at commit `bbb09ef`.
 
+The text below describes commit `22b47a6`. The section [Status of the Fixes](#status-of-the-fixes) says what changed after it, on the same day.
+
 ## Executive Summary
 
 Overall health of `main`: 7.5 of 10. The report of October gave 6 of 10.
@@ -23,42 +25,70 @@ Top 3 priorities:
 2. Make `files cut` complete, or make it fail (F2, F3). At this time it prints "0 failed" when audio is missing.
 3. Keep the old backup until the new copy is complete (F4). A mirror can delete the only copy in the destination before a copy that fails.
 
+## Status of the Fixes
+
+Of the 30 findings, 28 are fixed on `main`. Two need a decision or an action of the owner:
+
+- F1: the release is not published. The notes are in `release.md`, and the script `release` makes the release. The notes of release 1.6.1 also need a warning.
+- F30: the program is not signed. The workflow signs it as soon as the repository has the five secrets that `release.yml` lists. The README now explains how to compare the checksum and how to start the program.
+
+Each fix has its own ticket and commit. The last column of the next table names the commit.
+
+These checks ran on macOS after the last change of the code:
+
+- All 556 tests pass, with a line coverage of 97.9%. The 470 tests of `FilesKit` and the command also pass on a volume that sees the letter case.
+- The 143 tests of the property suites pass at the size of the nightly run.
+- A release build passes the audit cases of F1 to F8, F11 to F13, F18 to F20, and F24. The tests cover the other findings about the program.
+- The builds, `swift format lint` and `zizmor` give no warning.
+- The benchmarks for folders and cue sheets show two slower functions. An ignore rule needs 0.25 μs more for each path, because it now follows the rules of Git. The plan for a cue sheet with 99 tracks needs 0.07 ms more.
+
+Linux and the new release workflow are not tested, because both run only on GitHub after a push.
+
+These points are different from the recommendations, or stay as they are:
+
+- F6: a folder that cannot be opened still does not change the exit code. A file that cannot be read gives 1 for `cp` and `sync`, and 2 for `compare`.
+- F9: the parser keeps the good tags only in the three cases of the finding. For other damage, the file still counts as damaged.
+- F12: a PNG with chunks of 4 KB works up to about 1 GB. Above this size, the error stays, because the limit protects against files that are made to waste time.
+- F22: a copy now waits for the disk. This adds 0.7 ms to the update of a file of 4 KB on the internal SSD, and 13 ms on a disk image.
+- F27: a tag with an unsynchronized cover of 3 MB now needs 17 percent more instructions, because the parser reads it in parts. RF64 files, old Monkey's Audio files, and MP3 files with only APE tags are still not supported.
+- F28: the two parsers for Vorbis comments stay, because they have different rules. The code says why.
+
 ### All findings
 
 "Seen" means that the problem occurred in a test run. "Read" means that it comes only from the code. The effort is the time that Claude needs for the change, its tests and the test runs. It does not include your review. S is about 10 minutes, M is about 30 minutes, and L is one hour or more.
 
-| ID | Severity | Finding | Proof | Effort |
-|---|---|---|---|---|
-| F1 | Critical | Release 1.6.1 still has the known bugs that lose data | Seen | S |
-| F2 | High | `cut` drops the end of tracks from mono WAV files | Seen | S |
-| F3 | High | `cut` reports success for a damaged or incomplete album | Seen | M |
-| F4 | High | A mirror deletes the old copy before the new copy exists | Seen | M |
-| F5 | Medium | Ctrl-C leaves hidden files and a running ffmpeg | Seen | M |
-| F6 | Medium | One unreadable file stops the whole command | Seen | M |
-| F7 | Medium | Large copies to another volume lose Finder tags | Seen | S |
-| F8 | Medium | A mirror of an empty source deletes everything | Seen | S |
-| F9 | Medium | One damaged part hides all good tags of a file | Seen | M |
-| F10 | Medium | A tag of one Matroska track becomes the title of the file | Seen | S |
-| F11 | Medium | A 54 KB video file uses 819 MB of memory | Seen | M |
-| F12 | Medium | A large valid PNG gives an error | Seen | S |
-| F13 | Medium | `cut` lowers 32-bit audio to 24 bits without a message | Seen | S |
-| F14 | Medium | `cutTracks` does not stop when its reader stops | Seen | S |
-| F15 | Medium | A release runs no tests | Read | S |
-| F16 | Medium | Two files hold too much, and three commands repeat code | Read | L |
-| F17 | Medium | Tests miss the cases behind F2, F3, F4 and F7 | Read | M |
-| F18 | Low | `--conflict-resolution skip` does not list the conflicts | Seen | S |
-| F19 | Low | File names can send control codes to the terminal | Seen | S |
-| F20 | Low | JSON output has debug text and a random order | Seen | S |
-| F21 | Low | Settings and rules differ from their documentation | Seen | S |
-| F22 | Low | A copy does not wait until the disk has the data | Read | S |
-| F23 | Low | `cut` ends a title at a quote inside it | Seen | S |
-| F24 | Low | Some letters and emoji become `_` in file names | Seen | S |
-| F25 | Low | `cut --overwrite` can replace a folder or a new track | Seen | S |
-| F26 | Low | Smaller cue sheet problems | Seen | S |
-| F27 | Low | Smaller tag parser problems | Seen | M |
-| F28 | Low | Unused and doubled code | Read | S |
-| F29 | Low | The repository has no license file | Seen | S |
-| F30 | Low | The release program is not signed or notarized | Read | M |
+| ID | Severity | Finding | Proof | Effort | Status |
+|---|---|---|---|---|---|
+| F1 | Critical | Release 1.6.1 still has the known bugs that lose data | Seen | S | Open. The release is ready (`1fb1bf0`) |
+| F2 | High | `cut` drops the end of tracks from mono WAV files | Seen | S | Fixed in `e3bfd37` |
+| F3 | High | `cut` reports success for a damaged or incomplete album | Seen | M | Fixed in `67c1a41` |
+| F4 | High | A mirror deletes the old copy before the new copy exists | Seen | M | Fixed in `4779124` |
+| F5 | Medium | Ctrl-C leaves hidden files and a running ffmpeg | Seen | M | Fixed in `c4eb179` |
+| F6 | Medium | One unreadable file stops the whole command | Seen | M | Fixed in `90de99e` |
+| F7 | Medium | Large copies to another volume lose Finder tags | Seen | S | Fixed in `83269b2` |
+| F8 | Medium | A mirror of an empty source deletes everything | Seen | S | Fixed in `2b90377` |
+| F9 | Medium | One damaged part hides all good tags of a file | Seen | M | Fixed in `88917e9` |
+| F10 | Medium | A tag of one Matroska track becomes the title of the file | Seen | S | Fixed in `20cc85b` |
+| F11 | Medium | A 54 KB video file uses 819 MB of memory | Seen | M | Fixed in `7704b96` |
+| F12 | Medium | A large valid PNG gives an error | Seen | S | Fixed in `49bc702` |
+| F13 | Medium | `cut` lowers 32-bit audio to 24 bits without a message | Seen | S | Fixed in `b3e1e46` |
+| F14 | Medium | `cutTracks` does not stop when its reader stops | Seen | S | Fixed in `274b315` |
+| F15 | Medium | A release runs no tests | Read | S | Fixed in `7ba147a` |
+| F16 | Medium | Two files hold too much, and three commands repeat code | Read | L | Fixed in `a885995` |
+| F17 | Medium | Tests miss the cases behind F2, F3, F4 and F7 | Read | M | Fixed. Each fix has its test |
+| F18 | Low | `--conflict-resolution skip` does not list the conflicts | Seen | S | Fixed in `307a0b5` |
+| F19 | Low | File names can send control codes to the terminal | Seen | S | Fixed in `3b9eff8` |
+| F20 | Low | JSON output has debug text and a random order | Seen | S | Fixed in `0b32b45` |
+| F21 | Low | Settings and rules differ from their documentation | Seen | S | Fixed in `2b2e0cb` |
+| F22 | Low | A copy does not wait until the disk has the data | Read | S | Fixed in `ea66f6a` |
+| F23 | Low | `cut` ends a title at a quote inside it | Seen | S | Fixed in `477d9cd` |
+| F24 | Low | Some letters and emoji become `_` in file names | Seen | S | Fixed in `7f834dd` |
+| F25 | Low | `cut --overwrite` can replace a folder or a new track | Seen | S | Fixed in `4ce1b6e` |
+| F26 | Low | Smaller cue sheet problems | Seen | S | Fixed in `171a444` |
+| F27 | Low | Smaller tag parser problems | Seen | M | Fixed in `e44d778` |
+| F28 | Low | Unused and doubled code | Read | S | Fixed in `03e922c` |
+| F29 | Low | The repository has no license file | Seen | S | Fixed in `cfee93d` |
+| F30 | Low | The release program is not signed or notarized | Read | M | Partly fixed in `51910d4` |
 
 ## Findings by Category
 
@@ -266,19 +296,21 @@ The README is complete, each public symbol has documentation, and the dependenci
 
 | October | Status now |
 |---|---|
-| C1, C2 (settings override options, source can delete) | Fixed on `main`, not in the release (F1) |
-| H1 (update deletes before the copy) | Fixed for updates. A renamed file in a mirror still has the problem (F4) |
+| C1, C2 (settings override options, source can delete) | Fixed on `main`, not in a release (F1) |
+| H1 (update deletes before the copy) | Fixed (F4) |
 | H2, H3, H5, H6, A1, T1, T2 | Fixed |
-| H4 (large copies lose attributes) | Permissions and date are fixed. Other attributes are still lost (F7) |
-| Q1 to Q5, P1 to P5, P7, S1 | Fixed. One part of Q3 is open (F21, last item) |
-| A2, M3 (repeated options, large files) | Open, and the files are larger (F16) |
+| H4 (large copies lose attributes) | Fixed (F7) |
+| Q1 to Q5, P1 to P5, P7, S1 | Fixed |
+| A2, M3 (repeated options, large files) | Fixed (F16) |
 | A3 (three comparisons) | Partly fixed. They share more functions now |
 | A4 (two-way sync has no memory of the last run) | Open. The README says that a two-way sync never deletes |
-| Q6, Q7, Q9, P8 | Open or partly open (F28, F20, F21, F20) |
-| P6 (path falls back to the file name) | Almost fixed. The last fallback stays at `DirectoryDifference.swift:1544` |
-| M1, M2, S2 (release process) | Partly fixed (F15, F30) |
+| Q6, Q7, Q9, P8 | Fixed (F28, F20, F21, F20) |
+| P6 (path falls back to the file name) | Almost fixed. The last fallback stays in `Scan.swift`, at the end of `ScanRoot.relativePath(of:)` |
+| M1, M2, S2 (release process) | Fixed, except the signature (F30) |
 
 ## Prioritized Action Plan
+
+This was the plan at the time of the audit. Only F1, the signature of F30, and the state file for a two-way sync are open.
 
 ### 1. Quick wins (S)
 
@@ -322,6 +354,8 @@ The README is complete, each public symbol has documentation, and the dependenci
 - Not tested: Linux (only the results of the CI), network drives, volumes that see letter case, Monkey's Audio files, and the published download itself. The test of F1 used a build from the source of the tag.
 
 ## Appendix: How to Repeat the Main Tests
+
+The comments give the result of the audited version. With the fixes, none of these problems occurs.
 
 F1, with a build of the tag `1.6.1`:
 
