@@ -46,12 +46,23 @@ Files is a command-line tool for macOS. Use it to:
 
 Files needs macOS 27 or later.
 
-Download `files.tar.gz` from the [latest release](https://github.com/velocityzen/Files/releases/latest). Then run these commands in the folder of the download:
+Download `files.tar.gz` and `files.tar.gz.sha256` from the [latest release](https://github.com/velocityzen/Files/releases/latest). Then run these commands in the folder of the download:
 
 ```bash
+# Compare the archive with its checksum. The output must be "files.tar.gz: OK"
+shasum -a 256 -c files.tar.gz.sha256
+
 tar -xzf files.tar.gz
 sudo mkdir -p /usr/local/bin
 sudo mv files /usr/local/bin/
+```
+
+Extract the archive with `tar`, as above. If you open it in Finder, macOS can block the program with the message that Apple cannot check it. In that case, delete the program and extract the archive with `tar`.
+
+If you have the [GitHub CLI](https://cli.github.com), you can also make sure that the release workflow of this repository built the archive:
+
+```bash
+gh attestation verify files.tar.gz --repo velocityzen/Files
 ```
 
 To build Files yourself, you need Swift 6.4 or later (Xcode 27.1 or later):

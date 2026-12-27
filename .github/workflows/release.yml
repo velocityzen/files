@@ -4,6 +4,17 @@ name: Release
 # in this repository makes such a tag. The release stops before the build if the
 # tag is not the version in the code, or if a test fails.
 #
+# macOS blocks a program from a browser that Apple did not notarize. The job `sign`
+# signs and notarizes the program if the repository has these five secrets:
+#
+# - DEVELOPER_ID_P12: the Developer ID Application certificate with its key, in base64
+# - DEVELOPER_ID_P12_PASSWORD: the password of that file
+# - NOTARY_KEY: the .p8 file of an App Store Connect API key
+# - NOTARY_KEY_ID and NOTARY_ISSUER: the two identifiers of that key
+#
+# Without them, the program is not signed, and a warning says so. If only some of them
+# exist, the release stops.
+#
 # If the commit has a release.md, its text becomes the notes of the release, and
 # the last job removes the file from the default branch. Otherwise GitHub writes
 # the notes.
@@ -26,6 +37,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+    outputs:
+      sign: ${{ steps.secrets.outputs.sign }}
 
     steps:
       - name: Checkout code
@@ -43,6 +56,17 @@ jobs:
             echo "::error file=Sources/files/files.swift::The tag is $TAG, but the version in the code is $version"
             exit 1
           fi
+
+      # This step gets only the answer whether each secret exists, never its value
+      - name: Look for the signing secrets
+        id: secrets
+        uses: velocityzen/actions/signing-secrets@2c9692c9cc281d73291483a8af2f604a2e28e5f3 # v1.5.0
+        with:
+          developer-id-p12: ${{ secrets.DEVELOPER_ID_P12 != '' }}
+          developer-id-p12-password: ${{ secrets.DEVELOPER_ID_P12_PASSWORD != '' }}
+          notary-key: ${{ secrets.NOTARY_KEY != '' }}
+          notary-key-id: ${{ secrets.NOTARY_KEY_ID != '' }}
+          notary-issuer: ${{ secrets.NOTARY_ISSUER != '' }}
 
   # The same audit and tests as for a push to main, on macOS and Linux
   tests:
@@ -94,10 +118,61 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Only this job gets the secrets, and it runs no code of the repository
+  sign:
+    name: Sign and notarize
+    needs: [version, build]
+    if: needs.version.outputs.sign == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions: {}
+
+    steps:
+      - name: Fetch the binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binary
+          path: bin
+
+      # Artifacts do not keep the executable bit
+      - name: Make it executable
+        run: chmod +x bin/files
+
+      # In a keychain of its own, which is deleted at the end of the job
+      - name: Import the certificate
+        id: keychain
+        uses: velocityzen/actions/macos-keychain@2c9692c9cc281d73291483a8af2f604a2e28e5f3 # v1.5.0
+        with:
+          p12: ${{ secrets.DEVELOPER_ID_P12 }}
+          password: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+
+      # A program without an app bundle cannot hold the ticket from Apple, so macOS asks
+      # Apple for it at the first start
+      - name: Sign and notarize
+        uses: velocityzen/actions/codesign@2c9692c9cc281d73291483a8af2f604a2e28e5f3 # v1.5.0
+        with:
+          paths: bin/files
+          identity: ${{ steps.keychain.outputs.identity }}
+          keychain: ${{ steps.keychain.outputs.keychain }}
+          identifier: com.2dubs.files
+          notary-key: ${{ secrets.NOTARY_KEY }}
+          notary-key-id: ${{ secrets.NOTARY_KEY_ID }}
+          notary-issuer: ${{ secrets.NOTARY_ISSUER }}
+
+      - name: Keep the signed binary for the release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: bin/files
+          if-no-files-found: error
+          retention-days: 1
+
   # Only this job can write to the repository, and it runs no code of the repository
   publish:
     name: Publish
-    needs: build
+    needs: [build, sign]
+    # Without the secrets, there is no signed program, and the release goes on
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -124,7 +199,7 @@ jobs:
       - name: Fetch the binary
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: binary
+          name: ${{ needs.sign.result == 'success' && 'signed' || 'binary' }}
           path: bin
 
       # Artifacts do not keep the executable bit
