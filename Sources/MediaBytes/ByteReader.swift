@@ -21,6 +21,21 @@ package final class ByteReader {
     package let size: Int
     /// The cost that is left for later reads, in bytes.
     private var budget: Int
+    /// The bytes that later reads can take without a call to `fill`.
+    ///
+    /// A reader in memory keeps all its bytes here.
+    private var window = Data()
+    /// The offset of the first byte in `window`.
+    private var windowStart = 0
+    /// The offset where the last read ended.
+    private var lastEnd = 0
+    /// The number of bytes that a short read takes from the source, to fill `window`.
+    ///
+    /// Parsers go from one header to the next, and often several headers are in one window. Only
+    /// a read near the end of the last one fills the window. After a step over a large part, the
+    /// next step is often as large, and it would not use the window. The cost of a read does not
+    /// include the bytes ahead.
+    private let windowSize: Int
     /// Fills a buffer from an offset and returns the number of bytes it read.
     private let fill: (UnsafeMutableRawBufferPointer, Int) -> Result<Int, MediaTagsError>
 
@@ -30,22 +45,23 @@ package final class ByteReader {
     ///   - size: The number of bytes in the source.
     ///   - limit: The total cost of the reads that this reader permits. The default is no limit,
     ///     for a source whose parts come from readers with limits of their own.
+    ///   - windowSize: The number of bytes to read ahead. The default is zero, for a source
+    ///     where each byte has a cost.
     ///   - fill: Fills a buffer from an offset and returns the number of bytes it read.
     init(
-        size: Int, limit: Int = .max,
+        size: Int, limit: Int = .max, windowSize: Int = 0,
         fill: @escaping (UnsafeMutableRawBufferPointer, Int) -> Result<Int, MediaTagsError>
     ) {
         self.size = size
         self.budget = limit
+        self.windowSize = windowSize
         self.fill = fill
     }
 
     /// Creates a reader over bytes in memory.
     package convenience init(_ data: Data, limit: Int = defaultLimit) {
-        self.init(size: data.count, limit: limit) { buffer, offset in
-            let start = data.startIndex + offset
-            return .success(data[start..<start + buffer.count].copyBytes(to: buffer))
-        }
+        self.init(size: data.count, limit: limit) { _, _ in .success(0) }
+        window = data
     }
 
     /// Reads exactly `count` bytes, starting at `offset`.
@@ -63,10 +79,41 @@ package final class ByteReader {
         }
         budget -= cost
 
-        var data = Data(count: count)
+        let isNear = (-windowSize...windowSize).contains(offset - lastEnd)
+        lastEnd = offset + count
+        if let data = window.part(at: offset - windowStart, count: count) {
+            return .success(data)
+        }
+        let isAhead = isNear && count < windowSize
+        var data = Data(count: isAhead ? max(count, min(windowSize, size - offset)) : count)
         return data.withUnsafeMutableBytes { fill($0, offset) }.flatMap { filled in
-            filled == count
-                ? .success(data) : .failure(.unreadable("it got shorter while it was read"))
+            guard filled >= count else {
+                return .failure(.unreadable("it got shorter while it was read"))
+            }
+            guard isAhead else {
+                return .success(data)
+            }
+            window = data.prefix(filled)
+            windowStart = offset
+            return .success(data.prefix(count))
+        }
+    }
+}
+
+extension Data {
+    /// Returns exactly `count` bytes, starting at `offset`, or `nil` if they are not all there.
+    ///
+    /// `Data` keeps up to 14 bytes in the value itself. A slice refers to the memory of the whole,
+    /// and each use of it then counts references. For a header, a copy costs less.
+    fileprivate func part(at offset: Int, count: Int) -> Data? {
+        guard count <= 14 else {
+            return bytes(at: offset, count: count)
+        }
+        guard offset >= 0, count >= 0, offset <= self.count, count <= self.count - offset else {
+            return nil
+        }
+        return withUnsafeBytes { bytes in
+            Data(UnsafeRawBufferPointer(rebasing: bytes[offset..<offset + count]))
         }
     }
 }

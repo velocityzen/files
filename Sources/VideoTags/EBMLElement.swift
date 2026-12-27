@@ -99,12 +99,15 @@ extension Data {
     ///
     /// The position of the highest bit that is set gives the width. The value includes this bit.
     fileprivate func ebmlNumber(at offset: Int) -> (value: UInt64, width: Int)? {
-        bytes(at: offset, count: 1)?.first
-            .map { $0.leadingZeroBitCount + 1 }
-            .flatMap { width in bytes(at: offset, count: width) }
-            .flatMap { bytes in
-                bytes.first == 0
-                    ? nil : (bytes.reduce(UInt64(0)) { $0 << 8 | UInt64($1) }, bytes.count)
+        withUnsafeBytes { bytes in
+            guard bytes.indices.contains(offset), bytes[offset] != 0 else {
+                return nil
             }
+            let width = bytes[offset].leadingZeroBitCount + 1
+            guard width <= bytes.count - offset else {
+                return nil
+            }
+            return (bytes[offset..<offset + width].reduce(0) { $0 << 8 | UInt64($1) }, width)
+        }
     }
 }

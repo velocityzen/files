@@ -87,10 +87,12 @@ struct ItemLocations {
 
 /// Reads big-endian numbers of different widths, one after another.
 struct BigEndianFields {
-    private var rest: Data
+    private let bytes: Data
+    /// The offset where the next number starts.
+    private var offset = 0
 
     init(_ bytes: Data) {
-        rest = bytes
+        self.bytes = bytes
     }
 
     /// Reads the next number.
@@ -98,10 +100,13 @@ struct BigEndianFields {
     /// - Parameter width: The number of bytes. A number with no bytes has the value 0.
     /// - Returns: The number, or `nil` if bytes are missing or the number is too large for `Int`.
     mutating func next(bytes width: Int) -> Int? {
-        guard width <= 8, let bytes = rest.bytes(at: 0, count: width) else {
+        guard width <= 8, width <= bytes.count - offset else {
             return nil
         }
-        rest = rest.dropFirst(width)
-        return Int(exactly: bytes.reduce(UInt64(0)) { $0 << 8 | UInt64($1) })
+        defer { offset += width }
+        return Int(
+            exactly: bytes.withUnsafeBytes { bytes in
+                bytes[offset..<offset + width].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+            })
     }
 }

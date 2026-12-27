@@ -6,6 +6,7 @@ extension Sequence {
     ///
     /// - Parameter read: Reads one element, and returns `nil` if the element has no value.
     /// - Returns: The first value, or `nil` if no element has one.
+    @inlinable
     package func firstValue<Value, Failure: Error>(
         _ read: (Element) -> Result<Value?, Failure>
     ) -> Result<Value?, Failure> {

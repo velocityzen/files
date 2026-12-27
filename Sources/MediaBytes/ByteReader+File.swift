@@ -2,6 +2,11 @@ import FPBracket
 import Foundation
 
 extension ByteReader {
+    /// The number of bytes that one system call reads ahead.
+    ///
+    /// Most formats keep several headers in a part of this size.
+    private static let windowSize = 4_096
+
     /// Opens a file for as long as the body of the bracket runs.
     ///
     /// The bracket closes the file when the body returns, also after a failure. Symbolic links
@@ -47,7 +52,9 @@ extension ByteReader {
             return .failure(.unreadable("it is not a file"))
         }
         return .success(
-            ByteReader(size: Int(info.st_size), limit: limit) { buffer, offset in
+            ByteReader(
+                size: Int(info.st_size), limit: limit, windowSize: windowSize
+            ) { buffer, offset in
                 read(from: descriptor, at: offset, into: buffer)
             })
     }

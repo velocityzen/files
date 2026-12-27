@@ -159,6 +159,17 @@ extension Data {
     /// Old players can mistake a byte of 255 in a tag for the start of audio. To prevent this, ID3
     /// adds a zero after it and calls the result unsynchronized. This property removes the zeros.
     var synchronized: Data {
-        Data(zip([0] + self, self).lazy.filter { $0 != 255 || $1 != 0 }.map(\.1))
+        withUnsafeBytes { bytes in
+            Data(
+                [UInt8](unsafeUninitializedCapacity: bytes.count) { buffer, count in
+                    var previous: UInt8 = 0
+                    for byte in bytes {
+                        // If the count stays the same, the next byte replaces this one
+                        buffer[count] = byte
+                        count += previous == 255 && byte == 0 ? 0 : 1
+                        previous = byte
+                    }
+                })
+        }
     }
 }

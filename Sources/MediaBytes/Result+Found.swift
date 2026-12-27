@@ -5,6 +5,7 @@ extension Result {
     /// and the result is a success with `nil`.
     ///
     /// - Parameter next: A step that can also find nothing.
+    @inlinable
     package func flatMapFound<Found, Next>(
         _ next: (Found) -> Result<Next?, Failure>
     ) -> Result<Next?, Failure> where Success == Found? {
@@ -16,6 +17,7 @@ extension Result {
     /// This is the same as ``flatMapFound(_:)``, for a step that always gives a value.
     ///
     /// - Parameter next: A step that gives a value or fails.
+    @inlinable
     package func mapFound<Found, Next>(
         _ next: (Found) -> Result<Next, Failure>
     ) -> Result<Next?, Failure> where Success == Found? {

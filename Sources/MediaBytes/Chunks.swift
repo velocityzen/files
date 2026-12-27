@@ -166,8 +166,6 @@ extension Data {
     ///
     /// Each byte is one Latin-1 character, because some names start with `©`.
     package func name(at offset: Int) -> String? {
-        bytes(at: offset, count: 4).map { bytes in
-            String(String.UnicodeScalarView(bytes.map(Unicode.Scalar.init)))
-        }
+        bytes(at: offset, count: 4).map(String.init(latin1:))
     }
 }

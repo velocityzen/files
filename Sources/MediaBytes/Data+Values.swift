@@ -1,6 +1,7 @@
 import Foundation
 
 /// The order of the bytes in an integer.
+@usableFromInline
 package enum ByteOrder: Sendable {
     /// The most significant byte comes first.
     case big
@@ -38,15 +39,17 @@ extension Data {
     ///   - type: The type of the integer, which also gives its width.
     ///   - offset: The offset of the first byte.
     ///   - order: The order of the bytes.
+    @inlinable
     package func integer<Value: FixedWidthInteger & UnsignedInteger>(
         _ type: Value.Type, at offset: Int, _ order: ByteOrder
     ) -> Value? {
-        bytes(at: offset, count: Value.bitWidth / 8).map { bytes in
-            let value = bytes.withUnsafeBytes { $0.loadUnaligned(as: Value.self) }
-            return switch order {
-                case .big: Value(bigEndian: value)
-                case .little: Value(littleEndian: value)
-            }
+        guard offset >= 0, offset <= count, Value.bitWidth / 8 <= count - offset else {
+            return nil
+        }
+        let value = withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: Value.self) }
+        return switch order {
+            case .big: Value(bigEndian: value)
+            case .little: Value(littleEndian: value)
         }
     }
 
@@ -71,8 +74,7 @@ extension Data {
         let decoded: String? =
             switch encoding {
                 case .utf8: String(validating: upToNUL(width: 1), as: UTF8.self)
-                case .latin1:
-                    String(String.UnicodeScalarView(upToNUL(width: 1).map(Unicode.Scalar.init)))
+                case .latin1: String(latin1: upToNUL(width: 1))
                 case .macRoman: String(data: upToNUL(width: 1), encoding: .macOSRoman)
                 case .utf16(let order):
                     upToNUL(width: 2).utf16Units(order).flatMap {
@@ -90,8 +92,10 @@ extension Data {
     ///
     /// - Parameter width: The number of bytes in one character.
     private func upToNUL(width: Int) -> Data {
-        let end = stride(from: 0, through: count - width, by: width).first { offset in
-            self[startIndex + offset..<startIndex + offset + width].allSatisfy { $0 == 0 }
+        let end = withUnsafeBytes { bytes in
+            stride(from: 0, through: bytes.count - width, by: width).first { offset in
+                (offset..<offset + width).allSatisfy { bytes[$0] == 0 }
+            }
         }
         return prefix(end ?? count)
     }
@@ -102,5 +106,28 @@ extension Data {
             return nil
         }
         return stride(from: 0, to: count, by: 2).compactMap { integer(UInt16.self, at: $0, order) }
+    }
+}
+
+extension String {
+    /// Creates a string from bytes in Latin-1, where each byte is one character.
+    init(latin1 bytes: Data) {
+        // One character takes at most two bytes in UTF-8
+        self.init(unsafeUninitializedCapacity: bytes.count * 2) { buffer in
+            bytes.withUnsafeBytes { bytes in
+                var count = 0
+                for byte in bytes {
+                    if byte < 0x80 {
+                        buffer[count] = byte
+                        count += 1
+                    } else {
+                        buffer[count] = 0xC0 | byte >> 6
+                        buffer[count + 1] = 0x80 | byte & 0x3F
+                        count += 2
+                    }
+                }
+                return count
+            }
+        }
     }
 }

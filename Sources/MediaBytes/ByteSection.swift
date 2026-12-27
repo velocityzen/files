@@ -50,6 +50,7 @@ package struct ByteSection {
     ///   - type: The type of the integer, which also gives its width.
     ///   - offset: The offset of the first byte.
     ///   - order: The order of the bytes.
+    @inlinable
     package func integer<Value: FixedWidthInteger & UnsignedInteger>(
         _ type: Value.Type, at offset: Int, _ order: ByteOrder
     ) -> Result<Value, MediaTagsError> {

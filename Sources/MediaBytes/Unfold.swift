@@ -9,6 +9,7 @@
 ///   - next: Reads the value at a state and returns it with the next state. It returns `nil` if
 ///     there are no more values.
 /// - Returns: The values in order, or the first failure.
+@inlinable
 package func unfold<State, Value, Failure: Error>(
     from start: State, until isLast: (Value) -> Bool = { _ in false },
     _ next: (State) -> Result<(value: Value, next: State)?, Failure>

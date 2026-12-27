@@ -20,7 +20,8 @@ struct ByteReaderProperties {
     /// large size takes few choices.
     static let contents: Gen<[UInt8]> = Hegel.zip(
         Gen.oneOf(
-            .int(in: 0...40), .element(of: [511, 512, 513, 1_024, 4_096]), .int(in: 0...5_000)),
+            .int(in: 0...40), .element(of: [511, 512, 513, 1_024, 4_096, 4_097, 20_000]),
+            .int(in: 0...5_000)),
         Gen.bytes(count: 1...9)
     )
     .map { size, pattern in (0..<size).map { pattern[$0 % pattern.count] } }
@@ -30,7 +31,10 @@ struct ByteReaderProperties {
     static func reads(size: Int) -> Gen<[Read]> {
         let inside = Gen<Read> { tc in
             let offset = try tc.draw(.int(in: 0...size))
-            return Read(offset: offset, count: try tc.draw(.int(in: 0...(size - offset))))
+            let left = size - offset
+            // A file reads ahead only for short reads
+            let count = Gen<Int>.oneOf(.int(in: 0...left), .int(in: 0...min(40, left)))
+            return Read(offset: offset, count: try tc.draw(count))
         }
         let anything = Gen<Int>.oneOf(
             .element(of: [0, 1, size - 1, size, size + 1, -1, .max, .max - size, .min]),

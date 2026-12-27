@@ -61,4 +61,36 @@ struct ByteReaderTests {
         }
         #expect(Array(reads.prefix(1_000)).count == 101)
     }
+
+    /// Reads `places` of a source of 20,000 bytes that reads 100 bytes ahead.
+    ///
+    /// - Returns: The ranges that the reader took from the source.
+    private func taken(byReading places: [Range<Int>]) -> [Range<Int>] {
+        var taken: [Range<Int>] = []
+        let reader = ByteReader(size: 20_000, windowSize: 100) { buffer, offset in
+            taken.append(offset..<offset + buffer.count)
+            for index in buffer.indices {
+                buffer[index] = UInt8((offset + index) % 251)
+            }
+            return .success(buffer.count)
+        }
+        for place in places {
+            let expected = Data(place.map { UInt8($0 % 251) })
+            #expect(reader.read(at: place.lowerBound, count: place.count) == .success(expected))
+        }
+        return taken
+    }
+
+    @Test("Short reads that are close together take one read of the source")
+    func readsAhead() {
+        #expect(taken(byReading: [0..<8, 8..<16, 90..<100, 4..<12]) == [0..<100])
+        #expect(taken(byReading: [0..<8, 96..<104, 104..<110]) == [0..<100, 96..<196])
+    }
+
+    @Test("A read after a large step, and a long read, take only their own bytes")
+    func readsNoMoreThanNeeded() {
+        #expect(taken(byReading: [0..<8, 9_000..<9_016]) == [0..<100, 9_000..<9_016])
+        #expect(taken(byReading: [0..<150]) == [0..<150])
+        #expect(taken(byReading: [0..<8, 19_990..<20_000]) == [0..<100, 19_990..<20_000])
+    }
 }
