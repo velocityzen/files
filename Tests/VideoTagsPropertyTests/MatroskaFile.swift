@@ -26,6 +26,8 @@ struct MatroskaFile: Sendable {
     var hasFilling = false
     /// The first list leads to the video where it says that the second list is
     var isSecondListMoved = false
+    /// Positions in the first list that nobody updated, for the identifiers of the elements
+    var oldPositions: [Int: Int] = [:]
     var video: [UInt8] = [1, 2, 3]
 
     static let any: Gen<MatroskaFile> = Gen { tc in
@@ -91,6 +93,7 @@ struct MatroskaFile: Sendable {
             positions[0x114D_9B74] = isSecondListMoved ? video : first + body.count
             body += Self.list([(tags.0, positions[tags.0] ?? 0)])
         }
+        positions.merge(oldPositions) { _, old in old }
         let segment = Self.list(places.map { ($0, positions[$0] ?? 0) }) + body
         let header = element(0x1A45_DFA3, element(0x4282, Array("matroska".utf8), width: 1))
         return header

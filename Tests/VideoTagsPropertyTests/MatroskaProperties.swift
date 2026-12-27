@@ -75,16 +75,95 @@ struct MatroskaProperties {
         }
     }
 
-    /// A file that was cut after its first video still has what comes before it.
-    @Test(.hegel(testCases: 300))
+    private static let title = element(0x7BA9, [97])
+    private static let show = MatroskaFile.tag(level: 70, [("TITLE", "b")])
+
+    /// A file that ends early, at any byte of its segment, still has each description that is
+    /// complete, and never a part of one.
+    @Test(.hegel(testCases: 1_000))
     func cutFiles() throws {
-        try property { tc in
+        try property(
+            reaching: [
+                "both", "no title", "no show", "neither", "beforeVideo", "afterVideo",
+                "inSecondList",
+            ]
+        ) { tc in
+            let file = try tc.draw(MatroskaFile.any, named: "file")
+            let bytes = file.bytes(information: Self.title, tags: Self.show)
+            // The header of the file, and that of the segment
+            let start = try #require(bytes.firstRange(of: big(0x1853_8067, 4))).upperBound + 8
+            let end = try tc.draw(.int(in: start...bytes.count), named: "end")
+
+            let information = try #require(
+                bytes.firstRange(of: element(0x1549_A966, Self.title)))
+            let tags = try #require(bytes.firstRange(of: element(0x1254_C367, Self.show)))
+            // The second list is the last element
+            let hasTags =
+                file.tagsPlace == .inSecondList ? end == bytes.count : tags.upperBound <= end
+            let expected = VideoTags(
+                title: information.upperBound <= end ? "a" : nil, show: hasTags ? "b" : nil)
+            #expect(VideoTags.read(Array(bytes.prefix(end))) == .success(expected))
+
+            try tc.event("\(file.tagsPlace)")
+            let kept =
+                switch (expected.title, expected.show) {
+                    case (nil, nil): "neither"
+                    case (nil, _): "no title"
+                    case (_, nil): "no show"
+                    default: "both"
+                }
+            try tc.event(kept)
+        }
+    }
+
+    /// A position that nobody updated hides only its own element, wherever it leads.
+    @Test(.hegel(testCases: 1_000))
+    func oldPositions() throws {
+        try property(
+            reaching: ["title", "show", "outside the file", "inside the file"]
+        ) { tc in
             var file = MatroskaFile()
-            file.video = try tc.draw(.bytes(count: 10...60), named: "video")
-            let title = element(0x7BA9, [97])
-            let bytes = file.bytes(information: title, tags: [])
-            let removed = try tc.draw(.int(in: 0...(file.video.count + 5)), named: "removed")
-            #expect(VideoTags.read(bytes.dropLast(removed)) == .success(VideoTags(title: "a")))
+            file.tagsPlace = .afterVideo
+            file.isInformationAfterVideo = true
+            let video = Gen<[UInt8]>.oneOf(.bytes(count: 0...50), .just(Self.title))
+            file.video = try tc.draw(video, named: "video")
+            let real = file.bytes(information: Self.title, tags: Self.show)
+
+            let isTitle = try tc.draw(.bool(), named: "is title")
+            let position = try tc.draw(
+                .oneOf(.int(in: 0...real.count), .int(in: 0...(1 << 48 - 1))), named: "position")
+            let identifier = isTitle ? 0x1549_A966 : 0x1254_C367
+            file.oldPositions = [identifier: position]
+            let bytes = file.bytes(information: Self.title, tags: Self.show)
+            // The position can be the correct one
+            let isSame = bytes == real
+            // The list names the identifier, and these four bytes look like a damaged element
+            let segment = try #require(bytes.firstRange(of: big(0x1853_8067, 4))).upperBound + 8
+            let isInList = bytes.dropFirst(segment + position).starts(with: big(identifier, 4))
+            try tc.assume(isSame || !isInList)
+            let expected = VideoTags(
+                title: isTitle && !isSame ? nil : "a", show: isTitle || isSame ? "b" : nil)
+            #expect(VideoTags.read(bytes) == .success(expected))
+
+            try tc.event(isTitle ? "title" : "show")
+            try tc.event(position < real.count ? "inside the file" : "outside the file")
+        }
+    }
+
+    /// An element that is too long in a complete file is damage, not an early end. The other
+    /// tags are then not used.
+    @Test(.hegel(testCases: 500))
+    func tooLongElements() throws {
+        try property(reaching: ["beforeVideo", "afterVideo", "inSecondList"]) { tc in
+            var file = try tc.draw(MatroskaFile.any, named: "file")
+            file.hasUnknownSizes = false
+            var bytes = file.bytes(information: Self.title, tags: Self.show)
+            let tags = try #require(bytes.firstRange(of: element(0x1254_C367, Self.show)))
+            let extra = try tc.draw(.int(in: bytes.count...(1 << 40)), named: "extra")
+            let length = big(1 << 56 | (Self.show.count + extra), 8)
+            bytes.replaceSubrange(tags.lowerBound + 4..<tags.lowerBound + 12, with: length)
+            #expect(VideoTags.read(bytes) == .failure(.damaged))
+            try tc.event("\(file.tagsPlace)")
         }
     }
 

@@ -31,7 +31,7 @@ enum Matroska {
     static func tags(in file: ByteSection) -> Result<VideoTags, MediaTagsError> {
         file.elements { $0.identifier == Identifier.segment }
             .map { elements in
-                elements.last { $0.identifier == Identifier.segment }?.content
+                elements.last { $0.identifier == Identifier.segment }
             }
             .mapFound { segment in
                 descriptions(in: segment)
@@ -57,10 +57,13 @@ enum Matroska {
     ///
     /// These are usually before the first cluster. If the information or the tags are not there,
     /// this looks for them in the seek list, which says where each element of the segment is.
-    private static func descriptions(in segment: ByteSection) -> Result<
+    ///
+    /// If the file ends early, this finds the elements that are complete.
+    private static func descriptions(in segment: EBMLElement) -> Result<
         [EBMLElement], MediaTagsError
     > {
-        segment.elements { $0.identifier == Identifier.cluster }
+        segment.content
+            .elements(canEndEarly: segment.isOpen) { $0.identifier == Identifier.cluster }
             .flatMap { first in
                 let wanted = [Identifier.information, Identifier.tags].filter { identifier in
                     !first.contains { $0.identifier == identifier }
@@ -89,19 +92,17 @@ enum Matroska {
     ///
     /// - Parameters:
     ///   - elements: The elements before the first cluster.
-    ///   - segment: The content of the segment.
+    ///   - segment: The segment.
     private static func places(
-        in elements: [EBMLElement], of segment: ByteSection
+        in elements: [EBMLElement], of segment: EBMLElement
     ) -> Result<[Place], MediaTagsError> {
         elements.filter { $0.identifier == Identifier.seekHead }
             .traverse(places)
             .map { $0.flatMap(\.self) }
             .bind { places in
-                places.filter {
-                    $0.identifier == Identifier.seekHead && $0.position < segment.size
-                }
-                .traverse { element(at: $0, in: segment) }
-                .flatMap { lists in lists.compact().traverse(Self.places) }
+                places.filter { $0.identifier == Identifier.seekHead }
+                    .traverse { element(at: $0, in: segment) }
+                    .flatMap { lists in lists.compact().traverse(Self.places) }
             }
             .map { places, more in places + more.flatMap(\.self) }
     }
@@ -130,13 +131,16 @@ enum Matroska {
 
     /// Reads the element at a place.
     ///
-    /// The result is `nil` if a different element is there. This occurs if a program moved the
-    /// element and did not update the seek list.
+    /// The result is `nil` if the element is not there. This occurs if a program moved the element
+    /// and did not update the seek list, or if the file ends early.
     private static func element(
-        at place: Place, in segment: ByteSection
+        at place: Place, in segment: EBMLElement
     ) -> Result<EBMLElement?, MediaTagsError> {
-        segment.element(at: place.position).map(\.value).map {
-            $0.identifier == place.identifier ? $0 : nil
+        segment.content.identifier(at: place.position).flatMap { identifier in
+            identifier == place.identifier
+                ? segment.content.element(at: place.position, canEndEarly: segment.isOpen)
+                    .map { $0?.value }
+                : .success(nil)
         }
     }
 

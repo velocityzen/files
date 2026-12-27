@@ -11,6 +11,11 @@ struct EBMLElement {
     let identifier: UInt32
     /// The bytes of the element, without its header.
     let content: ByteSection
+    /// A Boolean value that indicates whether the content continues to the end of the parent,
+    /// because its length is not known or too large.
+    ///
+    /// If this is the segment, the file can end early.
+    var isOpen = false
 }
 
 extension ByteSection {
@@ -18,43 +23,58 @@ extension ByteSection {
     ///
     /// This reads only the headers of the elements.
     ///
-    /// - Parameter isLast: Returns `true` for the last element to list. The default lists all.
+    /// - Parameters:
+    ///   - canEndEarly: If this is `true`, the list ends before an element of which a part is
+    ///     missing. The default is a failure.
+    ///   - isLast: Returns `true` for the last element to list. The default lists all.
     func elements(
-        until isLast: (EBMLElement) -> Bool = { _ in false }
+        canEndEarly: Bool = false, until isLast: (EBMLElement) -> Bool = { _ in false }
     ) -> Result<[EBMLElement], MediaTagsError> {
         unfold(from: 0, until: isLast) { offset in
-            offset < size ? element(at: offset).map(Optional.some) : .success(nil)
+            offset < size ? element(at: offset, canEndEarly: canEndEarly) : .success(nil)
         }
     }
 
     /// Reads the header of the element at `offset`.
     ///
+    /// - Parameters:
+    ///   - offset: The offset of the element.
+    ///   - canEndEarly: If this is `true`, the result is `nil` for an element that continues after
+    ///     the end of this section. If it is `false`, this is a failure.
     /// - Returns: The element and the offset of the next one, which is always larger than `offset`.
-    func element(at offset: Int) -> Result<(value: EBMLElement, next: Int), MediaTagsError> {
-        read(at: offset, upTo: EBMLHeader.longest)
-            .flatMap { .fromOptional(EBMLHeader($0), error: .damaged) }
-            .bind { header in content(of: header, from: offset + header.length) }
-            .map { header, content in
-                (
-                    EBMLElement(identifier: header.identifier, content: content),
-                    offset + header.length + content.size
-                )
+    func element(at offset: Int, canEndEarly: Bool) -> Result<
+        (value: EBMLElement, next: Int)?, MediaTagsError
+    > {
+        read(at: offset, upTo: EBMLHeader.longest).flatMap { bytes in
+            guard let header = EBMLHeader(bytes) else {
+                // Only the last bytes of the section can be too few for a header
+                return canEndEarly && bytes.count < EBMLHeader.longest
+                    ? .success(nil) : .failure(.damaged)
             }
+            let start = offset + header.length
+            let isTooLong = header.contentSize.map { $0 > size - start }
+            if isTooLong == true, !header.canBeOpen, canEndEarly {
+                return .success(nil)
+            }
+            let isOpen = header.canBeOpen && isTooLong != false
+            return Result.fromOptional(isOpen ? size - start : header.contentSize, error: .damaged)
+                .flatMap { count in section(at: start, count: count) }
+                .map { content in
+                    (
+                        EBMLElement(
+                            identifier: header.identifier, content: content, isOpen: isOpen),
+                        start + content.size
+                    )
+                }
+        }
     }
 
-    /// Returns the content of an element.
-    ///
-    /// Some elements can have an unknown length, or a length that is too large. Their content
-    /// continues to the end of this section.
-    private func content(
-        of header: EBMLHeader, from start: Int
-    ) -> Result<ByteSection, MediaTagsError> {
-        let available = size - start
-        guard header.canBeOpen, header.contentSize ?? .max > available else {
-            return Result.fromOptional(header.contentSize, error: .damaged)
-                .flatMap { section(at: start, count: $0) }
+    /// Reads the identifier of the element at `offset`, or `nil` if no element can be there.
+    func identifier(at offset: Int) -> Result<UInt32?, MediaTagsError> {
+        guard offset < size else {
+            return .success(nil)
         }
-        return section(from: start)
+        return read(at: offset, upTo: EBMLHeader.longest).map { EBMLHeader($0)?.identifier }
     }
 }
 

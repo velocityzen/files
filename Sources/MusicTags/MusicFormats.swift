@@ -68,12 +68,20 @@ extension TagFormat<MusicTags> {
                 || start.integer(UInt16.self, at: 0, .big).map { $0 >= 0xFFE0 } == true
         },
         read: { file in
-            id3AtStart(of: file).flatMap { id3 in
-                // Some programs write an ID3v2 tag before the start of a FLAC file
-                flacTags(in: file, from: id3.size)
-                    .orIfEmpty { .success(id3.tags) }
-                    .orIfEmpty { ID3v1.tags(in: file) }
-            }
+            id3AtStart(of: file).match(
+                { id3 in
+                    // Some programs write an ID3v2 tag before the start of a FLAC file
+                    flacTags(in: file, from: id3.size)
+                        .orIfEmpty { .success(id3.tags) }
+                        .orIfEmpty { ID3v1.tags(in: file) }
+                },
+                { error in
+                    // Damage at the start does not change the tag at the end
+                    guard error == .damaged else {
+                        return .failure(error)
+                    }
+                    return ID3v1.tags(in: file).orIfEmpty { .failure(error) }
+                })
         })
 
     /// Reads the tags in the first chunk that contains an ID3 tag.

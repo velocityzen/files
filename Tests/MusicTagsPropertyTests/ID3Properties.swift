@@ -132,10 +132,13 @@ struct ID3Properties {
         }
     }
 
-    /// The tag at the end of an MP3 file counts only if the one at its start says nothing.
+    /// The tag at the end of an MP3 file counts only if the one at its start says nothing or is
+    /// damaged. If the end says nothing either, the damage is the result.
     @Test(.hegel(testCases: 500))
     func tagAtTheEndReadsBack() throws {
-        try property(reaching: ["none", "empty", "title"]) { tc in
+        try property(
+            reaching: ["none", "empty", "title", "damaged", "damaged, and nothing at the end"]
+        ) { tc in
             // Of 30 bytes at most, so a longer one is cut
             let text = Gen<String>.string(of: .characters("aé 7"), count: 0...40)
             let title = try tc.draw(text, named: "title")
@@ -149,10 +152,17 @@ struct ID3Properties {
                 year: year.map { String(format: "%04d", $0) } ?? noYear,
                 track: try tc.draw(.integer(in: 0...255), named: "track"),
                 genre: try tc.draw(.integer(in: 0...255), named: "genre"))
-            let start = try tc.draw(.element(of: ["none", "empty", "title"]), named: "start")
-            let frame = ID3Tag.Frame(name: start == "title" ? "TIT2" : "TSSE", content: [0, 120])
-            let tag = start == "none" ? [] : ID3Tag(version: 3, frames: [frame]).bytes
+            let start = try tc.draw(
+                .element(of: ["none", "empty", "title", "damaged"]), named: "start")
+            let frame = ID3Tag.Frame(name: start == "empty" ? "TSSE" : "TIT2", content: [0, 120])
+            var tag = start == "none" ? [] : ID3Tag(version: 3, frames: [frame]).bytes
+            if start == "damaged" {
+                // A size that is too large, of the tag or of its frame
+                let offset = try tc.draw(.element(of: [6, 14]), named: "offset of the size")
+                tag[offset] = 0x7F
+            }
 
+            let isAtEnd = try tc.draw(.bool(probability: 0.8), named: "is at the end")
             let kept = { (text: String) in
                 let kept = String(text.prefix(30)).trimmingCharacters(in: .whitespaces)
                 return kept.isEmpty ? nil : kept
@@ -160,12 +170,17 @@ struct ID3Properties {
             let expected =
                 start == "title"
                 ? MusicTags(title: "x")
-                : MusicTags(
-                    title: kept(title), artist: kept(artist), album: kept(album),
-                    track: end.track == 0 ? nil : Int(end.track), year: year == 0 ? nil : year,
-                    genre: ID3Genre.name(at: Int(end.genre)))
-            #expect(MusicTags.read(tag + sound + end.bytes) == .success(expected))
-            try tc.event(start)
+                : !isAtEnd
+                    ? MusicTags()
+                    : MusicTags(
+                        title: kept(title), artist: kept(artist), album: kept(album),
+                        track: end.track == 0 ? nil : Int(end.track), year: year == 0 ? nil : year,
+                        genre: ID3Genre.name(at: Int(end.genre)))
+            let hasEnd = start != "damaged" || expected != MusicTags()
+            #expect(
+                MusicTags.read(tag + sound + (isAtEnd ? end.bytes : []))
+                    == (hasEnd ? .success(expected) : .failure(.damaged)))
+            try tc.event(hasEnd ? start : "damaged, and nothing at the end")
         }
     }
 }
