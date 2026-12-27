@@ -10,8 +10,17 @@ extension AsyncStream where Element == OperationResult {
     }
 
     /// Creates a stream that reports each operation as successful, for a preview without changes.
-    static func flush(operations: [FileOperation]) -> AsyncStream<OperationResult> {
+    ///
+    /// - Parameters:
+    ///   - operations: The operations that are possible.
+    ///   - failures: The operations that are not possible, each with its error.
+    static func flush(operations: [FileOperation], failures: [OperationError])
+        -> AsyncStream<OperationResult>
+    {
         return AsyncStream<OperationResult> { continuation in
+            for failure in failures {
+                continuation.yield(.failure(failure))
+            }
             for operation in operations {
                 // A preview copies no bytes
                 continuation.success(operation: operation, bytesTransferred: 0)

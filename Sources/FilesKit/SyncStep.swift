@@ -4,6 +4,8 @@ import Foundation
 enum SyncStep: Sendable {
     /// One operation on one file.
     case operation(FileOperation)
+    /// An operation that is not possible, for example because the file cannot be read.
+    case failure(OperationError)
     /// The change of the letter case of folders, before their files change. This has no result.
     case folderNames([FolderName], oldFiles: Set<String>, directory: String)
     /// A left file that replaces a right file with a different name.
@@ -11,14 +13,19 @@ enum SyncStep: Sendable {
     /// Replacements in which the old files are in the way of the new files.
     case blockedReplacements([Replacement], directory: String)
 
-    /// The operations of the step, in the order in which the sync reports them.
+    /// The operations that the step does, in the order in which the sync reports them.
     var operations: [FileOperation] {
         switch self {
             case .operation(let operation): [operation]
-            case .folderNames: []
+            case .folderNames, .failure: []
             case .replacement(let replacement): replacement.operations
             case .blockedReplacements(let replacements, _): replacements.flatMap(\.operations)
         }
+    }
+
+    /// The result of the step if it is not possible.
+    var failure: OperationError? {
+        if case .failure(let error) = self { error } else { nil }
     }
 
     /// The absolute paths of the folders that get a new file.

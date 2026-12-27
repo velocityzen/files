@@ -100,7 +100,7 @@ enum OutputFormatter {
     private static func printTextFormat(results: [OperationResult], verbose: Bool, dryRun: Bool) {
         let operations = fileOperations(results)
         let failedOperations = results.failedOperations
-        let skipped = results.operations.filter { $0.type == .skip }
+        let skipped = skippedOperations(results)
 
         // Always list the skipped files, because the sync did not do what the user wanted
         if !skipped.isEmpty {
@@ -170,6 +170,14 @@ enum OutputFormatter {
                 }
             }
         }
+    }
+
+    /// Returns the files that the sync skipped, without those that it cannot read.
+    ///
+    /// A file that cannot be read is in the list of the failed operations.
+    private static func skippedOperations(_ results: [OperationResult]) -> [FileOperation] {
+        let failed = Set(results.failedOperations.map(\.operation))
+        return results.operations.filter { $0.type == .skip && !failed.contains($0) }
     }
 
     /// Returns the operations on files, without those of the types `compare` and `skip`.
@@ -244,7 +252,7 @@ enum OutputFormatter {
         print("Update: \(updates.count)")
         print("Delete: \(deletes.count)")
         print("Info: \(infos.count)")
-        print("Skipped: \(results.operations.filter { $0.type == .skip }.count)")
+        print("Skipped: \(skippedOperations(results).count)")
 
         if !dryRun {
             print("Succeeded: \(results.succeeded)")
@@ -287,7 +295,11 @@ enum OutputFormatter {
 
         if totalDifferences == 0 {
             printSkipped(diff)
-            print("✓ Directories are identical")
+            let unreadable = diff.unreadableFiles.count
+            print(
+                unreadable == 0
+                    ? "✓ Directories are identical"
+                    : "✗ No differences found, but \(unreadable) file(s) cannot be read")
             if verbose {
                 print("  Common files: \(diff.common.count)")
             }
@@ -381,8 +393,7 @@ enum OutputFormatter {
                 "onlyInRightCount": diff.onlyInRight.count,
                 "modifiedCount": diff.modified.count,
                 "commonCount": diff.common.count,
-                "identical": diff.onlyInLeft.isEmpty && diff.onlyInRight.isEmpty
-                    && diff.modified.isEmpty,
+                "identical": !diff.hasDifferences && diff.unreadableFiles.isEmpty,
             ],
         ]
 
@@ -391,8 +402,8 @@ enum OutputFormatter {
 
     private static func printDifferenceSummaryFormat(diff: DirectoryDifference) {
         let identical =
-            diff.onlyInLeft.isEmpty && diff.onlyInRight.isEmpty && diff.modified.isEmpty
-        print("Identical: \(identical ? "yes" : "no")")
+            diff.hasDifferences ? "no" : diff.unreadableFiles.isEmpty ? "yes" : "unknown"
+        print("Identical: \(identical)")
         print("Only in left: \(diff.onlyInLeft.count)")
         print("Only in right: \(diff.onlyInRight.count)")
         print("Modified: \(diff.modified.count)")

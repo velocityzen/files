@@ -371,13 +371,19 @@ public func directorySync(
     }
 
     // The sync never changes items that are not files or folders, such as symbolic links. It also
-    // does not copy files for which a pattern gives no usable path.
-    steps += diff.skipped.map {
-        .operation(
-            FileOperation(
-                type: .skip, relativePath: $0, left: joinPath(leftBase, $0),
-                right: joinPath(rightBase, diff.rightPath(for: $0)),
-                reason: diff.skipReason(for: $0).description, newPath: diff.newPaths[$0]))
+    // does not copy files for which a pattern gives no usable path. If a file cannot be read, the
+    // sync did not do its work, so this is an error.
+    steps += diff.skipped.map { path in
+        let reason = diff.skipReason(for: path)
+        let operation = FileOperation(
+            type: .skip, relativePath: path, left: joinPath(leftBase, path),
+            right: joinPath(rightBase, diff.rightPath(for: path)),
+            reason: reason.description, newPath: diff.newPaths[path])
+        return if case .unreadableFile(let error) = reason {
+            .failure(OperationError(operation: operation, error: error))
+        } else {
+            .operation(operation)
+        }
     }
 
     if rightMode == .leafFoldersOnly {
@@ -396,12 +402,13 @@ public func directorySync(
 
     if dryRun {
         var operations = steps.flatMap(\.operations)
+        let failures = steps.compactMap(\.failure)
         let isNamed = { (operation: FileOperation) in
             operation.type == .copy && operation.newPath != nil
         }
         let named = operations.filter(isNamed).map(\.relativePath)
         guard !named.isEmpty else {
-            return .flush(operations: operations)
+            return .flush(operations: operations, failures: failures)
         }
         let rightOnly = await diff.rightOnlySizes(
             in: rightBase, knowsAll: rightMode == .all, recursive: recursive, ignore: ignore)
@@ -413,7 +420,7 @@ public func directorySync(
                 for index in operations.indices where isNamed(operations[index]) {
                     operations[index].existingPath = copies[operations[index].relativePath]
                 }
-                return .flush(operations: operations)
+                return .flush(operations: operations, failures: failures)
             case .failure(let diffError):
                 let error = DirectorySyncError.from(error: diffError)
                 return .fastFail(
@@ -532,12 +539,13 @@ private func planOneWaySync(
     //
     // - The names differ only in their Unicode form. Swift strings are then equal.
     // - A pattern made the name of the file.
+    // - One of the files cannot be read, so it is not known whether the right file is an old copy.
     // - The names differ only in letter case, and a file with a new path keeps the folder in place.
     let kept = foldersOfNamedFiles(diff)
     let renamed =
         deletions
         ? diff.matches.filter { left, right in
-            left != right && named[left] == nil
+            left != right && named[left] == nil && !diff.skipped.contains(left)
                 && !(caseFolded(left) == caseFolded(right)
                     && folders(of: right).contains { kept.contains(caseFolded($0)) })
         } : [:]
@@ -784,6 +792,8 @@ private func run(
         switch step {
             case .operation(let operation):
                 await detached { run(operation, with: continuation) }
+            case .failure(let error):
+                continuation.yield(.failure(error))
             case .folderNames(let names, let oldFiles, let directory):
                 await detached { renameFolders(names, holdingOnly: oldFiles, in: directory) }
             case .replacement(let replacement):

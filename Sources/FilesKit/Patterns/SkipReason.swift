@@ -11,6 +11,10 @@ public enum SkipReason: Sendable, Equatable, CustomStringConvertible {
     /// The text gives the reason, such as `permission denied`. If `hasPatterns` is `true`, a file
     /// in the folder can have its copy at any path on the right side.
     case closedFolder(String, hasPatterns: Bool)
+    /// The file exists on both sides, but one of the two files cannot be read.
+    ///
+    /// The error contains the path of that file.
+    case unreadableFile(FileSystemError)
     /// The file has no value for the tags that its pattern needs.
     case noValue(MissingTags)
     /// The tags of the file cannot be read.
@@ -32,7 +36,9 @@ public enum SkipReason: Sendable, Equatable, CustomStringConvertible {
         switch self {
             case .noValue, .unreadable: true
             case .closedFolder(_, let hasPatterns): hasPatterns
-            case .notFileOrFolder, .ignoredPath, .pathTaken, .sameContent, .recorded: false
+            case .notFileOrFolder, .unreadableFile, .ignoredPath, .pathTaken, .sameContent,
+                .recorded:
+                false
         }
     }
 
@@ -41,6 +47,7 @@ public enum SkipReason: Sendable, Equatable, CustomStringConvertible {
         switch self {
             case .notFileOrFolder: "not a file or folder, such as a symbolic link"
             case .closedFolder(let reason, _): "the folder cannot be listed: \(reason)"
+            case .unreadableFile(let error): error.description
             case .noValue(let missing): missing.localizedDescription
             case .unreadable(let error): error.localizedDescription
             case .ignoredPath(let path): "an ignore pattern matches its new path \(path)"

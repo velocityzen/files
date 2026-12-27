@@ -134,6 +134,11 @@ extension Files {
                 case .success(let diff):
                     OutputFormatter.printDifferenceResults(
                         diff: diff, format: format, verbose: verbose)
+                    let unreadable = diff.unreadableFiles.count
+                    guard unreadable == 0 else {
+                        Status.failed("\(unreadable) file(s) cannot be read: \(subject)")
+                        throw ExitCode(2)
+                    }
                     Status.done(Status.comparison(diff, of: subject))
                     throw diff.hasDifferences ? ExitCode(1) : ExitCode.success
 

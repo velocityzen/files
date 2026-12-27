@@ -552,7 +552,7 @@ esac
 | `tags` | All files were read | A file cannot be read | A wrong pattern |
 | `check` | No problems | | A problem |
 
-Skipped files do not change the exit code. An option that does not exist gives the exit code `64`.
+Skipped files do not change the exit code. An exception is a file that cannot be read: `compare` then gives `2`, and `cp` and `sync` give `1`. An option that does not exist gives the exit code `64`.
 
 ### JSON output
 
@@ -566,7 +566,7 @@ With `--format json`, the standard output has only JSON. Messages go to the stan
 | `matches` | The right file for each left file that has a different name there |
 | `newPaths` | The new path that a pattern gives to a file |
 | `skipped`, `skipReasons` | The skipped files, and the reason for each |
-| `summary` | The number of files in each group, and `identical` |
+| `summary` | The number of files in each group, and `identical`. This is `false` if a file cannot be read |
 
 `cp` and `sync` print a list of operations:
 
@@ -686,6 +686,7 @@ You can put each option with a setting in a `.files`. For the options that are o
 
 - `cp`, `sync` and `compare` skip symbolic links and everything else that is not a file or a folder. They never follow or replace a link.
 - If Files cannot open a folder, it skips the folder on both sides. A mirror deletes nothing there.
+- If Files cannot read a file to compare it, it does not change the file on either side. It continues with the other files and prints the reason.
 - If one of the two folders is inside the other, `cp` and `sync` stop.
 - If Files cannot read a `.filesignore`, the command stops. Without it, a mirror can delete files that you want to keep.
 - Files never copies a `.files` or a `.filesignore`.
