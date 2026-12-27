@@ -1,3 +1,4 @@
+import FP
 import Foundation
 
 extension ByteSection {
@@ -7,9 +8,12 @@ extension ByteSection {
     /// takes bytes only from the pieces that it needs, so it costs nothing to skip a large piece.
     ///
     /// - Parameter sections: The pieces, in the order in which they belong together.
-    package init(joining sections: [ByteSection]) {
-        let pieces = JoinedSections(sections)
-        self.init(ByteReader(size: pieces.size, fill: pieces.read(into:at:)))
+    /// - Returns: The section, or ``MediaTagsError/damaged`` if the total size is too large for
+    ///   `Int`. A file can name one large piece many times.
+    package static func joined(_ sections: [ByteSection]) -> Result<ByteSection, MediaTagsError> {
+        Result.fromOptional(JoinedSections(sections), error: .damaged).map { pieces in
+            ByteSection(ByteReader(size: pieces.size, fill: pieces.read(into:at:)))
+        }
     }
 }
 
@@ -22,13 +26,21 @@ private struct JoinedSections {
     /// The total size of all pieces, in bytes.
     let size: Int
 
-    init(_ sections: [ByteSection]) {
+    /// Finds the offset of each piece. The result is `nil` if the total size is too large.
+    init?(_ sections: [ByteSection]) {
         self.sections = sections.filter { $0.size > 0 }
         var end = 0
-        self.starts = self.sections.map { section in
-            defer { end += section.size }
-            return end
+        var starts: [Int] = []
+        starts.reserveCapacity(self.sections.count)
+        for section in self.sections {
+            starts.append(end)
+            let (sum, isTooLarge) = end.addingReportingOverflow(section.size)
+            guard !isTooLarge else {
+                return nil
+            }
+            end = sum
         }
+        self.starts = starts
         self.size = end
     }
 

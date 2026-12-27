@@ -22,6 +22,8 @@ package final class ByteReader {
     /// can need many of them. For example, ffmpeg divides the pixels of a PNG file into chunks of
     /// 4 KB, and the parser reads the header of each chunk.
     package static let minimumCost = 64
+    /// How much less a byte costs if the parser only looks at it and does not keep it.
+    package static let scanDiscount = 32
 
     /// The size of the file, in bytes.
     package let size: Int
@@ -58,7 +60,7 @@ package final class ByteReader {
     ///   - windowSize: The number of bytes to read ahead. The default is zero, for a source
     ///     where each byte has a cost.
     ///   - fill: Fills a buffer from an offset and returns the number of bytes it read.
-    convenience init(
+    package convenience init(
         size: Int, limit: Int = .max, windowSize: Int = 0,
         fill: @escaping (UnsafeMutableRawBufferPointer, Int) -> Result<Int, MediaTagsError>
     ) {
@@ -92,15 +94,22 @@ package final class ByteReader {
 
     /// Reads exactly `count` bytes, starting at `offset`.
     ///
+    /// - Parameters:
+    ///   - offset: The offset of the first byte.
+    ///   - count: The number of bytes.
+    ///   - isScan: If this is `true`, the read costs less, because the parser goes through the
+    ///     bytes once and does not keep them.
     /// - Returns: The bytes, or a failure if the range is not inside the file, the cost is over
     ///   the limit, or the file cannot be read.
     @usableFromInline
-    package func read(at offset: Int, count: Int) -> Result<Data, MediaTagsError> {
+    package func read(
+        at offset: Int, count: Int, isScan: Bool = false
+    ) -> Result<Data, MediaTagsError> {
         // The sum of the offset and the count can overflow, so compare without it
         guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
             return .failure(.damaged)
         }
-        let cost = max(count, Self.minimumCost)
+        let cost = max(isScan ? count / Self.scanDiscount : count, Self.minimumCost)
         guard cost <= budget.left else {
             return .failure(.readLimitExceeded)
         }

@@ -18,7 +18,7 @@ enum Ogg {
     /// Reads the tags of a file.
     static func tags(in file: ByteSection) -> Result<MusicTags, MediaTagsError> {
         firstPages(in: file)
-            .map(packets)
+            .flatMap(packets)
             .flatMap { packets in
                 .fromOptional(packets.count >= 2 ? (packets[0], packets[1]) : nil, error: .damaged)
             }
@@ -68,10 +68,10 @@ enum Ogg {
     }
 
     /// Joins the parts in the pages of one stream to packets.
-    private static func packets(of pages: [Page]) -> [ByteSection] {
+    private static func packets(of pages: [Page]) -> Result<[ByteSection], MediaTagsError> {
         pages.flatMap(\.parts)
             .split(after: \.isEnd)
-            .map { parts in ByteSection(joining: parts.map(\.content)) }
+            .traverse { parts in ByteSection.joined(parts.map(\.content)) }
     }
 
     /// Reads the pages of the first stream in a file, up to the end of its second packet.

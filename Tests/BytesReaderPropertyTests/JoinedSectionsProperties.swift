@@ -25,10 +25,11 @@ struct JoinedSectionsProperties {
 
             let limit = 100 * ByteReader.minimumCost
             let reader = ByteReader(Data(file), limit: limit)
-            let joined = ByteSection(
-                joining: try pieces.map {
+            let joined = try ByteSection.joined(
+                pieces.map {
                     try ByteSection(reader).section(at: $0.lowerBound, count: $0.count).get()
-                })
+                }
+            ).get()
             #expect(joined.size == whole.count)
 
             let reference = ByteSection(ByteReader(Data(whole)))

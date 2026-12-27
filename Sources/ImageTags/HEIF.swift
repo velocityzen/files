@@ -102,7 +102,7 @@ enum HEIF {
         }
         return extents.pieces
             .traverse { source.section(at: $0.offset, count: $0.length) }
-            .map(ByteSection.init(joining:))
+            .flatMap(ByteSection.joined)
     }
 
     /// Returns the EXIF block in an item.

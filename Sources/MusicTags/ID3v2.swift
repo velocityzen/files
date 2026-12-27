@@ -58,12 +58,12 @@ enum ID3v2 {
     /// Undoes the unsynchronization of a whole tag, if necessary. See `Data.synchronized`.
     ///
     /// Before version 2.4, the sizes of the frames do not include the added zeros. The zeros must
-    /// therefore be removed before the frames are read, and this loads the whole tag.
+    /// therefore be removed before the frames are read.
     private static func synchronized(_ content: ByteSection, _ header: ID3v2Header) -> Result<
         ByteSection, MediaTagsError
     > {
         header.isUnsynchronized && header.layout != .v24
-            ? content.loaded(\.synchronized)
+            ? content.synchronized()
             : .success(content)
     }
 
@@ -150,29 +150,5 @@ extension UInt32 {
         }
         return Int(
             self & 0x7F | self >> 1 & 0x3F80 | self >> 2 & 0x1F_C000 | self >> 3 & 0xFE0_0000)
-    }
-}
-
-extension Data {
-    /// The bytes without the zero after each byte with the value 255.
-    ///
-    /// Old players can mistake a byte of 255 in a tag for the start of audio. To prevent this, ID3
-    /// adds a zero after it and calls the result unsynchronized. This property removes the zeros.
-    var synchronized: Data {
-        withUnsafeBytes { bytes in
-            Data(
-                [UInt8](unsafeUninitializedCapacity: bytes.count) { buffer, count in
-                    let target = UnsafeMutableRawBufferPointer(buffer)
-                    var start = 0
-                    while start < bytes.count {
-                        let end = bytes.offset(of: 255, from: start).map { $0 + 1 } ?? bytes.count
-                        UnsafeMutableRawBufferPointer(rebasing: target[count...])
-                            .copyMemory(from: UnsafeRawBufferPointer(rebasing: bytes[start..<end]))
-                        count += end - start
-                        // If there is a byte after `end`, the byte before `end` is 255
-                        start = end < bytes.count && bytes[end] == 0 ? end + 1 : end
-                    }
-                })
-        }
     }
 }

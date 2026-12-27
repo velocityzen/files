@@ -76,4 +76,13 @@ struct ChunksTests {
             try pixels(chunkSize: 0, count: 10_000_000).chunk("eXIf", .png).get()
         }
     }
+
+    @Test("Pieces that are larger together than any file are damage")
+    func hugePieces() throws {
+        let file = ByteSection(ByteReader(size: .max / 2) { buffer, _ in .success(buffer.count) })
+        #expect(try ByteSection.joined([file, file]).get().size == .max - 1)
+        #expect(throws: MediaTagsError.damaged) {
+            try ByteSection.joined([file, file, file]).get()
+        }
+    }
 }

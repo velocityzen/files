@@ -142,11 +142,16 @@ struct ID3v2Frame {
 extension Data {
     /// The name at the start of a frame.
     ///
+    /// Some old programs write the names of version 2.2 in later versions, with a zero or a space
+    /// after the three letters. The value is then the short name.
+    ///
     /// The value is `nil` if a byte is not an uppercase letter or a digit, because then no frame
     /// starts here.
     fileprivate func frameName(_ layout: ID3v2Layout) -> String? {
         bytes(at: 0, count: layout.nameLength).flatMap { name in
-            name.allSatisfy { (0x30...0x39).contains($0) || (0x41...0x5A).contains($0) }
+            let isShort = layout != .v22 && (name.last == 0 || name.last == 0x20)
+            let name = isShort ? name.dropLast() : name
+            return name.allSatisfy { (0x30...0x39).contains($0) || (0x41...0x5A).contains($0) }
                 ? String(decoding: name, as: UTF8.self) : nil
         }
     }

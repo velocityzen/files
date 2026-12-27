@@ -22,6 +22,12 @@ package struct ChunkName: Hashable, Sendable {
         self.init(code: scalars.reduce(0) { $0 << 8 | $1.value })
     }
 
+    /// A Boolean value that indicates whether all bytes are visible ASCII characters or spaces, as
+    /// in the names of all RIFF chunks.
+    var isASCII: Bool {
+        withUnsafeBytes(of: code) { $0.allSatisfy { (0x20...0x7E).contains($0) } }
+    }
+
     /// The name as text. Each byte is one Latin-1 character, because some names start with `©`.
     package var text: String {
         withUnsafeBytes(of: code.bigEndian) { String(latin1: $0) }

@@ -137,6 +137,28 @@ struct ImageTagsProperties {
             try Fuzzing.read(samples, in: ImageTags.formats, empty: ImageTags(), tc)
         }
     }
+
+    /// A file can be very large without taking space on the disk, and it can name all its bytes
+    /// as a piece of the EXIF block again and again.
+    @Test func hugeItem() {
+        let size = 1 << 47
+        let entry = box("infe", [2, 0, 0, 0] + big(1, 2) + big(0, 2) + Array("Exif".utf8))
+        let pieces = [[UInt8]](repeating: big(0, 8) + big(size, 8), count: 65_535)
+        let locations =
+            [0, 0, 0, 0, 0x88, 0] + big(1, 2) + big(1, 2) + big(0, 2) + big(pieces.count, 2)
+        let metadata =
+            box("iinf", [0, 0, 0, 0] + big(1, 2) + entry)
+            + box("iloc", locations + pieces.flatMap(\.self))
+        let start =
+            box("ftyp", Array("heic".utf8) + [0, 0, 0, 0] + Array("mif1".utf8))
+            + box("meta", [0, 0, 0, 0] + metadata)
+        let reader = ByteReader(size: size, limit: ByteReader.defaultLimit) { buffer, offset in
+            buffer.initializeMemory(as: UInt8.self, repeating: 0)
+            buffer.copyBytes(from: start.dropFirst(offset).prefix(buffer.count))
+            return .success(buffer.count)
+        }
+        #expect(readTags(from: reader, in: ImageTags.formats) == .failure(.damaged))
+    }
 }
 
 #endif

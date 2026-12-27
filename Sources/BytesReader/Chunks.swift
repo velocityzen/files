@@ -21,7 +21,8 @@ package enum ChunkLayout: Sendable {
     /// The layout of WAV, AVI and WebP files.
     ///
     /// The name comes first, then the length. If the length is odd, one more byte follows the
-    /// content. If a recording was interrupted, the length of the last chunk can be too large.
+    /// content. If a recording was interrupted, the length of the last chunk can be too large, or
+    /// the length of the sound can be zero.
     case riff
     /// The layout of AIFF files. It is the same as ``riff``, but the length is big-endian.
     case iff
@@ -141,6 +142,13 @@ private struct ChunkExtent {
         var content = Int(length)
         if layout == .riff || layout == .iff {
             content = min(content, max(0, available - header))
+        }
+        // If no chunk follows a `data` chunk without a length, it contains the sound of a recording
+        // that was interrupted
+        if layout == .riff, length == 0, name == "data",
+            let next = bytes.name(at: header), !next.isASCII
+        {
+            content = available - header
         }
         if layout == .iso {
             switch length {

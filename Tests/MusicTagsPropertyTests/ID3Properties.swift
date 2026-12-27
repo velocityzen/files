@@ -37,6 +37,10 @@ struct ID3Properties {
             let slice = Data([UInt8](repeating: 255, count: skipped) + bytes).dropFirst(skipped)
             let expected = zip([0] + bytes, bytes).filter { $0 != 255 || $1 != 0 }.map(\.1)
             #expect(Array(slice.synchronized) == expected)
+            // Also if the bytes are not loaded at once
+            let partSize = try tc.draw(.int(in: 1...20), named: "part size")
+            let section = try ByteSection(ByteReader(slice)).synchronized(partSize: partSize).get()
+            #expect(section.readAll().map(Array.init) == .success(expected))
 
             try tc.event(expected.count < bytes.count ? "removed" : "nothing to remove")
             if bytes.last == 255 { try tc.event("255 at the end") }
@@ -62,6 +66,13 @@ struct ID3Properties {
 
     private static func tag(_ values: [Value], _ tc: TestCase) throws -> ID3Tag {
         let version = try tc.draw(.int(in: 2...4), named: "version")
+        // Old programs wrote the names of version 2.2 in later versions
+        let isShort = try tc.draw(.bool(probability: 0.2), named: "has short names")
+        let end = try tc.draw(.element(of: ["\0", " "]), named: "end of short names")
+        let isOld = version > 2 && isShort
+        let name = { (field: Value.Field) in
+            isOld ? name(field, version: 2) + end : name(field, version: version)
+        }
         let isPlain = try tc.draw(.bool(probability: 0.2), named: "has plain sizes")
         let hasPlainSizes = version == 4 && isPlain
         // Sizes in two ways are told apart by what follows a frame. A picture could look like
@@ -70,9 +81,10 @@ struct ID3Properties {
         let frames = try values.flatMap { value in
             let hasPicture = try tc.draw(.bool(probability: 0.3), named: "has a picture")
             let before = try hasPicture ? [tc.draw(picture, named: "picture")] : []
-            return before.map { ID3Tag.Frame(name: version == 2 ? "PIC" : "APIC", content: $0) } + [
+            let pictureName = isOld ? "PIC" + end : version == 2 ? "PIC" : "APIC"
+            return before.map { ID3Tag.Frame(name: pictureName, content: $0) } + [
                 ID3Tag.Frame(
-                    name: name(value.field, version: version),
+                    name: name(value.field),
                     content: try encoded(value.written, tc),
                     isGrouped: try tc.draw(.bool(probability: 0.2), named: "is grouped"),
                     hasLength: try tc.draw(.bool(probability: 0.2), named: "has length"))
@@ -108,7 +120,7 @@ struct ID3Properties {
         try property(
             reaching: [
                 "version 2", "version 3", "version 4", "plain sizes", "unsynchronized", "mp3",
-                "flac", "wav", "aiff",
+                "flac", "wav", "aiff", "short names",
             ]
         ) { tc in
             // A genre in digits is a number, which has examples of its own
@@ -129,7 +141,28 @@ struct ID3Properties {
             try tc.event("version \(tag.version)")
             if tag.isUnsynchronized { try tc.event("unsynchronized") }
             if tag.hasPlainSizes { try tc.event("plain sizes") }
+            let isShort = tag.frames.contains { $0.name.last == " " || $0.name.last == "\0" }
+            if isShort { try tc.event("short names") }
         }
+    }
+
+    /// An unsynchronized tag with a picture that is larger than the limit for all reads.
+    @Test func largeUnsynchronizedTag() {
+        let text = ID3Tag.Frame(name: "TIT2", content: [1, 0xFF, 0xFE, 0x61, 0])
+        let end = ID3Tag(version: 3, frames: [text], isUnsynchronized: true).bytes.dropFirst(10)
+        // Each byte with the value 255 has a zero after it
+        let count = ByteReader.defaultLimit
+        var picture = Data(repeating: 1, count: count + count / 1_024)
+        for offset in stride(from: 1_023, to: picture.count, by: 1_025) {
+            picture.replaceSubrange(offset..<offset + 2, with: [255, 0])
+        }
+        let header = Array("APIC".utf8) + big(count, 4) + [0, 0]
+        let size = header.count + picture.count + end.count
+        let start = Array("ID3".utf8) + [3, 0, 0x80] + ID3Tag.synchsafe(size)
+        let file = Data(start + header) + picture + Data(end + sound)
+        #expect(
+            readTags(from: ByteReader(file), in: MusicTags.formats)
+                == .success(MusicTags(title: "a")))
     }
 
     /// The tag at the end of an MP3 file counts only if the one at its start says nothing or is

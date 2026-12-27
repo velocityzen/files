@@ -18,7 +18,7 @@ struct RIFFInfoProperties {
     /// The list of a WAV file reads back, wherever it is and whatever other lists there are.
     @Test(.hegel(testCases: 500))
     func listReadsBack() throws {
-        try property(reaching: ["Latin-1", "UTF-8"]) { tc in
+        try property(reaching: ["Latin-1", "UTF-8", "sound without a length"]) { tc in
             let isLatin1 = try tc.draw(.bool(), named: "is Latin-1")
             let values = try tc.draw(Value.list, named: "values").filter { value in
                 let isWritable =
@@ -39,6 +39,17 @@ struct RIFFInfoProperties {
             let isLast = try tc.draw(.bool(), named: "is last")
             let file = ChunkFile.riff("WAVE", isLast ? chunks.reversed() : chunks)
             #expect(MusicTags.read(file) == .success(MusicTags(values)))
+
+            // A recording that was stopped, with silence or quiet sound after a length of zero.
+            // The sound costs nothing.
+            let sample = Gen<[UInt8]>.element(of: [[0, 0], [1, 0], [2, 0], [0xFF, 0xFF]])
+            let samples = try tc.draw(.array(of: sample, count: 1...4), named: "samples")
+            let sound = [[[UInt8]]](repeating: samples, count: 5_000).flatMap(\.self)
+            let stopped = ChunkFile.riff("WAVE", chunks.dropLast() + [("data", [])])
+            #expect(
+                MusicTags.read(stopped + sound.flatMap(\.self), limit: 10_000)
+                    == .success(MusicTags(values)))
+            try tc.event("sound without a length")
             try tc.event(isLatin1 ? "Latin-1" : "UTF-8")
         }
     }

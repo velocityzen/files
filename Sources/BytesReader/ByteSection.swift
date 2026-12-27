@@ -43,6 +43,15 @@ package struct ByteSection {
         read(at: offset, count: min(count, max(0, size - offset)))
     }
 
+    /// Reads up to `count` bytes that the parser goes through once and does not keep.
+    ///
+    /// This costs less than a normal read, so a parser can go through a large part of a file.
+    package func scan(at offset: Int, upTo count: Int) -> Result<Data, MediaTagsError> {
+        section(from: offset).flatMap { rest in
+            reader.read(at: start + offset, count: min(count, rest.size), isScan: true)
+        }
+    }
+
     /// Decodes a value from up to `count` bytes, starting at `offset`.
     ///
     /// This is faster than a read if the value does not keep the bytes. The span has fewer bytes
@@ -67,10 +76,8 @@ package struct ByteSection {
     /// Use this for a small part with many values. The reads of the new section count against the
     /// limit of the file, so a file cannot make its parser go through the same part again and
     /// again.
-    ///
-    /// - Parameter change: Changes the bytes after they are read. The default keeps them.
-    package func loaded(_ change: (Data) -> Data = { $0 }) -> Result<ByteSection, MediaTagsError> {
-        readAll().map { ByteSection(reader.reader(of: change($0))) }
+    package func loaded() -> Result<ByteSection, MediaTagsError> {
+        readAll().map { ByteSection(reader.reader(of: $0)) }
     }
 
     /// Reads one unsigned integer.
