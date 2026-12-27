@@ -62,6 +62,17 @@ package struct ByteSection {
         read(at: 0, count: size)
     }
 
+    /// Reads the whole section into memory, and returns it as a section of its own.
+    ///
+    /// Use this for a small part with many values. The reads of the new section count against the
+    /// limit of the file, so a file cannot make its parser go through the same part again and
+    /// again.
+    ///
+    /// - Parameter change: Changes the bytes after they are read. The default keeps them.
+    package func loaded(_ change: (Data) -> Data = { $0 }) -> Result<ByteSection, MediaTagsError> {
+        readAll().map { ByteSection(reader.reader(of: change($0))) }
+    }
+
     /// Reads one unsigned integer.
     ///
     /// To read several integers that are side by side, read their bytes once and use

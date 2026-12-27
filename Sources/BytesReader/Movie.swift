@@ -133,8 +133,8 @@ package enum Movie {
     ///
     /// - Returns: The long names, by the four bytes that a value has in place of a short name.
     private static func keys(in box: ByteSection) -> Result<[ChunkName: String], MediaTagsError> {
-        box.readAll()
-            .flatMap { bytes in ByteSection(ByteReader(bytes)).chunks(.iso, from: 8) }
+        box.loaded()
+            .flatMap { box in box.chunks(.iso, from: 8) }
             .flatMap { keys in keys.traverse { $0.content.readAll() } }
             .map { names in
                 names.enumerated().reduce(into: [:]) { keys, name in

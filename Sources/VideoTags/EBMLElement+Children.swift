@@ -8,7 +8,7 @@ extension EBMLElement {
     /// This loads the whole content into memory. Use it only for elements that describe the file,
     /// because those are small.
     func children() -> Result<[EBMLElement], MediaTagsError> {
-        content.readAll().flatMap { ByteSection(ByteReader($0)).elements() }
+        content.loaded().flatMap { $0.elements() }
     }
 }
 

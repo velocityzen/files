@@ -28,6 +28,8 @@ struct MatroskaFile: Sendable {
     var isSecondListMoved = false
     /// Positions in the first list that nobody updated, for the identifiers of the elements
     var oldPositions: [Int: Int] = [:]
+    /// How often the first list names each element
+    var entryCount = 1
     var video: [UInt8] = [1, 2, 3]
 
     static let any: Gen<MatroskaFile> = Gen { tc in
@@ -41,6 +43,7 @@ struct MatroskaFile: Sendable {
         }
         file.hasFilling = try tc.draw(.bool(), named: "has filling")
         file.video = try tc.draw(.bytes(count: 0...50), named: "video")
+        file.entryCount = try tc.draw(.int(in: 1...3), named: "entry count")
         return file
     }
 
@@ -73,7 +76,10 @@ struct MatroskaFile: Sendable {
 
         // Every position has six bytes, so a list is as long as its count of places says
         let hasSecond = tagsPlace == .inSecondList
-        let places = [information.0, 0x1654_AE6B, hasSecond ? 0x114D_9B74 : tags.0]
+        let places = Array(
+            repeating: [information.0, 0x1654_AE6B, hasSecond ? 0x114D_9B74 : tags.0],
+            count: entryCount
+        ).flatMap(\.self)
         let first = Self.list(places.map { ($0, 0) }).count
         var positions: [Int: Int] = [:]
         var body: [UInt8] = []

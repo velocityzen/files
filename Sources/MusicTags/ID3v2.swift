@@ -63,7 +63,7 @@ enum ID3v2 {
         ByteSection, MediaTagsError
     > {
         header.isUnsynchronized && header.layout != .v24
-            ? content.readAll().map { ByteSection(ByteReader($0.synchronized)) }
+            ? content.loaded(\.synchronized)
             : .success(content)
     }
 

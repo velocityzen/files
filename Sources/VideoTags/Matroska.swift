@@ -78,7 +78,7 @@ enum Matroska {
     }
 
     /// An entry in a seek list, which says where one element is.
-    private struct Place {
+    fileprivate struct Place: Hashable {
         let identifier: UInt32
         /// The offset of the element, from the start of the segment.
         let position: Int
@@ -90,6 +90,8 @@ enum Matroska {
     /// the file. The first list has an entry for the second. If the file was cut and the second
     /// list is missing, the places in the first list are still used.
     ///
+    /// A list can name the same place many times. The result has each place once.
+    ///
     /// - Parameters:
     ///   - elements: The elements before the first cluster.
     ///   - segment: The segment.
@@ -98,13 +100,13 @@ enum Matroska {
     ) -> Result<[Place], MediaTagsError> {
         elements.filter { $0.identifier == Identifier.seekHead }
             .traverse(places)
-            .map { $0.flatMap(\.self) }
+            .map { $0.flatMap(\.self).unique }
             .bind { places in
                 places.filter { $0.identifier == Identifier.seekHead }
                     .traverse { element(at: $0, in: segment) }
                     .flatMap { lists in lists.compact().traverse(Self.places) }
             }
-            .map { places, more in places + more.flatMap(\.self) }
+            .map { places, more in (places + more.flatMap(\.self)).unique }
     }
 
     /// Reads the places in one seek list.
@@ -173,5 +175,13 @@ enum Matroska {
             return CaptureDate(
                 secondsSince1970: Int(seconds) + (rest < 0 ? -1 : 0) + from1970To2001)
         }
+    }
+}
+
+extension [Matroska.Place] {
+    /// The places in the same order, without those that are there twice.
+    fileprivate var unique: [Matroska.Place] {
+        var seen: Set<Matroska.Place> = []
+        return filter { seen.insert($0).inserted }
     }
 }

@@ -184,6 +184,35 @@ struct MatroskaProperties {
         }
     }
 
+    /// An element costs the same, however often a list names it. Its parts in memory count
+    /// against the limit of the file.
+    @Test(.hegel(testCases: 30))
+    func repeatedEntries() throws {
+        try property(reaching: ["afterVideo", "inSecondList"]) { tc in
+            var file = MatroskaFile()
+            let places: [MatroskaFile.Place] = [.afterVideo, .inSecondList]
+            file.tagsPlace = try tc.draw(.element(of: places), named: "tags place")
+            file.isInformationAfterVideo = true
+            let count = try tc.draw(.int(in: 1_000...10_000), named: "count of empty elements")
+            let empty = [[UInt8]](repeating: [0xEC, 0x80], count: count).flatMap(\.self)
+            let read = { (entryCount: Int, limit: Int) in
+                file.entryCount = entryCount
+                return VideoTags.read(
+                    file.bytes(information: Self.title, tags: Self.show + empty), limit: limit)
+            }
+
+            // An entry has seven reads of less than 64 bytes, and the lists are read whole
+            let entryCount = try tc.draw(.int(in: 1...300), named: "entry count")
+            let least = ByteReader.minimumCost
+            let once = least * (count + 100) + 2 * empty.count
+            let entries = entryCount * 3 * (7 * least + 100)
+            let expected = VideoTags(title: "a", show: "b")
+            #expect(read(entryCount, once + entries) == .success(expected))
+            #expect(read(entryCount, least * count) == .failure(.readLimitExceeded))
+            try tc.event("\(file.tagsPlace)")
+        }
+    }
+
     /// The clusters cost nothing, whatever their size.
     @Test(.hegel(testCases: 20))
     func videoIsNotRead() throws {

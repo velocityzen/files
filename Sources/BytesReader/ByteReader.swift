@@ -25,8 +25,9 @@ package final class ByteReader {
 
     /// The size of the file, in bytes.
     package let size: Int
-    /// The cost that is left for later reads, in bytes.
-    private var budget: Int
+    /// The cost that is left for later reads. Readers of parts in memory share it with the reader
+    /// of their file.
+    private let budget: ReadBudget
     /// The parts of the source that later reads can take without a call to `fill`.
     ///
     /// Parsers go back to the same few headers again and again, and those can be far from each
@@ -57,20 +58,36 @@ package final class ByteReader {
     ///   - windowSize: The number of bytes to read ahead. The default is zero, for a source
     ///     where each byte has a cost.
     ///   - fill: Fills a buffer from an offset and returns the number of bytes it read.
-    init(
+    convenience init(
         size: Int, limit: Int = .max, windowSize: Int = 0,
         fill: @escaping (UnsafeMutableRawBufferPointer, Int) -> Result<Int, MediaTagsError>
     ) {
+        self.init(size: size, budget: ReadBudget(limit), windowSize: windowSize, fill: fill)
+    }
+
+    private init(
+        size: Int, budget: ReadBudget, windowSize: Int,
+        fill: @escaping (UnsafeMutableRawBufferPointer, Int) -> Result<Int, MediaTagsError>
+    ) {
         self.size = size
-        self.budget = limit
+        self.budget = budget
         self.windowSize = windowSize
         self.fill = fill
     }
 
     /// Creates a reader over bytes in memory.
     package convenience init(_ data: Data, limit: Int = defaultLimit) {
-        self.init(size: data.count, limit: limit) { _, _ in .success(0) }
+        self.init(data, budget: ReadBudget(limit))
+    }
+
+    private convenience init(_ data: Data, budget: ReadBudget) {
+        self.init(size: data.count, budget: budget, windowSize: 0) { _, _ in .success(0) }
         windows[0] = Window(data)
+    }
+
+    /// Creates a reader over bytes that this reader gave. Its reads count against the same limit.
+    func reader(of data: Data) -> ByteReader {
+        ByteReader(data, budget: budget)
     }
 
     /// Reads exactly `count` bytes, starting at `offset`.
@@ -84,10 +101,10 @@ package final class ByteReader {
             return .failure(.damaged)
         }
         let cost = max(count, Self.minimumCost)
-        guard cost <= budget else {
+        guard cost <= budget.left else {
             return .failure(.readLimitExceeded)
         }
-        budget -= cost
+        budget.left -= cost
 
         let isNear = (-windowSize...windowSize).contains(offset - lastEnd)
         lastEnd = offset + count
@@ -127,6 +144,15 @@ package final class ByteReader {
             }
         }
         return nil
+    }
+}
+
+/// The cost that is left for all later reads of one file, in bytes.
+private final class ReadBudget {
+    var left: Int
+
+    init(_ limit: Int) {
+        self.left = limit
     }
 }
 
