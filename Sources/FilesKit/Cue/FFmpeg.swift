@@ -43,6 +43,9 @@ private func locateFFmpeg(for source: String) -> Result<String, CueCutError> {
 }
 
 /// Runs FFmpeg and returns the path of the FLAC file that it wrote.
+///
+/// FFmpeg can continue after an error and leave out a part of the audio. A message is therefore a
+/// failure, also if the program ends without an error.
 private func runFFmpeg(_ ffmpeg: String, decoding source: String, into directory: String)
     -> Result<String, CueCutError>
 {
@@ -53,8 +56,12 @@ private func runFFmpeg(_ ffmpeg: String, decoding source: String, into directory
         .mapError { CueCutError.ffmpegFailed(path: source, reason: $0.localizedDescription) }
         .map { waitForExit(process, errors: errors) }
         .flatMap { message in
-            process.terminationStatus == 0
-                ? .success(output) : .failure(.ffmpegFailed(path: source, reason: message))
+            guard process.terminationStatus == 0, message.isEmpty else {
+                let status = "it ended with the status \(process.terminationStatus)"
+                return .failure(
+                    .ffmpegFailed(path: source, reason: message.isEmpty ? status : message))
+            }
+            return .success(output)
         }
 }
 
@@ -64,9 +71,12 @@ private func ffmpegProcess(_ ffmpeg: String, input: String, output: String, erro
 {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: ffmpeg)
-    // Without the prefix "file:", FFmpeg reads a name such as "pipe:x" as a protocol
+    // Without `-err_detect`, FFmpeg accepts audio with a wrong checksum and prints nothing. With
+    // `-xerror`, it stops at the first error.
+    //
+    // Without the prefix "file:", it reads a name such as "pipe:x" as a protocol
     process.arguments = [
-        "-nostdin", "-loglevel", "error",
+        "-nostdin", "-loglevel", "error", "-xerror", "-err_detect", "crccheck+explode",
         "-i", "file:\(URL(fileURLWithPath: input).path(percentEncoded: false))",
         "-map", "0:a:0", "-c:a", "flac", "-compression_level", "0", "file:\(output)",
     ]

@@ -8,7 +8,7 @@ import Testing
 @Suite("Cue cutting")
 struct CueCutterTests {
     /// Track starts chosen so cuts land mid-packet in FLAC
-    private static let cue = """
+    static let cue = """
         PERFORMER "The Band"
         TITLE "Album"
         REM DATE 2001
@@ -236,7 +236,7 @@ struct CueCutterTests {
 
     // MARK: - Helpers
 
-    private func makeAlbum(source fixture: AudioFixture, cue: String = Self.cue) throws -> (
+    func makeAlbum(source fixture: AudioFixture, cue: String = Self.cue) throws -> (
         tracks: [CueTrack], source: String, cuePath: String, output: String, directory: URL
     ) {
         let directory = try TestHelpers.createTestDirectory(files: ["album.cue": cue])
@@ -252,7 +252,7 @@ struct CueCutterTests {
         )
     }
 
-    private func collect(_ stream: AsyncStream<CueTrackResult>) async -> [CueTrackResult] {
+    func collect(_ stream: AsyncStream<CueTrackResult>) async -> [CueTrackResult] {
         await stream.reduce(into: []) { $0.append($1) }
     }
 
@@ -274,7 +274,7 @@ struct CueCutterTests {
         ]
     }
 
-    private func runFFmpeg(_ arguments: [String]) throws {
+    func runFFmpeg(_ arguments: [String]) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: try #require(findFFmpeg()))
         process.arguments = ["-nostdin", "-loglevel", "error", "-y"] + arguments

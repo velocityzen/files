@@ -40,6 +40,39 @@ private func open(_ readable: String, reportingAs path: String) -> Result<
         .flatMap { clientFormat(for: $0.fileFormat, path: path) }
         .bind { format in openAudioFile(at: readable, commonFormat: format) }
         .map { format, file in OpenSource(path: path, file: file, clientFormat: format) }
+        .flatMap(checkedForGaps)
+}
+
+/// Makes sure that no audio is missing in a source.
+///
+/// Core Audio does not report each problem. If a packet of a FLAC file is damaged, it can skip the
+/// packet and move all later audio forward. The last sample frame is then missing, so this reads it.
+/// The same read finds an AIFF file that is too short. A WAV file needs a check of its own.
+private func checkedForGaps(_ source: OpenSource) -> Result<OpenSource, CueCutError> {
+    hasAllWAVAudio(source.file.url.path(percentEncoded: false))
+        .mapError(CueCutError.fileSystem)
+        .flatMap { hasAll in hasAll ? .success(()) : .failure(.damagedAudio(source.path)) }
+        .flatMap { _ in readFirstAndLastFrame(of: source) }
+        .as(source)
+}
+
+/// Reads the first and the last sample frame of a source. A source without any frames has nothing
+/// to read.
+///
+/// The first read must come before the first change of the position. If the header is damaged, both
+/// can fail, but only the read reports an error that Swift can catch.
+private func readFirstAndLastFrame(of source: OpenSource) -> Result<Void, CueCutError> {
+    guard source.file.length > 0 else {
+        return .success(())
+    }
+    return makePCMBuffer(for: source.file.processingFormat, capacity: 1, path: source.path)
+        .flatMap { buffer in
+            readFrames(1, from: source, into: buffer).flatMap { _ in
+                source.file.framePosition = source.file.length - 1
+                return readFrames(1, from: source, into: buffer)
+            }
+        }
+        .asUnit()
 }
 
 /// Returns the format that keeps the samples of an audio file as they are.
