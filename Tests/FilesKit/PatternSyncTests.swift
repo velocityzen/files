@@ -51,6 +51,7 @@ struct Sides {
     ) async -> [OperationResult] {
         let stream = await directorySync(
             left: leftPath, right: rightPath, mode: .oneWay, deletions: deletions,
+            allowEmptySource: true,
             showMoreRight: showMoreRight, dryRun: dryRun, ignore: Ignore(patterns: ignore),
             matchPrecision: matchPrecision, patterns: patterns)
         return await Self.collect(stream)

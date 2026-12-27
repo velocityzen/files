@@ -1233,6 +1233,13 @@ struct Scan {
 }
 
 extension DirectoryDifference {
+    /// A Boolean value that indicates whether the left directory has files. Ignored files do not
+    /// count.
+    var hasLeftFiles: Bool {
+        !(onlyInLeft.isEmpty && common.isEmpty && modified.isEmpty && newPaths.isEmpty
+            && unreadableFiles.isEmpty)
+    }
+
     /// The right files that match a left file, also if one of the two cannot be read.
     var rightFiles: [String] {
         common.union(modified).union(unreadableFiles).map(rightPath(for:))

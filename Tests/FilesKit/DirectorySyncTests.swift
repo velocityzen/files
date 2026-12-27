@@ -112,7 +112,7 @@ struct DirectorySyncTests {
             left: leftDir.path(percentEncoded: false),
             right: rightDir.path(percentEncoded: false),
             mode: .oneWay,
-            deletions: true
+            deletions: true, allowEmptySource: true
         )
         var results: [OperationResult] = []
         for await opResult in stream {
@@ -1322,6 +1322,7 @@ struct DirectorySyncProperties {
                 left: setup.left.path(percentEncoded: false),
                 right: setup.right.path(percentEncoded: false),
                 mode: mode.syncMode, recursive: recursive, deletions: mode.deletions,
+                allowEmptySource: true,
                 showMoreRight: showMoreRight, dryRun: dryRun, ignore: ignore,
                 matchPrecision: matchPrecision, sizeTolerance: sizeTolerance,
                 concurrentReads: concurrentReads))
@@ -2083,7 +2084,8 @@ struct DirectorySyncProperties {
                 let stream = await directorySync(
                     left: setup.left.path(percentEncoded: false),
                     right: setup.right.path(percentEncoded: false),
-                    mode: mode.syncMode, deletions: mode.deletions, ignore: Ignore(patterns: []))
+                    mode: mode.syncMode, deletions: mode.deletions, allowEmptySource: true,
+                    ignore: Ignore(patterns: []))
                 if stopAfter == 0 {
                     if cancel { withUnsafeCurrentTask { $0?.cancel() } } else { return seen }
                 }
@@ -2423,7 +2425,8 @@ struct DirectorySyncProperties {
                 await directorySync(
                     left: sourceInside ? innerPath : outerPath,
                     right: sourceInside ? outerPath : innerPath,
-                    mode: mode.syncMode, deletions: mode.deletions, ignore: Ignore(patterns: [])))
+                    mode: mode.syncMode, deletions: mode.deletions, allowEmptySource: true,
+                    ignore: Ignore(patterns: [])))
 
             let refusal = results.compactMap { result -> (String, String)? in
                 if case .failure(let failure) = result,

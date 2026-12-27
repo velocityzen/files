@@ -57,6 +57,13 @@ extension Files {
         var deletions: Bool?
 
         @Flag(
+            name: .long,
+            help:
+                "Let --deletions delete all files in destination if the source has no files. Without this, the sync stops, because an empty source is often a drive that is not connected"
+        )
+        var allowEmptySource: Bool = false
+
+        @Flag(
             name: .long, inversion: .prefixedNo,
             help:
                 "Scan leaf directories on the right side for additional diff information (one-way sync without deletions only)"
@@ -182,6 +189,7 @@ extension Files {
                 mode: syncMode,
                 recursive: recursive,
                 deletions: deletions,
+                allowEmptySource: allowEmptySource,
                 showMoreRight: showMoreRight,
                 dryRun: dryRun,
                 ignore: ignore,
@@ -218,6 +226,10 @@ extension Files {
             )
 
             status.finished(results, dryRun: dryRun)
+            if case .emptySource = results.failedOperations.first?.error as? DirectorySyncError {
+                OutputFormatter.printDiagnostic(
+                    "If the source must be empty, use --allow-empty-source")
+            }
             if results.failed > 0 {
                 throw ExitCode(1)
             }

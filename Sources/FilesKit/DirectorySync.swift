@@ -166,6 +166,11 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
     case keptWithoutCopy(of: String)
     /// The first directory is inside the second one, so the sync cannot keep their files apart.
     case nestedDirectories(String, String)
+    /// The left directory has no files, so a sync with deletions deletes all right files.
+    ///
+    /// The folder of a drive that is not connected is often empty. The number is the number of the
+    /// right files.
+    case emptySource(String, deletions: Int)
     /// The sync has two directions, but also patterns.
     ///
     /// A pattern makes a path from the tags of a file. The opposite direction is not possible.
@@ -177,6 +182,9 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
             case .nestedDirectories(let inner, let outer): "\(inner) is inside \(outer)"
             case .patternsInTwoWaySync:
                 "Patterns name files in one direction only, so two-way sync can't use them"
+            case .emptySource(let path, let deletions):
+                "\(path) has no files, and a mirror of it deletes \(deletions) file(s)."
+                    + " Nothing was deleted"
             case .invalidDirectory(let path): "Invalid directory: \(path)"
             case .accessDenied(let message): "Access denied: \(message)"
             case .keptWithoutCopy(let path): "Kept, because the copy of \(path) failed"
@@ -239,6 +247,9 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
 ///   - deletions: Pass `true` to delete all files that exist only on the right side, and the
 ///     folders that are then empty. A right file whose name is only similar to the name of a left
 ///     file is also deleted, and the left file is copied. This has no effect in a two-way sync.
+///   - allowEmptySource: Pass `true` to delete all right files if the left directory has no files.
+///     The default is `false`: the sync then changes nothing and reports
+///     ``DirectorySyncError/emptySource(_:deletions:)``.
 ///   - showMoreRight: Pass `true` to also report files that exist only on the right side, without a
 ///     change to them. This includes only files in folders that have files but no subfolders on the
 ///     left side. It applies only to a one-way sync without deletions.
@@ -263,6 +274,7 @@ public func directorySync(
     mode: SyncMode,
     recursive: Bool = true,
     deletions: Bool = false,
+    allowEmptySource: Bool = false,
     showMoreRight: Bool = false,
     dryRun: Bool = false,
     ignore: Ignore? = nil,
@@ -339,6 +351,16 @@ public func directorySync(
                 on: operation,
                 with: error
             )
+    }
+
+    if case .oneWay = mode, deletions, !allowEmptySource, !diff.hasLeftFiles,
+        !diff.onlyInRight.isEmpty
+    {
+        let error = DirectorySyncError.emptySource(leftPath, deletions: diff.onlyInRight.count)
+        return .fastFail(
+            on: FileOperation.compareOperation(
+                leftPath: leftPath, rightPath: rightPath, error: error.localizedDescription),
+            with: error)
     }
 
     // Operations have absolute paths. Resolve the two directories only once.

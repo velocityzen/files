@@ -182,6 +182,8 @@ Delete (1)
 
 A mirror also removes the folders that these deletions leave empty. Files does not copy empty folders.
 
+If the source has no files, a mirror stops and deletes nothing, because the folder of a drive that is not connected is often empty. If the source is really empty, add `--allow-empty-source`. You cannot put this option in a `.files`.
+
 ### Sync in both directions
 
 ```bash
@@ -645,6 +647,7 @@ You can put each option with a setting in a `.files`. For the options that are o
 | `--format` | `format` | All | `text` (default), `json` or `summary` |
 | `--recursive` | `recursive` | `compare`, `sync` | Includes subfolders. This is on by default |
 | `--deletions` | `deletions` | `sync` | Deletes files that are only in the destination |
+| `--allow-empty-source` | | `sync` | Lets `--deletions` delete all files if the source has no files |
 | `--two-way` | `twoWay` | `sync` | Syncs in both directions |
 | `--conflict-resolution` | `conflictResolution` | `sync` | `newest` (default), `source`, `destination` or `skip` |
 | `--show-more-right` | `showMoreRight` | `cp`, `sync` | Also lists files that are only in the destination, in folders that have files but no subfolders in the source |
