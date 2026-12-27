@@ -6,8 +6,8 @@ import Foundation
 /// Many media formats are a sequence of such parts. MP4 calls them boxes, QuickTime calls them
 /// atoms, and RIFF and PNG call them chunks.
 package struct Chunk {
-    /// The four characters that name the chunk, such as `moov`.
-    package let name: String
+    /// The name of the chunk, such as `moov`.
+    package let name: ChunkName
     /// The bytes of the chunk, without its header.
     package let content: ByteSection
 }
@@ -29,6 +29,9 @@ package enum ChunkLayout: Sendable {
     ///
     /// The length comes first, then the name. A checksum of four bytes follows the content.
     case png
+
+    /// The number of bytes in the shortest header of a chunk.
+    fileprivate static let headerLength = 8
 }
 
 extension ByteSection {
@@ -48,7 +51,8 @@ extension ByteSection {
         unfold(from: offset, until: isLast) { offset in
             // A rest that is too short for a header is padding, or the zeros that end a
             // QuickTime list
-            size - offset >= 8 ? chunk(layout, at: offset).map(Optional.some) : .success(nil)
+            size - offset >= ChunkLayout.headerLength
+                ? chunk(layout, at: offset).map(Optional.some) : .success(nil)
         }
     }
 
@@ -59,11 +63,20 @@ extension ByteSection {
     ///   - layout: The way in which the format writes the header of a chunk.
     ///   - offset: The offset of the first chunk to look at.
     /// - Returns: The content of the chunk, or `nil` if no chunk has the name.
-    package func chunk(_ name: String, _ layout: ChunkLayout, from offset: Int = 0) -> Result<
+    package func chunk(_ name: ChunkName, _ layout: ChunkLayout, from offset: Int = 0) -> Result<
         ByteSection?, MediaTagsError
     > {
-        chunks(layout, from: offset) { $0.name == name }
-            .map { $0.last { $0.name == name }?.content }
+        // This does not use `chunks`, because it does not need an array of the chunks before
+        var offset = offset
+        while size - offset >= ChunkLayout.headerLength {
+            switch chunk(layout, at: offset) {
+                case .failure(let error): return .failure(error)
+                case .success(let (chunk, _)) where chunk.name == name:
+                    return .success(chunk.content)
+                case .success(let (_, next)): offset = next
+            }
+        }
+        return .success(nil)
     }
 
     /// Returns the part of a RIFF or IFF file that contains its chunks.
@@ -81,8 +94,7 @@ extension ByteSection {
     private func chunk(_ layout: ChunkLayout, at offset: Int) -> Result<
         (value: Chunk, next: Int), MediaTagsError
     > {
-        read(at: offset, upTo: 16)
-            .map { header in ChunkExtent(header, layout, available: size - offset) }
+        decode(at: offset, upTo: 16) { ChunkExtent($0, layout, available: size - offset) }
             .flatMap { .fromOptional($0, error: .damaged) }
             .bind { extent in section(at: offset + extent.header, count: extent.content) }
             .map { extent, content in
@@ -95,7 +107,7 @@ extension ByteSection {
 
 /// The name of a chunk and the sizes of its parts, in bytes.
 private struct ChunkExtent {
-    let name: String
+    let name: ChunkName
     /// The size of the header.
     let header: Int
     /// The size of the content.
@@ -107,7 +119,7 @@ private struct ChunkExtent {
     ///
     /// The result is `nil` if the length is not valid, or if it is more than the number of bytes
     /// that are `available`.
-    init?(_ bytes: Data, _ layout: ChunkLayout, available: Int) {
+    init?(_ bytes: RawSpan, _ layout: ChunkLayout, available: Int) {
         let isLengthFirst =
             switch layout {
                 case .iso, .png: true
@@ -161,11 +173,18 @@ private struct ChunkExtent {
     }
 }
 
+extension RawSpan {
+    /// Returns the name at `offset`, or `nil` if there are fewer than four bytes.
+    @inlinable
+    package func name(at offset: Int) -> ChunkName? {
+        integer(UInt32.self, at: offset, .big).map(ChunkName.init(code:))
+    }
+}
+
 extension Data {
-    /// Returns the four characters at `offset`, or `nil` if there are fewer than four bytes.
-    ///
-    /// Each byte is one Latin-1 character, because some names start with `©`.
-    package func name(at offset: Int) -> String? {
-        bytes(at: offset, count: 4).map(String.init(latin1:))
+    /// Returns the name at `offset`, or `nil` if there are fewer than four bytes.
+    @inlinable
+    package func name(at offset: Int) -> ChunkName? {
+        integer(UInt32.self, at: offset, .big).map(ChunkName.init(code:))
     }
 }

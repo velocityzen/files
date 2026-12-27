@@ -20,7 +20,7 @@ struct ByteReaderProperties {
     /// large size takes few choices.
     static let contents: Gen<[UInt8]> = Hegel.zip(
         Gen.oneOf(
-            .int(in: 0...40), .element(of: [511, 512, 513, 1_024, 4_096, 4_097, 20_000]),
+            .int(in: 0...40), .element(of: [511, 512, 513, 1_024, 4_096, 4_097, 20_000, 60_000]),
             .int(in: 0...5_000)),
         Gen.bytes(count: 1...9)
     )
@@ -41,7 +41,7 @@ struct ByteReaderProperties {
             .int(in: 0...(size + 10)), .int())
         return .array(
             of: .oneOf(inside, Hegel.zip(anything, anything).map { Read(offset: $0, count: $1) }),
-            count: 0...12)
+            count: 0...30)
     }
 
     /// Too little for one read, enough for a few, and enough for all

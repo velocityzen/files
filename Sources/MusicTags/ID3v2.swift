@@ -162,12 +162,15 @@ extension Data {
         withUnsafeBytes { bytes in
             Data(
                 [UInt8](unsafeUninitializedCapacity: bytes.count) { buffer, count in
-                    var previous: UInt8 = 0
-                    for byte in bytes {
-                        // If the count stays the same, the next byte replaces this one
-                        buffer[count] = byte
-                        count += previous == 255 && byte == 0 ? 0 : 1
-                        previous = byte
+                    let target = UnsafeMutableRawBufferPointer(buffer)
+                    var start = 0
+                    while start < bytes.count {
+                        let end = bytes.offset(of: 255, from: start).map { $0 + 1 } ?? bytes.count
+                        UnsafeMutableRawBufferPointer(rebasing: target[count...])
+                            .copyMemory(from: UnsafeRawBufferPointer(rebasing: bytes[start..<end]))
+                        count += end - start
+                        // If there is a byte after `end`, the byte before `end` is 255
+                        start = end < bytes.count && bytes[end] == 0 ? end + 1 : end
                     }
                 })
         }

@@ -17,6 +17,7 @@ extension ByteReader {
     ///   - path: The path of the file.
     ///   - limit: The total cost of the reads that the reader permits, in bytes.
     /// - Returns: A bracket that gives a reader of the open file to its body.
+    @usableFromInline
     package static func file(
         at path: String, limit: Int = defaultLimit
     ) -> Bracket<ByteReader, MediaTagsError> {

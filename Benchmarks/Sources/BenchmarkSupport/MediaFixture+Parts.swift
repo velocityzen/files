@@ -144,4 +144,25 @@ extension MediaFixture {
             ? Data([0x80 | UInt8(content.count)]) : [1, 0, 0, 0] + big(content.count)
         return identifier + length + content
     }
+
+    /// Makes an MP4 file with its index at the end, after 1 MB of pictures.
+    ///
+    /// Cameras and most programs write files of this form. The index starts with `count` tracks of
+    /// 100 KB, and the tags are after them. So each step of the reader is large.
+    public static func mp4(indexedTracks count: Int) throws -> Data {
+        let sample = try Data(contentsOf: URL(filePath: sample("tagged/video/MP4.mp4")))
+        let box = { (name: String, content: Data) in
+            big(content.count + 8) + Data(name.utf8) + content
+        }
+        guard let name = sample.range(of: Data("moov".utf8)) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let size = sample[name.lowerBound - 4..<name.lowerBound].reduce(0) { $0 << 8 | Int($1) }
+        let index = sample[name.upperBound..<name.lowerBound - 4 + size]
+        let track = box("trak", Data(count: 100_000))
+        let tracks = (0..<count).reduce(into: Data()) { tracks, _ in tracks += track }
+        let type = sample.prefix(4).reduce(0) { $0 << 8 | Int($1) }
+        return sample.prefix(type) + box("mdat", Data(count: 1_000_000))
+            + box("moov", tracks + index)
+    }
 }

@@ -81,7 +81,7 @@ extension TagFormat<MusicTags> {
     /// The name of the chunk is uppercase in AIFF files and lowercase in WAV files, but some
     /// programs do not follow this rule.
     private static func id3Tags(in chunks: [Chunk]) -> Result<MusicTags, MediaTagsError> {
-        chunks.first { $0.name.uppercased() == "ID3 " }
+        chunks.first { $0.name.text.uppercased() == "ID3 " }
             .map { ID3v2.read($0.content).map(\.tags) } ?? .success(MusicTags())
     }
 

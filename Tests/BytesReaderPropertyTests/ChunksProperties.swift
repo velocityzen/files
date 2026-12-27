@@ -72,13 +72,13 @@ struct ChunksProperties {
             let file = ByteSection(ByteReader(Data(bytes)))
 
             let chunks = try file.chunks(layout, from: start).get()
-            #expect(chunks.map(\.name) == parts.map(\.name))
+            #expect(chunks.map(\.name.text) == parts.map(\.name))
             let contents =
                 parts.dropLast().map(\.content) + (parts.isEmpty ? [] : [last.dropLast(cut)])
             #expect(try chunks.map { try Array($0.content.readAll().get()) } == contents)
 
             let wanted = try tc.draw(.element(of: ["moov", "©nam", "none"]), named: "wanted")
-            let found = try file.chunk(wanted, layout, from: start).get()
+            let found = try file.chunk(#require(ChunkName(wanted)), layout, from: start).get()
             #expect(
                 try found.map { try Array($0.readAll().get()) }
                     == zip(parts, contents).first { $0.0.name == wanted }?.1)

@@ -21,6 +21,10 @@ package func unfold<State, Value, Failure: Error>(
             case .failure(let error): return .failure(error)
             case .success(nil): return .success(values)
             case .success(let (value, following)?):
+                if values.isEmpty {
+                    // Most lists have a few values, and this saves the first steps of growth
+                    values.reserveCapacity(8)
+                }
                 values.append(value)
                 guard !isLast(value) else {
                     return .success(values)

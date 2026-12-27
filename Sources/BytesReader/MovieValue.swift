@@ -44,7 +44,7 @@ package struct MovieValue: Sendable, Equatable {
         entry.content.readAll().map { bytes in
             bytes.integer(UInt16.self, at: 0, .big).map { length in
                 MovieValue(
-                    name: entry.name, kind: .oldText,
+                    name: entry.name.text, kind: .oldText,
                     bytes: bytes.dropFirst(4).prefix(Int(length)))
             }
         }

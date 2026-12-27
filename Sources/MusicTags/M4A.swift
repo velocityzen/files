@@ -9,11 +9,12 @@ enum M4A {
         title: ["©nam"], artist: ["©ART"], album: ["©alb"], albumArtist: ["aART"],
         track: ["trkn"], disc: ["disk"], date: ["©day"], genre: ["©gen", "gnre"],
         composer: ["©wrt"])
+    private static let wanted = names.all
 
     /// Reads the tags of a file. Each tag is `nil` if nothing describes the file.
     static func tags(in file: ByteSection) -> Result<MusicTags, MediaTagsError> {
         Movie.box(in: file)
-            .mapFound { movie in Movie.items(in: movie, named: names.all) }
+            .mapFound { movie in Movie.items(in: movie, named: wanted) }
             .map { values in MusicTags((values ?? []).compactMap(text), names) }
     }
 

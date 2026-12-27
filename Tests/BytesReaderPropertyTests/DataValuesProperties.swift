@@ -112,9 +112,20 @@ struct DataValuesProperties {
         }
     }
 
+    /// The text in UTF-16 before the first NUL, as the standard library reads it.
+    static func referenceText(_ bytes: [UInt8], _ order: ByteOrder) -> String? {
+        let units = stride(from: 0, to: bytes.count - 1, by: 2).map { offset in
+            let (first, second) = (UInt16(bytes[offset]), UInt16(bytes[offset + 1]))
+            return order == .big ? first << 8 | second : second << 8 | first
+        }
+        let text = units.prefix { $0 != 0 }
+        let isCut = text.count == units.count && !bytes.count.isMultiple(of: 2)
+        return isCut ? nil : String(validating: text, as: UTF16.self)
+    }
+
     /// Any bytes give either no text, or text that is not empty, holds no NUL and has no space
-    /// at its ends. With characters of one byte or in UTF-8, it is the text that Foundation
-    /// reads from the bytes before the NUL.
+    /// at its ends. It is the text that Foundation reads from the bytes before the NUL, or in
+    /// UTF-16 the text that the standard library reads from the units before it.
     @Test(.hegel(testCases: 2_000))
     func anyBytesGiveCleanTextOrNone() throws {
         try property(reaching: ["text", "no text"]) { tc in
@@ -131,19 +142,18 @@ struct DataValuesProperties {
                 #expect(text.unicodeScalars.first?.properties.isWhitespace == false)
                 #expect(text.unicodeScalars.last?.properties.isWhitespace == false)
             }
-            let foundation: String.Encoding? =
+            let start = Data(bytes.prefix { $0 != 0 })
+            let reference: String? =
                 switch encoding {
-                    case .utf8: .utf8
-                    case .latin1: .isoLatin1
-                    case .macRoman: .macOSRoman
-                    // Two zero bytes can belong to two characters, see `textReadsBack`
-                    case .utf16: nil
+                    case .utf8: String(data: start, encoding: .utf8)
+                    case .latin1: String(data: start, encoding: .isoLatin1)
+                    case .macRoman: String(data: start, encoding: .macOSRoman)
+                    case .utf16(let order): Self.referenceText(bytes, order)
                 }
-            if let foundation {
-                let reference = String(data: Data(bytes.prefix { $0 != 0 }), encoding: foundation)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                #expect((text ?? "") == (reference ?? ""), "\(encoding)")
-            }
+            #expect(
+                (text ?? "")
+                    == (reference?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""),
+                "\(encoding)")
             try tc.event(text == nil ? "no text" : "text")
         }
     }

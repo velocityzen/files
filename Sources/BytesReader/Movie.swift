@@ -47,7 +47,7 @@ package enum Movie {
             }
             .flatMap { _, keys, items in
                 (items ?? []).traverse { item in
-                    let name = keys?[item.name] ?? item.name
+                    let name = keys?[item.name] ?? item.name.text
                     return wanted.contains(name)
                         ? MovieValue.read(item, named: name) : .success(nil)
                 }
@@ -67,7 +67,7 @@ package enum Movie {
     ) -> Result<[MovieValue], MediaTagsError> {
         userData(in: movie)
             .mapFound { list in list.chunks(.iso) }
-            .map { texts in (texts ?? []).filter { wanted.contains($0.name) } }
+            .map { texts in (texts ?? []).filter { wanted.contains($0.name.text) } }
             .flatMap { texts in texts.traverse(MovieValue.readText) }
             .map { $0.compact() }
     }
@@ -132,22 +132,14 @@ package enum Movie {
     /// length, the type of the name, and the name itself.
     ///
     /// - Returns: The long names, by the four bytes that a value has in place of a short name.
-    private static func keys(in box: ByteSection) -> Result<[String: String], MediaTagsError> {
+    private static func keys(in box: ByteSection) -> Result<[ChunkName: String], MediaTagsError> {
         box.readAll()
             .flatMap { bytes in ByteSection(ByteReader(bytes)).chunks(.iso, from: 8) }
             .flatMap { keys in keys.traverse { $0.content.readAll() } }
             .map { names in
                 names.enumerated().reduce(into: [:]) { keys, name in
-                    keys[number(name.offset + 1)] = name.element.text(.utf8)
+                    keys[ChunkName(code: UInt32(name.offset + 1))] = name.element.text(.utf8)
                 }
             }
-    }
-
-    /// Returns a number in the form in which a value refers to its long name: four bytes, each
-    /// as one character.
-    private static func number(_ value: Int) -> String {
-        String(
-            String.UnicodeScalarView(
-                [24, 16, 8, 0].map { Unicode.Scalar(UInt8(truncatingIfNeeded: value >> $0)) }))
     }
 }

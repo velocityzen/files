@@ -8,11 +8,13 @@ import Foundation
 /// - A read outside the file fails with ``MediaTagsError/damaged``.
 /// - Each read has a cost, and the total cost has a limit. A read over the limit fails with
 ///   ``MediaTagsError/readLimitExceeded``. A file that sends its parser in circles stops there.
+@usableFromInline
 package final class ByteReader {
     /// The limit on the total cost of all reads, in bytes, if the caller sets none.
     ///
     /// It is large enough for tags that contain a large cover picture. Ogg files store the cover
     /// together with the text, so the parser must read both.
+    @usableFromInline
     package static let defaultLimit = 16 * 1024 * 1024
     /// The lowest cost of one read, in bytes. Even a short read takes a system call.
     package static let minimumCost = 512
@@ -21,20 +23,23 @@ package final class ByteReader {
     package let size: Int
     /// The cost that is left for later reads, in bytes.
     private var budget: Int
-    /// The bytes that later reads can take without a call to `fill`.
+    /// The parts of the source that later reads can take without a call to `fill`.
     ///
-    /// A reader in memory keeps all its bytes here.
-    private var window = Data()
-    /// The offset of the first byte in `window`.
-    private var windowStart = 0
+    /// Parsers go back to the same few headers again and again, and those can be far from each
+    /// other. For example, the index of an MP4 file is one large list with small headers. A reader
+    /// in memory keeps all its bytes in the first window.
+    private var windows = InlineArray<4, Window>(repeating: Window())
+    /// The index of the window that gave the bytes of the last read.
+    private var latest = 0
+    /// The index of the window that was filled first, and is replaced next.
+    private var oldest = 0
     /// The offset where the last read ended.
     private var lastEnd = 0
-    /// The number of bytes that a short read takes from the source, to fill `window`.
+    /// The number of calls to `fill` in a row that were each far from the read before them.
+    private var farFills = 0
+    /// The number of bytes that a short read takes from the source, to fill a window.
     ///
-    /// Parsers go from one header to the next, and often several headers are in one window. Only
-    /// a read near the end of the last one fills the window. After a step over a large part, the
-    /// next step is often as large, and it would not use the window. The cost of a read does not
-    /// include the bytes ahead.
+    /// The cost of a read does not include the bytes ahead.
     private let windowSize: Int
     /// Fills a buffer from an offset and returns the number of bytes it read.
     private let fill: (UnsafeMutableRawBufferPointer, Int) -> Result<Int, MediaTagsError>
@@ -61,13 +66,14 @@ package final class ByteReader {
     /// Creates a reader over bytes in memory.
     package convenience init(_ data: Data, limit: Int = defaultLimit) {
         self.init(size: data.count, limit: limit) { _, _ in .success(0) }
-        window = data
+        windows[0] = Window(data)
     }
 
     /// Reads exactly `count` bytes, starting at `offset`.
     ///
     /// - Returns: The bytes, or a failure if the range is not inside the file, the cost is over
     ///   the limit, or the file cannot be read.
+    @usableFromInline
     package func read(at offset: Int, count: Int) -> Result<Data, MediaTagsError> {
         // The sum of the offset and the count can overflow, so compare without it
         guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
@@ -81,10 +87,12 @@ package final class ByteReader {
 
         let isNear = (-windowSize...windowSize).contains(offset - lastEnd)
         lastEnd = offset + count
-        if let data = window.part(at: offset - windowStart, count: count) {
+        if let data = kept(at: offset, count: count) {
             return .success(data)
         }
-        let isAhead = isNear && count < windowSize
+        farFills = isNear ? 0 : farFills + 1
+        // After many large steps the next step is probably as large, and does not use a window
+        let isAhead = count < windowSize && farFills <= 2 * windows.count
         var data = Data(count: isAhead ? max(count, min(windowSize, size - offset)) : count)
         return data.withUnsafeMutableBytes { fill($0, offset) }.flatMap { filled in
             guard filled >= count else {
@@ -93,27 +101,52 @@ package final class ByteReader {
             guard isAhead else {
                 return .success(data)
             }
-            window = data.prefix(filled)
-            windowStart = offset
+            windows[oldest] = Window(data.prefix(filled), at: offset)
+            latest = oldest
+            oldest = (oldest + 1) % windows.count
             return .success(data.prefix(count))
         }
     }
+
+    /// Returns the bytes from a window, or `nil` if no window has them all.
+    ///
+    /// The range must be inside the source, so that the sum of the offset and the count is valid.
+    private func kept(at offset: Int, count: Int) -> Data? {
+        for step in windows.indices {
+            // Most reads are close to the last one, so its window comes first
+            let index = (latest + step) % windows.count
+            let range = windows[index].range
+            // This looks only at the numbers, because a use of the bytes counts a reference
+            if range.lowerBound <= offset, offset + count <= range.upperBound {
+                latest = index
+                return windows[index].bytes(at: offset - range.lowerBound, count: count)
+            }
+        }
+        return nil
+    }
 }
 
-extension Data {
-    /// Returns exactly `count` bytes, starting at `offset`, or `nil` if they are not all there.
+/// A part of a source that is in memory.
+private struct Window {
+    /// The offsets of the bytes in the source.
+    let range: Range<Int>
+    private let bytes: Data
+
+    init(_ bytes: Data = Data(), at start: Int = 0) {
+        self.range = start..<start + bytes.count
+        self.bytes = bytes
+    }
+
+    /// Returns `count` bytes, starting at `offset` in the window.
     ///
     /// `Data` keeps up to 14 bytes in the value itself. A slice refers to the memory of the whole,
     /// and each use of it then counts references. For a header, a copy costs less.
-    fileprivate func part(at offset: Int, count: Int) -> Data? {
-        guard count <= 14 else {
-            return bytes(at: offset, count: count)
-        }
-        guard offset >= 0, count >= 0, offset <= self.count, count <= self.count - offset else {
-            return nil
-        }
-        return withUnsafeBytes { bytes in
-            Data(UnsafeRawBufferPointer(rebasing: bytes[offset..<offset + count]))
-        }
+    func bytes(at offset: Int, count: Int) -> Data {
+        let start = bytes.startIndex + offset
+        return count > 14
+            ? bytes[start..<start + count]
+            : bytes.withUnsafeBytes { bytes in
+                Data(UnsafeRawBufferPointer(rebasing: bytes[offset..<offset + count]))
+            }
     }
 }

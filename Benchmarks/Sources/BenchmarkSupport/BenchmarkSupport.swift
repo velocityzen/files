@@ -1,7 +1,7 @@
 import Benchmark
 
-/// The metrics of all benchmarks: time, instructions, memory, and the retains and releases of
-/// objects.
+/// The metrics of all benchmarks: time, instructions, system calls, memory, and the retains and
+/// releases of objects.
 ///
 /// Each value is for one call of the measured function.
 public let filesMetrics: [BenchmarkMetric] = [
@@ -9,6 +9,7 @@ public let filesMetrics: [BenchmarkMetric] = [
     .cpuTotal,
     .throughput,
     .instructions,
+    .syscalls,
     .mallocCountTotal,
     .mallocBytesCount,
     .memoryLeakedBytes,

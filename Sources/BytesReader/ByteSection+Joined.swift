@@ -43,7 +43,10 @@ private struct JoinedSections {
             switch sections[index].read(at: start, upTo: buffer.count - filled) {
                 case .failure(let error): return .failure(error)
                 case .success(let data):
-                    data.copyBytes(to: UnsafeMutableRawBufferPointer(rebasing: buffer[filled...]))
+                    data.withUnsafeBytes { bytes in
+                        UnsafeMutableRawBufferPointer(rebasing: buffer[filled...])
+                            .copyMemory(from: bytes)
+                    }
                     filled += data.count
             }
             index += 1

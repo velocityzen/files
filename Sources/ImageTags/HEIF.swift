@@ -30,7 +30,7 @@ enum HEIF {
 
         /// Finds the boxes. The result is `nil` if the image has no items.
         init?(_ boxes: [Chunk]) {
-            let content = { (name: String) in boxes.first { $0.name == name }?.content }
+            let content = { (name: ChunkName) in boxes.first { $0.name == name }?.content }
             guard let names = content("iinf"), let locations = content("iloc") else {
                 return nil
             }

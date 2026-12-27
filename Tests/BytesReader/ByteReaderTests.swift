@@ -87,10 +87,30 @@ struct ByteReaderTests {
         #expect(taken(byReading: [0..<8, 96..<104, 104..<110]) == [0..<100, 96..<196])
     }
 
-    @Test("A read after a large step, and a long read, take only their own bytes")
+    @Test("A parser that goes around between four places reads each place once")
+    func keepsFourPlaces() {
+        let places = [0..<8, 5_000..<5_016, 9_000..<9_016, 15_000..<15_016]
+        let taken = taken(byReading: places + places.reversed() + places)
+        #expect(taken == [0..<100, 5_000..<5_100, 9_000..<9_100, 15_000..<15_100])
+    }
+
+    @Test("A fifth place replaces the oldest one")
+    func replacesTheOldestPlace() {
+        let places = [0, 2_000, 4_000, 6_000, 8_000].map { $0..<$0 + 16 }
+        let taken = taken(byReading: places + [places[1], places[0]])
+        #expect(taken == (places + [places[0]]).map { $0.lowerBound..<$0.lowerBound + 100 })
+    }
+
+    @Test("After many large steps, a read takes only its own bytes")
+    func stopsReadingAhead() {
+        let places = (0..<12).map { $0 * 1_000..<$0 * 1_000 + 16 }
+        let taken = taken(byReading: places + [11_016..<11_020, 11_020..<11_030])
+        #expect(taken.map(\.count) == Array(repeating: 100, count: 9) + [16, 16, 16, 100])
+    }
+
+    @Test("A long read takes only its own bytes, and no read goes past the end")
     func readsNoMoreThanNeeded() {
-        #expect(taken(byReading: [0..<8, 9_000..<9_016]) == [0..<100, 9_000..<9_016])
         #expect(taken(byReading: [0..<150]) == [0..<150])
-        #expect(taken(byReading: [0..<8, 19_990..<20_000]) == [0..<100, 19_990..<20_000])
+        #expect(taken(byReading: [0..<8, 19_990..<19_994]) == [0..<100, 19_990..<20_000])
     }
 }

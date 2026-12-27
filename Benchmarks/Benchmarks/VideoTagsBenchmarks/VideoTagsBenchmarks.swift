@@ -5,6 +5,8 @@ import VideoTags
 // These benchmarks measure `VideoTags.read` with a sample of each format.
 //
 // One MP4 file has 20 MB of pictures before its tags. It must not take longer than the small file.
+// Another has its index at the end, with large tracks before the tags. The reader must go around in
+// this index several times, so the number of system calls shows if it reads the same part again.
 // The MKV files with tags for each track show how long one tag takes.
 //
 // The files are in the disk cache after the warmup. A name with "(baseline)" is the minimum: it
@@ -44,6 +46,18 @@ let benchmarks: @Sendable () -> Void = {
         try MediaFixture.write(MediaFixture.largeVideo(), to: large)
     } teardown: {
         MediaFixture.remove(large)
+    }
+
+    let indexed = MediaFixture.temporaryPath("indexed.mp4")
+    Benchmark("VideoTags.read, index at the end", configuration: .files(scaling: .kilo)) {
+        benchmark in
+        for _ in benchmark.scaledIterations {
+            blackHole(VideoTags.read(from: indexed))
+        }
+    } setup: {
+        try MediaFixture.write(MediaFixture.mp4(indexedTracks: 2), to: indexed)
+    } teardown: {
+        MediaFixture.remove(indexed)
     }
 
     for (count, scaling) in [(16, BenchmarkScalingFactor.kilo), (256, .one)] {

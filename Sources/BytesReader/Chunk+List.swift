@@ -9,7 +9,7 @@ extension [Chunk] {
     ///
     /// - Parameter type: The four characters of the type.
     /// - Returns: The chunks in the list, or `nil` if there is no list of this type.
-    package func list(_ type: String) -> Result<[Chunk]?, MediaTagsError> {
+    package func list(_ type: ChunkName) -> Result<[Chunk]?, MediaTagsError> {
         filter { $0.name == "LIST" }
             .firstValue { list in
                 list.content.read(at: 0, upTo: 4).map { $0.name(at: 0) == type ? list : nil }
@@ -24,7 +24,7 @@ extension [Chunk] {
     ///
     /// - Parameter name: The four characters that name the chunk.
     /// - Returns: The text, or `nil` if no such chunk has text.
-    package func text(of name: String) -> Result<String?, MediaTagsError> {
+    package func text(of name: ChunkName) -> Result<String?, MediaTagsError> {
         firstValue { chunk in
             chunk.name == name
                 ? chunk.content.readAll().map { $0.text(.utf8) ?? $0.text(.latin1) }

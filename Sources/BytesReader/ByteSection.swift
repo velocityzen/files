@@ -1,4 +1,3 @@
-import FP
 import Foundation
 
 /// A part of a file, such as one chunk.
@@ -6,6 +5,7 @@ import Foundation
 /// Offsets count from the start of the section. A read outside the section fails, so a parser
 /// cannot leave the part that it works on. All sections of a file share the read limit of its
 /// ``ByteReader``.
+@usableFromInline
 package struct ByteSection {
     private let reader: ByteReader
     /// The offset of the section in the file.
@@ -14,6 +14,7 @@ package struct ByteSection {
     package let size: Int
 
     /// Creates a section that covers the whole file.
+    @usableFromInline
     package init(_ reader: ByteReader) {
         self.init(reader: reader, start: 0, size: reader.size)
     }
@@ -27,13 +28,33 @@ package struct ByteSection {
     /// Reads exactly `count` bytes, starting at `offset`.
     ///
     /// - Returns: The bytes, or ``MediaTagsError/damaged`` if the range is not inside the section.
+    @usableFromInline
     package func read(at offset: Int, count: Int) -> Result<Data, MediaTagsError> {
-        section(at: offset, count: count).flatMap { reader.read(at: $0.start, count: count) }
+        // The sum of the offset and the count can overflow, so compare without it
+        guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
+            return .failure(.damaged)
+        }
+        return reader.read(at: start + offset, count: count)
     }
 
     /// Reads up to `count` bytes, starting at `offset`. Returns fewer if the section ends first.
+    @usableFromInline
     package func read(at offset: Int, upTo count: Int) -> Result<Data, MediaTagsError> {
         read(at: offset, count: min(count, max(0, size - offset)))
+    }
+
+    /// Decodes a value from up to `count` bytes, starting at `offset`.
+    ///
+    /// This is faster than a read if the value does not keep the bytes. The span has fewer bytes
+    /// if the section ends first.
+    @inlinable
+    package func decode<Value>(
+        at offset: Int, upTo count: Int, _ body: (RawSpan) -> Value
+    ) -> Result<Value, MediaTagsError> {
+        switch read(at: offset, upTo: count) {
+            case .success(let bytes): .success(body(bytes.bytes))
+            case .failure(let error): .failure(error)
+        }
     }
 
     /// Reads the whole section.
@@ -51,11 +72,18 @@ package struct ByteSection {
     ///   - offset: The offset of the first byte.
     ///   - order: The order of the bytes.
     @inlinable
-    package func integer<Value: FixedWidthInteger & UnsignedInteger>(
+    package func integer<Value: FixedWidthInteger & UnsignedInteger & BitwiseCopyable>(
         _ type: Value.Type, at offset: Int, _ order: ByteOrder
     ) -> Result<Value, MediaTagsError> {
-        read(at: offset, count: Value.bitWidth / 8)
-            .flatMap { .fromOptional($0.integer(type, at: 0, order), error: .damaged) }
+        // A switch, because the compiler does not specialize `flatMap` here
+        switch read(at: offset, count: Value.bitWidth / 8) {
+            case .failure(let error): return .failure(error)
+            case .success(let bytes):
+                guard let value = bytes.integer(type, at: 0, order) else {
+                    return .failure(.damaged)
+                }
+                return .success(value)
+        }
     }
 
     /// Returns the part of this section that has `count` bytes and starts at `offset`.

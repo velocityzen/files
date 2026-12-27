@@ -25,6 +25,24 @@ struct ID3Properties {
         return version == 2 ? name.short : name.long
     }
 
+    /// A tag without its extra zeros is what a walk over one byte after another gives.
+    /// Safety. Differential, because the library searches many bytes at once.
+    @Test(.hegel(testCases: 1_000))
+    func zerosAfter255AreRemoved() throws {
+        try property(reaching: ["removed", "255 at the end", "nothing to remove"]) { tc in
+            let byte = Gen<UInt8>.oneOf(.element(of: [0, 255]), .integer(in: 0...255))
+            let bytes = try tc.draw(.array(of: byte, count: 0...100), named: "bytes")
+            let skipped = try tc.draw(.int(in: 0...3), named: "skipped")
+
+            let slice = Data([UInt8](repeating: 255, count: skipped) + bytes).dropFirst(skipped)
+            let expected = zip([0] + bytes, bytes).filter { $0 != 255 || $1 != 0 }.map(\.1)
+            #expect(Array(slice.synchronized) == expected)
+
+            try tc.event(expected.count < bytes.count ? "removed" : "nothing to remove")
+            if bytes.last == 255 { try tc.event("255 at the end") }
+        }
+    }
+
     /// The text in one of the four encodings that can hold it, with what programs write after
     /// it: nothing, a zero, or a second text
     private static func encoded(_ text: String, _ tc: TestCase) throws -> [UInt8] {

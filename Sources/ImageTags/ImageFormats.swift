@@ -71,7 +71,7 @@ extension TagFormat<ImageTags> {
 
     /// The brands of still images, image collections and image sequences. A video has none of
     /// these.
-    private static let heifBrands: Set<String> = [
+    private static let heifBrands: Set<ChunkName> = [
         "mif1", "msf1", "heic", "heix", "heim", "heis", "hevc", "hevx", "avif", "avis",
     ]
 
