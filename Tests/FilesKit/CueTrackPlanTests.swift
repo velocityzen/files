@@ -74,6 +74,26 @@ struct CueTrackPlanTests {
         #expect(tracks[2].tags.vorbisComments.contains { $0.key == "TITLE" } == false)
     }
 
+    @Test("A blank performer or songwriter of a track is the same as none")
+    func blankValues() throws {
+        let (tracks, directory) = try plan(
+            """
+            PERFORMER "The Band"
+            SONGWRITER "Writer"
+            FILE "album.flac" WAVE
+              TRACK 01 AUDIO
+                TITLE "One"
+                PERFORMER ""
+                SONGWRITER " "
+                INDEX 01 00:00:00
+            """, audio: ["album.flac"])
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        #expect(tracks.map(\.fileName) == ["01 - One.flac"])
+        #expect(tracks[0].tags.artist == "The Band")
+        #expect(tracks[0].tags.composer == "Writer")
+    }
+
     @Test("Across files, a track ends with its file and the next file starts at 0")
     func multipleFiles() throws {
         let (tracks, directory) = try plan(
@@ -394,6 +414,11 @@ struct CueTrackPlanProperties {
         text.unicodeScalars.allSatisfy { $0.properties.isWhitespace || $0 == "\u{FEFF}" }
     }
 
+    /// The value of a track, or `nil` if it is blank, which is the same as none
+    static func given(_ value: String?) -> String? {
+        value.flatMap { isBlank($0) ? nil : $0 }
+    }
+
     static func isBlankOrDots(_ text: String) -> Bool {
         text.unicodeScalars.allSatisfy {
             $0.properties.isWhitespace || $0 == "\u{FEFF}" || $0 == "."
@@ -545,15 +570,16 @@ struct CueTrackPlanProperties {
             for (track, cut) in zip(layout.tracks, cuts) {
                 let album = layout.album
                 let expected = AudioTags(
-                    title: track.title, artist: track.performer ?? album.performer,
+                    title: track.title, artist: Self.given(track.performer) ?? album.performer,
                     album: album.title,
-                    albumArtist: album.performer, composer: track.songwriter ?? album.songwriter,
+                    albumArtist: album.performer,
+                    composer: Self.given(track.songwriter) ?? album.songwriter,
                     genre: album.genre, date: album.date, isrc: track.isrc,
                     trackNumber: track.number,
                     trackTotal: layout.tracks.count, discNumber: album.discNumber,
                     discTotal: album.totalDiscs)
                 #expect(cut.tags == expected)
-                if track.performer != nil { try tc.event("a track's own performer") }
+                if Self.given(track.performer) != nil { try tc.event("a track's own performer") }
                 if track.songwriter == nil, album.songwriter != nil {
                     try tc.event("the album's songwriter")
                 }

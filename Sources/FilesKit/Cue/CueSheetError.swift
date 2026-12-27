@@ -6,6 +6,8 @@ import Foundation
 public enum CueSheetError: Error, Sendable, Equatable, LocalizedError {
     /// The cue sheet at this path cannot be read.
     case unreadable(String)
+    /// The file at this path is larger than 1 MiB, so it is not a cue sheet.
+    case tooLarge(String)
     /// The encoding of the cue sheet at this path cannot be detected.
     case unknownEncoding(String)
     /// An `INDEX` line has a time that is not valid.
@@ -32,6 +34,8 @@ public enum CueSheetError: Error, Sendable, Equatable, LocalizedError {
         switch self {
             case .unreadable(let path):
                 "Could not read cue sheet \(path)"
+            case .tooLarge(let path):
+                "\(path) is too large for a cue sheet"
             case .unknownEncoding(let path):
                 "Could not detect the text encoding of \(path); pass --encoding"
             case .invalidTime(let line, let text):

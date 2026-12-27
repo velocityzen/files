@@ -103,6 +103,25 @@ struct CutCommandTests {
         #expect(badEncoding.reports.isEmpty)
     }
 
+    /// The table of exit codes in the README has the same rules
+    @Test("An audio file that cannot be read exits with 1, and an audio file as cue sheet with 2")
+    func unreadableAudio() throws {
+        let directory = try TestHelpers.createTestDirectory(files: [
+            "album.cue": "FILE \"album.flac\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n",
+            "album.flac": "This is not audio",
+            "large.wav": String(repeating: "x", count: CueSheet.maximumSize + 1),
+        ])
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let unreadable = try TestHelpers.runFiles(["cut", "album.cue"], in: directory)
+        #expect(unreadable.status == 1)
+        #expect(String(decoding: unreadable.stdout, as: UTF8.self).contains("0 cut, 1 failed"))
+
+        let wrongFile = try TestHelpers.runFiles(["cut", "large.wav"], in: directory)
+        #expect(wrongFile.status == 2)
+        #expect(wrongFile.stderr.contains("too large for a cue sheet"))
+    }
+
     @Test("Encoding names are IANA charset names")
     func encodingNames() {
         #expect(Files.CutCommand.stringEncoding(named: "windows-1251") == .windowsCP1251)

@@ -266,6 +266,24 @@ struct CueSheetTests {
         }
     }
 
+    @Test("A file that is too large for a cue sheet is refused before its encoding is detected")
+    func tooLarge() throws {
+        let line = "REM COMMENT \"\(String(repeating: "x", count: 1_000))\"\n"
+        let limit = CueSheet.maximumSize
+        let text = String(repeating: line, count: limit / line.utf8.count + 1)
+        let fits = try writeCue(String(text.prefix(limit)), encoding: .utf8)
+        let tooLarge = try writeCue(String(text.prefix(limit + 1)), encoding: .utf8)
+        defer {
+            try? FileManager.default.removeItem(atPath: fits)
+            try? FileManager.default.removeItem(atPath: tooLarge)
+        }
+
+        #expect(try CueSheet.load(from: fits).get().sheet.tracks.isEmpty)
+        #expect(throws: CueSheetError.tooLarge(tooLarge)) {
+            try CueSheet.load(from: tooLarge).get()
+        }
+    }
+
     private func writeCue(_ text: String, encoding: String.Encoding) throws -> String {
         let path = TestHelpers.temporaryDirectory
             .appendingPathComponent("\(UUID().uuidString).cue").path(percentEncoded: false)

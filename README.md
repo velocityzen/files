@@ -548,7 +548,7 @@ esac
 |---------|-----|-----|-----|
 | `compare`, `compare-snapshot` | No differences | Differences | An error |
 | `cp`, `sync` | Everything worked | An operation failed | Wrong settings |
-| `cut` | All tracks are cut | A track failed | A problem with the cue sheet or its audio file |
+| `cut` | All tracks are cut | A track failed, or the audio file is damaged | A problem with the cue sheet, or no audio file |
 | `tags` | All files were read | A file cannot be read | A wrong pattern |
 | `check` | No problems | | A problem |
 

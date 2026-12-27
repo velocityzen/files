@@ -44,7 +44,7 @@ enum TrackFileName {
     }
 
     /// Returns the text, or `nil` if it has only white space.
-    private static func nonBlank(_ text: String) -> String? {
+    static func nonBlank(_ text: String) -> String? {
         text.unicodeScalars.allSatisfy(\.isBlank) ? nil : text
     }
 

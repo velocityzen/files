@@ -32,9 +32,20 @@ extension CueSheet {
             .map { decoded, sheet in (sheet, decoded.encoding) }
     }
 
+    /// The maximum size of a cue sheet file, in bytes. A cue sheet with 99 tracks has about 10 KB.
+    static let maximumSize = 1024 * 1024
+
     /// Reads the bytes of a cue sheet file.
+    ///
+    /// This stops after ``maximumSize``. The user can give an audio file by mistake, and it takes
+    /// a long time to detect the encoding of so many bytes.
     private static func readCueFile(at path: String) -> Result<Data, CueSheetError> {
-        fileContents(at: path).mapError { _ in .unreadable(path) }
+        let withFile = openForReading(path)
+        return withFile { file in file.readData(count: maximumSize + 1) }
+            .mapError { _ in .unreadable(path) }
+            .flatMap { data in
+                data.count <= maximumSize ? .success(data) : .failure(.tooLarge(path))
+            }
     }
 
     /// Decodes the text of a cue sheet, and detects its encoding if none is given.

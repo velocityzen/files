@@ -104,13 +104,16 @@ extension CueSheet {
     }
 
     /// Returns the tags of a track. Values that the track does not have come from the album.
+    ///
+    /// Some programs write `PERFORMER ""` for a track without a performer of its own, so a blank
+    /// value is the same as no value.
     private func tags(for track: Track) -> AudioTags {
         AudioTags(
             title: track.title,
-            artist: track.performer ?? performer,
+            artist: track.performer.flatMap(TrackFileName.nonBlank) ?? performer,
             album: title,
             albumArtist: performer,
-            composer: track.songwriter ?? songwriter,
+            composer: track.songwriter.flatMap(TrackFileName.nonBlank) ?? songwriter,
             genre: genre,
             date: date,
             isrc: track.isrc,
