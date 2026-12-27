@@ -42,7 +42,11 @@ These checks ran on macOS after the last change of the code:
 - The builds, `swift format lint` and `zizmor` give no warning.
 - The benchmarks for folders and cue sheets show two slower functions. An ignore rule needs 0.25 μs more for each path, because it now follows the rules of Git. The plan for a cue sheet with 99 tracks needs 0.07 ms more.
 
-Linux and the new release workflow are not tested, because both run only on GitHub after a push.
+The first run on GitHub found that the program did not build on Linux, because of the signal code of F5. This is corrected. All 523 tests that exist for Linux now pass in a container with Swift 6.4.3. `files cut` and its tests need macOS.
+
+The benchmark job on GitHub compares only two commits, and it fails if a function needs 5% more allocations or memory references. It failed for these fixes, because the ignore rules, the cue sheet plan and some tag formats need more. The next push has a new base.
+
+The new release workflow is not tested, because it runs only for a tag.
 
 These points are different from the recommendations, or stay as they are:
 

@@ -416,8 +416,8 @@ struct PatternSyncProperties {
                 let leftAfter = try TestHelpers.contents(of: sides.left)
                 #expect(leftAfter == left.mapValues(\.data))
 
-                // Names in lower case, as the volume can take two cases as one
-                let fold = { (path: String) in path.lowercased() }
+                // Names in lower case if the volume takes two cases as one
+                let fold = Trees.key
                 var mapped: Set<String> = []
                 var isUnknown = false
                 for (path, item) in left {

@@ -39,6 +39,7 @@ struct InterruptionTests {
         Issue.record("Each copy ended before the signal")
     }
 
+    #if canImport(AVFoundation)
     @Test("A signal during a cut stops ffmpeg and deletes its folder", arguments: signals)
     func cut(signal: Int32) async throws {
         let directory = try TestHelpers.createTestDirectory(files: [
@@ -81,6 +82,7 @@ struct InterruptionTests {
         #expect(waits { kill(ffmpeg, 0) == -1 })
         #expect(!directoryExists(at: (decoded as NSString).deletingLastPathComponent))
     }
+    #endif
 
     // MARK: - Files of earlier commands
 

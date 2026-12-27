@@ -1,6 +1,7 @@
 import Dispatch
 import FilesKit
 import Foundation
+import Synchronization
 
 /// The signals that end a command, such as `SIGINT` after Ctrl-C.
 enum Signals {
@@ -9,12 +10,21 @@ enum Signals {
     /// The program then ends because of the signal, so its exit status is the usual one. If the caller
     /// told the program to ignore a signal, as `nohup` does, the program continues to ignore it.
     static func cleanUpBeforeEnd() {
-        _ = sources
+        sources.withLock { sources in
+            // After the first call, the program ignores the usual effect of these signals, so a
+            // second call adds nothing
+            for number in [SIGINT, SIGTERM, SIGHUP] where !isIgnored(number) {
+                sources.append(source(for: number))
+            }
+        }
     }
 
-    private static let sources = [SIGINT, SIGTERM, SIGHUP].filter { !isIgnored($0) }.map(source)
+    /// The sources of the signals. A source works only as long as something keeps it.
+    ///
+    /// On Linux, a source is not `Sendable`, so a lock protects them.
+    private static let sources = Mutex<[any DispatchSourceSignal]>([])
 
-    private static func source(for number: Int32) -> any DispatchSourceSignal {
+    private static func source(for number: Int32) -> sending any DispatchSourceSignal {
         // Without this, the signal ends the program before the source receives it
         signal(number, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
