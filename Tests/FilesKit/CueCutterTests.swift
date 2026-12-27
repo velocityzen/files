@@ -158,29 +158,34 @@ struct CueCutterTests {
             + (1...count).map {
                 "TRACK \($0) AUDIO\nINDEX 01 \(CueTime(frames: ($0 - 1) * 5))\n"
             }.joined()
-        let album = try makeAlbum(
-            source: AudioFixture(fileExtension: "wav", bits: 16, sampleRate: 44_100), cue: cue)
-        defer { try? FileManager.default.removeItem(at: album.directory) }
-        // The names of temporary files start with a dot
-        let written = { @Sendable in
-            try FileManager.default.contentsOfDirectory(atPath: album.output)
-                .count { !$0.hasPrefix(".") }
-        }
-
-        let atStop = try await Task {
-            var atStop = 0
-            for await _ in cutTracks(album.tracks, to: album.output) where atStop == 0 {
-                atStop = try written()
-                if cancel { withUnsafeCurrentTask { $0?.cancel() } } else { break }
+        // If the computer is busy, the cut can end before the reader stops. Then try again
+        for _ in 0..<20 {
+            let album = try makeAlbum(
+                source: AudioFixture(fileExtension: "wav", bits: 16, sampleRate: 44_100), cue: cue)
+            defer { try? FileManager.default.removeItem(at: album.directory) }
+            // The names of temporary files start with a dot
+            let written = { @Sendable in
+                try FileManager.default.contentsOfDirectory(atPath: album.output)
+                    .count { !$0.hasPrefix(".") }
             }
-            return atStop
-        }.value
-        try await Task.sleep(for: .milliseconds(300))
 
-        #expect(atStop < count)
-        // The track that was in progress is complete
-        #expect(try written() <= atStop + 1)
-        #expect(try leftovers(in: album.output).isEmpty)
+            let atStop = try await Task {
+                var isStopped = false
+                for await _ in cutTracks(album.tracks, to: album.output) where !isStopped {
+                    isStopped = true
+                    if cancel { withUnsafeCurrentTask { $0?.cancel() } } else { break }
+                }
+                return try written()
+            }.value
+            guard atStop < count else { continue }
+            try await Task.sleep(for: .milliseconds(300))
+
+            // The track that was in progress is complete
+            #expect(try written() <= atStop + 1)
+            #expect(try leftovers(in: album.output).isEmpty)
+            return
+        }
+        Issue.record("Each cut ended before the reader stopped")
     }
 
     @Test("A track named like its source never replaces it, even with overwrite")

@@ -116,7 +116,14 @@ private func place(_ copies: [BlockedCopy], in directory: String) -> [BlockedCop
             // The old file is gone, so the new file takes its place. The next sync tries again
             _ = move(copy.temporary, to: copy.replacement.deletion.right)
         }
-        return copy.with(result: moved.flatMap { _ in copy.result })
+        return copy.with(
+            result:
+                moved
+                .flatMap { _ in
+                    copyProtection(
+                        from: copy.replacement.copy.left ?? "", to: copy.replacement.copy.right)
+                }
+                .flatMap { _ in copy.result })
     }
 }
 

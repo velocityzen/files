@@ -31,7 +31,7 @@ struct FileSystemTests {
         let a = path(directory, "a.txt")
         let b = path(directory, "b.txt")
 
-        let error = try #require(copyItem(at: a, to: b).error)
+        let error = try #require(copyItem(SourceFile.load(a).get(), to: b).error)
         #expect(
             error
                 == FileSystemError(

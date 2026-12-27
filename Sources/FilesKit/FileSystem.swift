@@ -30,14 +30,14 @@ struct FileAttributes: Sendable, Equatable {
 }
 
 /// Creates an error from `errno`, after a call to the system failed.
-private func posixFailure(_ operation: FileSystemError.Operation, path: String) -> FileSystemError {
+func posixFailure(_ operation: FileSystemError.Operation, path: String) -> FileSystemError {
     FileSystemError(
         operation: operation, path: path,
         reason: FileSystemError.Reason(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)))
 }
 
 /// Runs a function that uses `FileManager`, and converts its error to a ``FileSystemError``.
-private func perform<Success>(
+func perform<Success>(
     _ operation: FileSystemError.Operation,
     path: String,
     destination: String? = nil,
@@ -460,16 +460,6 @@ func directoryEnumerator(
 
 // MARK: - Writing
 
-/// Sets the permissions and the modification date of a file. Values that are `nil` do not change.
-func setFileAttributes(_ attributes: FileAttributes, at path: String) -> Result<
-    Void, FileSystemError
-> {
-    var values: [FileAttributeKey: Any] = [:]
-    values[.posixPermissions] = attributes.posixPermissions
-    values[.modificationDate] = attributes.modificationDate
-    return perform(.setAttributes, path: path) { try $0.setAttributes(values, ofItemAtPath: path) }
-}
-
 /// A file that is open to write to it.
 ///
 /// Use `createForWriting(_:)` or `openForUpdating(_:)` to open one.
@@ -630,11 +620,17 @@ private func existingDirectory(at path: String) -> Result<Void, FileSystemError>
         : .failure(FileSystemError(operation: .createDirectory, path: path, reason: .alreadyExists))
 }
 
-/// Copies an item with all its attributes.
-func copyItem(at source: String, to destination: String) -> Result<Void, FileSystemError> {
-    perform(.copy, path: source, destination: destination) {
-        try $0.copyItem(atPath: source, toPath: destination)
+/// Copies a file with its attributes.
+func copyItem(_ source: SourceFile, to destination: String) -> Result<Void, FileSystemError> {
+    let copied = perform(.copy, path: source.path, destination: destination) {
+        try $0.copyItem(atPath: source.path, toPath: destination)
     }
+    #if canImport(Darwin)
+    return copied
+    #else
+    // Foundation on Linux does not copy the modification date of a file
+    return copied.flatMap { _ in copyAttributes(of: source, to: destination) }
+    #endif
 }
 
 /// The switch for file clones.

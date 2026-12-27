@@ -967,6 +967,7 @@ private func copyIntoPlace(
                         ? moveReplacingItem(at: temporary, to: destination)
                         : moveItem(at: temporary, to: destination)
                 }
+                .flatMap { _ in copyProtection(from: source.path, to: destination) }
         }
     }
 }
@@ -996,25 +997,30 @@ func removeFolders(at path: String) {
     _ = rmdir(path)
 }
 
-/// Copies a file with its attributes. A large file is cloned, or copied with progress reports.
+/// Copies a file with its attributes to a temporary file.
+///
+/// A large file is cloned, or copied with progress reports. The copy has no lock and no access
+/// control list, because it must move to its destination.
 func copyFile(
     _ source: SourceFile,
     to destination: String,
     onProgress: (Int64) -> Void
 ) -> Result<Void, FileSystemError> {
-    if source.attributes.size < minSizeToChunk {
-        return copyItem(at: source.path, to: destination)
-    }
-    // A clone needs almost no time, so it does not report progress
-    if let cloned = cloneItem(at: source.path, to: destination) {
-        return cloned
-    }
-    // This copies only the bytes, so set the attributes afterward, as `copyItem` does
-    return copyFileWithProgress(
-        from: source.path, to: destination, expectedFileSize: source.attributes.size,
-        onProgress: onProgress
-    )
-    .flatMap { _ in setFileAttributes(source.attributes, at: destination) }
+    let copied =
+        if source.attributes.size < minSizeToChunk {
+            copyItem(source, to: destination)
+        } else if let cloned = cloneItem(at: source.path, to: destination) {
+            // A clone needs almost no time, so it does not report progress
+            cloned
+        } else {
+            // This copies only the bytes, so copy the attributes afterward
+            copyFileWithProgress(
+                from: source.path, to: destination, expectedFileSize: source.attributes.size,
+                onProgress: onProgress
+            )
+            .flatMap { _ in copyAttributes(of: source, to: destination) }
+        }
+    return copied.flatMap { _ in removeProtection(at: destination) }
 }
 
 /// Deletes a file, and then each parent folder that is empty after that.

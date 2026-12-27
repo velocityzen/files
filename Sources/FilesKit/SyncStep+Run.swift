@@ -66,6 +66,7 @@ func copyNewFile(
             copyFile(source, to: temporary, onProgress: onProgress)
                 .flatMap { _ in moveReplacingItem(at: temporary, to: old) }
                 .flatMap { _ in renameItem(at: old, to: new) }
+                .flatMap { _ in copyProtection(from: source.path, to: new) }
         }
     }
     return isReplaced ? .replaced : .failed

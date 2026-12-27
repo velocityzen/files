@@ -691,6 +691,7 @@ You can put each option with a setting in a `.files`. For the options that are o
 - If Files cannot read a `.filesignore`, the command stops. Without it, a mirror can delete files that you want to keep.
 - Files never copies a `.files` or a `.filesignore`.
 - If a drive treats `photo.jpg` and `Photo.jpg` as one file, Files does too. A mirror takes the name from the source.
+- A copy keeps the permissions and the modification date. On macOS, it also keeps the Finder tags, all other extended attributes, the access control list, and the hidden and locked flags.
 - `cp`, `sync` and `cut` write each new file to a hidden temporary file first, whose name contains `.files-tmp`. After Ctrl-C, they delete this file and stop ffmpeg. If the computer loses power, the file stays. The next command that writes to the same folder deletes it. If a different computer wrote the file, this occurs one day later.
 
 ## Swift libraries
