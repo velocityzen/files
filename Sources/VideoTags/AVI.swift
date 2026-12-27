@@ -1,6 +1,6 @@
+import Bytes
 import BytesReader
 import FP
-import Foundation
 
 /// Reads the tags of AVI files, which are RIFF files with the tags in two lists.
 enum AVI {
@@ -8,11 +8,11 @@ enum AVI {
     ///
     /// The `hdrl` list has the date at which the camera recorded the video. The `INFO` list has the
     /// title, and the date at which the file was created.
-    static func tags(in file: ByteSection) -> Result<VideoTags, MediaTagsError> {
+    static func tags(in file: ByteSection) -> Result<VideoTags, ByteReaderError> {
         file.form()
-            .flatMap { form in form.chunks(.riff) }
-            .bind { chunks in chunks.list("hdrl").map { $0 ?? [] } }
-            .bind { chunks, _ in chunks.list("INFO").map { $0 ?? [] } }
+            .flatMap { form in form.chunks(layout: .riff) }
+            .bind { chunks in chunks.list(ofType: "hdrl").map { $0 ?? [] } }
+            .bind { chunks, _ in chunks.list(ofType: "INFO").map { $0 ?? [] } }
             .flatMap { _, header, info in
                 header.text(of: "IDIT")
                     .bind { _ in info.text(of: "ICRD") }

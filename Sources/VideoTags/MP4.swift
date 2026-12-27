@@ -1,6 +1,6 @@
+import Bytes
 import BytesReader
 import FP
-import Foundation
 
 /// Reads the tags of MP4, M4V and MOV files.
 ///
@@ -31,12 +31,12 @@ enum MP4 {
     }
 
     /// Reads the tags of a file. Each tag is `nil` if nothing describes the file.
-    static func tags(in file: ByteSection) -> Result<VideoTags, MediaTagsError> {
+    static func tags(in file: ByteSection) -> Result<VideoTags, ByteReaderError> {
         Movie.box(in: file).mapFound(tags(ofMovie:)).map { $0 ?? VideoTags() }
     }
 
     /// Reads the tags in the `moov` box of a file.
-    private static func tags(ofMovie movie: ByteSection) -> Result<VideoTags, MediaTagsError> {
+    private static func tags(ofMovie movie: ByteSection) -> Result<VideoTags, ByteReaderError> {
         Movie.items(in: movie, named: Item.all)
             .bind { _ in Movie.userTexts(in: movie, named: UserText.all) }
             .bind { _, _ in Movie.creationDate(in: movie) }
@@ -60,8 +60,8 @@ enum MP4 {
         return VideoTags(
             title: text(Item.title) ?? userText(UserText.title),
             show: text(Item.show),
-            season: values(Item.season).first?.bytes.number,
-            episode: values(Item.episode).first?.bytes.number,
+            season: values(Item.season).first?.number,
+            episode: values(Item.episode).first?.number,
             // The first two are in the local time of the camera, and the last one is in UTC
             captureDate: text(Item.captureDate).flatMap(CaptureDate.init)
                 ?? userText(UserText.captureDate).flatMap(CaptureDate.init) ?? created,

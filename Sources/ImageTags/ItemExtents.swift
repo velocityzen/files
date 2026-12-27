@@ -1,6 +1,5 @@
-import BytesReader
+import Bytes
 import FP
-import Foundation
 
 /// The places of the bytes of one item in a HEIF file.
 struct ItemExtents {
@@ -29,9 +28,9 @@ struct ItemExtents {
     /// - Parameters:
     ///   - item: The number of the item.
     ///   - bytes: The content of the `iloc` box.
-    /// - Returns: The places, or ``MediaTagsError/damaged`` if the box does not contain the item,
+    /// - Returns: The places, or `ByteReaderError.damaged` if the box does not contain the item,
     ///   if it ends too early, or if the item is in another file.
-    static func find(_ item: UInt32, in bytes: Data) -> Result<ItemExtents, MediaTagsError> {
+    static func find(_ item: UInt32, in bytes: [UInt8]) -> Result<ItemExtents, ByteReaderError> {
         Result.fromOptional(ItemLocations.read(bytes), error: .damaged).flatMap { locations in
             unfold(from: (locations.fields, left: locations.count), until: { $0.item == item }) {
                 fields, left in

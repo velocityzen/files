@@ -1,6 +1,7 @@
 // Hegel runs on macOS and Linux only
 #if os(macOS) || os(Linux)
 
+import Bytes
 import BytesReader
 import Foundation
 import HegelTesting
@@ -32,15 +33,13 @@ struct ID3Properties {
         try property(reaching: ["removed", "255 at the end", "nothing to remove"]) { tc in
             let byte = Gen<UInt8>.oneOf(.element(of: [0, 255]), .integer(in: 0...255))
             let bytes = try tc.draw(.array(of: byte, count: 0...100), named: "bytes")
-            let skipped = try tc.draw(.int(in: 0...3), named: "skipped")
 
-            let slice = Data([UInt8](repeating: 255, count: skipped) + bytes).dropFirst(skipped)
             let expected = zip([0] + bytes, bytes).filter { $0 != 255 || $1 != 0 }.map(\.1)
-            #expect(Array(slice.synchronized) == expected)
+            #expect(bytes.span.bytes.synchronized == expected)
             // Also if the bytes are not loaded at once
             let partSize = try tc.draw(.int(in: 1...20), named: "part size")
-            let section = try ByteSection(ByteReader(slice)).synchronized(partSize: partSize).get()
-            #expect(section.readAll().map(Array.init) == .success(expected))
+            let section = try ByteSection(ByteReader(bytes)).synchronized(partSize: partSize).get()
+            #expect(section.readAll() == .success(expected))
 
             try tc.event(expected.count < bytes.count ? "removed" : "nothing to remove")
             if bytes.last == 255 { try tc.event("255 at the end") }

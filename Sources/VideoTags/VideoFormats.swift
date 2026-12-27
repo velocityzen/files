@@ -1,5 +1,5 @@
+import Bytes
 import BytesReader
-import Foundation
 
 extension TagFormat<VideoTags> {
     /// MP4, M4V and QuickTime files.

@@ -1,6 +1,6 @@
+import Bytes
 import BytesReader
 import FP
-import Foundation
 
 extension TagFormat<MusicTags> {
     /// FLAC files.
@@ -21,7 +21,7 @@ extension TagFormat<MusicTags> {
         recognizes: { $0.name(at: 0) == "RIFF" && $0.name(at: 8) == "WAVE" },
         read: { file in
             file.form()
-                .flatMap { form in form.chunks(.riff) }
+                .flatMap { form in form.chunks(layout: .riff) }
                 .flatMap { chunks in
                     id3Tags(in: chunks).orIfEmpty { RIFFInfo.tags(in: chunks) }
                 }
@@ -35,7 +35,7 @@ extension TagFormat<MusicTags> {
         },
         read: { file in
             file.form()
-                .flatMap { form in form.chunks(.iff) }
+                .flatMap { form in form.chunks(layout: .iff) }
                 .flatMap(id3Tags)
         })
 
@@ -65,7 +65,7 @@ extension TagFormat<MusicTags> {
         fileExtensions: ["mp3"],
         recognizes: { start in
             start.starts(with: ID3v2.marker)
-                || start.integer(UInt16.self, at: 0, .big).map { $0 >= 0xFFE0 } == true
+                || start.integer(UInt16.self, at: 0, order: .bigEndian).map { $0 >= 0xFFE0 } == true
         },
         read: { file in
             id3AtStart(of: file).match(
@@ -88,25 +88,27 @@ extension TagFormat<MusicTags> {
     ///
     /// The name of the chunk is uppercase in AIFF files and lowercase in WAV files, but some
     /// programs do not follow this rule.
-    private static func id3Tags(in chunks: [Chunk]) -> Result<MusicTags, MediaTagsError> {
+    private static func id3Tags(in chunks: [Chunk]) -> Result<MusicTags, ByteReaderError> {
         chunks.first { $0.name.text.uppercased() == "ID3 " }
             .map { ID3v2.read($0.content).map(\.tags) } ?? .success(MusicTags())
     }
 
     /// Reads the ID3v2 tag at the start of a file. The size is zero if the file has none.
-    private static func id3AtStart(of file: ByteSection) -> Result<ID3v2.Tag, MediaTagsError> {
-        file.read(at: 0, upTo: ID3v2.marker.count)
-            .flatMap { $0 == ID3v2.marker ? ID3v2.read(file) : .success(ID3v2.Tag()) }
+    private static func id3AtStart(of file: ByteSection) -> Result<ID3v2.Tag, ByteReaderError> {
+        file.decode(at: 0, upTo: ID3v2.marker.count) { $0.starts(with: ID3v2.marker) }
+            .flatMap { hasTag in hasTag ? ID3v2.read(file) : .success(ID3v2.Tag()) }
     }
 
     /// Reads the tags of a FLAC file that starts at `offset`, or returns no tags for other audio.
     private static func flacTags(in file: ByteSection, from offset: Int) -> Result<
-        MusicTags, MediaTagsError
+        MusicTags, ByteReaderError
     > {
         file.section(from: min(offset, file.size))
-            .bind { sound in sound.read(at: 0, upTo: FLAC.marker.count) }
-            .flatMap { sound, start in
-                start == FLAC.marker ? FLAC.tags(in: sound) : .success(MusicTags())
+            .bind { sound in
+                sound.decode(at: 0, upTo: FLAC.marker.count) { $0.starts(with: FLAC.marker) }
+            }
+            .flatMap { sound, isFLAC in
+                isFLAC ? FLAC.tags(in: sound) : .success(MusicTags())
             }
     }
 }

@@ -1,6 +1,6 @@
+import Bytes
 import BytesReader
 import FP
-import Foundation
 
 // Each image format stores the EXIF block in a different place. An image without a block is not
 // damaged. It only has no tags.
@@ -23,27 +23,29 @@ extension TagFormat<ImageTags> {
     static let png = TagFormat(
         fileExtensions: ["png"],
         recognizes: { $0.starts(with: pngSignature) },
-        read: { $0.chunk("eXIf", .png, from: pngSignature.count) |> tags })
+        read: { $0.chunk(named: "eXIf", layout: .png, from: pngSignature.count) |> tags })
 
     /// WebP, with the EXIF block in the `EXIF` chunk of a RIFF file.
     static let webP = TagFormat(
         fileExtensions: ["webp"],
         recognizes: { $0.name(at: 0) == "RIFF" && $0.name(at: 8) == "WEBP" },
         read: { file in
-            file.form().flatMap { form in form.chunk("EXIF", .riff) } |> tags
+            file.form().flatMap { form in form.chunk(named: "EXIF", layout: .riff) } |> tags
         })
 
     /// HEIC and AVIF. Both have the same structure, but they compress the pixels differently.
     static let heif = TagFormat(
         fileExtensions: ["heic", "heif", "hif", "avif"],
         recognizes: { start in
-            guard start.name(at: 4) == "ftyp", let length = start.integer(UInt32.self, at: 0, .big)
+            guard start.name(at: 4) == "ftyp",
+                let length = start.integer(UInt32.self, at: 0, order: .bigEndian)
             else {
                 return false
             }
             // The main brand is at offset 8 and its version at offset 12. After them come the
             // other brands with which the file is compatible.
-            return stride(from: 8, to: min(Int(length), start.count), by: 4).contains { offset in
+            return stride(from: 8, to: min(Int(length), start.byteCount), by: 4).contains {
+                offset in
                 offset != 12 && start.name(at: offset).map(heifBrands.contains) == true
             }
         },
@@ -60,14 +62,16 @@ extension TagFormat<ImageTags> {
     /// They contain a JPEG preview with the EXIF block. The header says where the preview starts.
     static let raf = TagFormat(
         fileExtensions: ["raf"],
-        recognizes: { $0.starts(with: Data("FUJIFILMCCD-RAW ".utf8)) },
+        recognizes: { $0.starts(with: Array("FUJIFILMCCD-RAW ".utf8)) },
         read: { file in
-            file.integer(UInt32.self, at: 84, .big)
+            file.integer(UInt32.self, at: 84, order: .bigEndian)
                 .flatMap { start in file.section(from: Int(start)) }
                 .flatMap(JPEG.exif) |> tags
         })
 
-    private static let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+    private static let pngSignature: [UInt8] = [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+    ]
 
     /// The brands of still images, image collections and image sequences. A video has none of
     /// these.
@@ -76,8 +80,8 @@ extension TagFormat<ImageTags> {
     ]
 
     /// Reads the tags in the EXIF block that a search found, or returns no tags if it found none.
-    private static func tags(_ block: Result<ByteSection?, MediaTagsError>) -> Result<
-        ImageTags, MediaTagsError
+    private static func tags(_ block: Result<ByteSection?, ByteReaderError>) -> Result<
+        ImageTags, ByteReaderError
     > {
         block.mapFound(withoutLabel)
             .mapFound(EXIF.tags(in:))
@@ -87,8 +91,8 @@ extension TagFormat<ImageTags> {
     /// Returns the EXIF block without the label `Exif` before it.
     ///
     /// Only JPEG files need this label, but some programs also write it in other formats.
-    private static func withoutLabel(_ block: ByteSection) -> Result<ByteSection, MediaTagsError> {
-        block.read(at: 0, upTo: 6)
-            .flatMap { start in block.section(from: start.starts(with: JPEG.exifLabel) ? 6 : 0) }
+    private static func withoutLabel(_ block: ByteSection) -> Result<ByteSection, ByteReaderError> {
+        block.decode(at: 0, upTo: 6) { start in start.starts(with: JPEG.exifLabel) ? 6 : 0 }
+            .flatMap { start in block.section(from: start) }
     }
 }

@@ -1,6 +1,6 @@
+import Bytes
 import BytesReader
 import FP
-import Foundation
 
 /// Finds the EXIF block in HEIC and AVIF files.
 ///
@@ -10,10 +10,10 @@ enum HEIF {
     /// Finds the EXIF block of a file.
     ///
     /// - Returns: The block, or `nil` if the file has none.
-    static func exif(in file: ByteSection) -> Result<ByteSection?, MediaTagsError> {
-        file.chunk("meta", .iso)
+    static func exif(in file: ByteSection) -> Result<ByteSection?, ByteReaderError> {
+        file.chunk(named: "meta", layout: .iso)
             // The `meta` box starts with a version of four bytes
-            .mapFound { meta in meta.chunks(.iso, from: 4) }
+            .mapFound { meta in meta.chunks(layout: .iso, from: 4) }
             .map { boxes in boxes.flatMap(ItemBoxes.init) }
             .flatMapFound { boxes in exifItem(in: file, boxes) }
             .mapFound(block)
@@ -42,7 +42,7 @@ enum HEIF {
 
     /// Finds the item that contains the EXIF block.
     private static func exifItem(in file: ByteSection, _ boxes: ItemBoxes) -> Result<
-        ByteSection?, MediaTagsError
+        ByteSection?, ByteReaderError
     > {
         exifNumber(in: boxes.names)
             .mapFound { item in
@@ -52,14 +52,14 @@ enum HEIF {
     }
 
     /// Finds the number of the item that contains the EXIF block.
-    private static func exifNumber(in list: ByteSection) -> Result<UInt32?, MediaTagsError> {
-        list.read(at: 0, upTo: 8)
+    private static func exifNumber(in list: ByteSection) -> Result<UInt32?, ByteReaderError> {
+        list.decode(at: 0, upTo: 1) { version in version.byte(at: 0) == 0 ? 6 : 8 }
             // The number of items follows the version. It has two bytes in version 0, and four
             // bytes in later versions.
-            .flatMap { header in list.chunks(.iso, from: header.first == 0 ? 6 : 8) }
+            .flatMap { start in list.chunks(layout: .iso, from: start) }
             .map { entries in entries.filter { $0.name == "infe" } }
             .flatMap { entries in
-                entries.firstValue { $0.content.read(at: 0, upTo: 14).map(exifNumber) }
+                entries.firstValue { $0.content.decode(at: 0, upTo: 14, exifNumber) }
             }
     }
 
@@ -69,12 +69,12 @@ enum HEIF {
     /// have no type.
     ///
     /// - Parameter entry: The first bytes of an `infe` box.
-    private static func exifNumber(_ entry: Data) -> UInt32? {
-        switch entry.first {
+    private static func exifNumber(_ entry: RawSpan) -> UInt32? {
+        switch entry.byte(at: 0) {
             case 2 where entry.name(at: 8) == "Exif":
-                entry.integer(UInt16.self, at: 4, .big).map(UInt32.init)
+                entry.integer(UInt16.self, at: 4, order: .bigEndian).map(UInt32.init)
             case 3 where entry.name(at: 10) == "Exif":
-                entry.integer(UInt32.self, at: 4, .big)
+                entry.integer(UInt32.self, at: 4, order: .bigEndian)
             default: nil
         }
     }
@@ -87,7 +87,7 @@ enum HEIF {
     ///   - data: The content of the `idat` box, if the file has one.
     private static func content(
         _ extents: ItemExtents, file: ByteSection, data: ByteSection?
-    ) -> Result<ByteSection, MediaTagsError> {
+    ) -> Result<ByteSection, ByteReaderError> {
         let source: ByteSection? =
             switch extents.source {
                 case .file: file
@@ -108,8 +108,8 @@ enum HEIF {
     /// Returns the EXIF block in an item.
     ///
     /// The item starts with a number of four bytes, which says how many bytes to skip after it.
-    private static func block(_ item: ByteSection) -> Result<ByteSection, MediaTagsError> {
-        item.integer(UInt32.self, at: 0, .big)
+    private static func block(_ item: ByteSection) -> Result<ByteSection, ByteReaderError> {
+        item.integer(UInt32.self, at: 0, order: .bigEndian)
             .bind { _ in item.section(from: 4) }
             .flatMap { skipped, rest in rest.section(from: Int(skipped)) }
     }

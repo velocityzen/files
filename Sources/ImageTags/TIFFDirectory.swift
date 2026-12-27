@@ -1,6 +1,6 @@
+import Bytes
 import BytesReader
 import FP
-import Foundation
 
 /// One directory of a TIFF structure, which is a list of numbered values.
 ///
@@ -13,7 +13,7 @@ struct TIFFDirectory {
         /// The number of elements in the value, such as the bytes of a text.
         let count: Int
         /// The value itself if it fits in four bytes, or else its offset.
-        let value: Data
+        let value: InlineArray<4, UInt8>
     }
 
     /// The whole TIFF structure. Offsets count from its start.
@@ -29,10 +29,10 @@ struct TIFFDirectory {
     ///
     /// - Parameter header: The first bytes of the structure.
     /// - Returns: The byte order, or `nil` if the bytes are not a TIFF header.
-    static func order(of header: Data) -> ByteOrder? {
-        switch Array(header.prefix(4)) {
-            case [0x49, 0x49, 42, 0], rw2, orf, orfOfSmallCameras: .little
-            case [0x4D, 0x4D, 0, 42], orfOfOldCameras: .big
+    static func order(of header: RawSpan) -> ByteOrder? {
+        switch [UInt8](header.extracting(first: 4)) {
+            case [0x49, 0x49, 42, 0], rw2, orf, orfOfSmallCameras: .littleEndian
+            case [0x4D, 0x4D, 0, 42], orfOfOldCameras: .bigEndian
             default: nil
         }
     }
@@ -45,47 +45,48 @@ struct TIFFDirectory {
     /// Reads the first directory of a TIFF structure.
     ///
     /// - Parameter block: The structure, from the first byte of its header.
-    static func first(in block: ByteSection) -> Result<TIFFDirectory, MediaTagsError> {
-        block.read(at: 0, count: 8).flatMap { header in
-            guard let order = order(of: header),
-                let offset = header.integer(UInt32.self, at: 4, order)
-            else {
-                return .failure(.damaged)
+    static func first(in block: ByteSection) -> Result<TIFFDirectory, ByteReaderError> {
+        block.decode(at: 0, upTo: 8) { header in
+            order(of: header).flatMap { order in
+                header.integer(UInt32.self, at: 4, order: order).map { (Int($0), order) }
             }
-            return read(from: block, at: Int(offset), order)
         }
+        .flatMap { .fromOptional($0, error: .damaged) }
+        .flatMap { offset, order in read(from: block, at: offset, order) }
     }
 
     /// Reads the directory at an offset. If a number occurs twice, the first value counts.
     private static func read(
         from block: ByteSection, at offset: Int, _ order: ByteOrder
-    ) -> Result<TIFFDirectory, MediaTagsError> {
-        block.read(at: offset, count: 2).flatMap { bytes in
-            let count = bytes.integer(UInt16.self, at: 0, order).map(Int.init) ?? 0
-            return block.read(at: offset + 2, count: count * entrySize).map { bytes in
-                let entries = (0..<count).compactMap { entry(in: bytes, at: $0, order) }
-                return TIFFDirectory(
-                    block: block, order: order,
-                    entries: Dictionary(entries, uniquingKeysWith: { first, _ in first }))
+    ) -> Result<TIFFDirectory, ByteReaderError> {
+        block.integer(UInt16.self, at: offset, order: order).map(Int.init)
+            .bind { count in block.section(at: offset + 2, count: count * entrySize) }
+            .flatMap { count, list in
+                list.decode { bytes in
+                    let entries = (0..<count).compactMap { entry(in: bytes, at: $0, order) }
+                    return TIFFDirectory(
+                        block: block, order: order,
+                        entries: Dictionary(entries, uniquingKeysWith: { first, _ in first }))
+                }
             }
-        }
     }
 
     /// The size of one entry in the file, in bytes.
     private static let entrySize = 12
 
     /// Decodes the entry at an index and returns it with its number.
-    private static func entry(in bytes: Data, at index: Int, _ order: ByteOrder)
+    private static func entry(in bytes: RawSpan, at index: Int, _ order: ByteOrder)
         -> (UInt16, Entry)?
     {
         let start = index * entrySize
-        guard let tag = bytes.integer(UInt16.self, at: start, order),
-            let type = bytes.integer(UInt16.self, at: start + 2, order),
-            let count = bytes.integer(UInt32.self, at: start + 4, order),
-            let value = bytes.bytes(at: start + 8, count: 4)
+        guard let tag = bytes.integer(UInt16.self, at: start, order: order),
+            let type = bytes.integer(UInt16.self, at: start + 2, order: order),
+            let count = bytes.integer(UInt32.self, at: start + 4, order: order),
+            start + entrySize <= bytes.byteCount
         else {
             return nil
         }
+        let value = bytes.load(fromByteOffset: start + 8, as: InlineArray<4, UInt8>.self)
         return (tag, Entry(type: type, count: Int(count), value: value))
     }
 
@@ -96,9 +97,9 @@ struct TIFFDirectory {
     ///
     /// - Parameter tag: The number of the value.
     /// - Returns: The directory, or `nil` if this directory has no such value.
-    func directory(_ tag: UInt16) -> Result<TIFFDirectory?, MediaTagsError> {
-        Result.success(entries[tag]?.value.integer(UInt32.self, at: 0, order))
-            .mapFound { offset in Self.read(from: block, at: Int(offset), order) }
+    func directory(_ tag: UInt16) -> Result<TIFFDirectory?, ByteReaderError> {
+        Result.success(entries[tag].map(offset))
+            .mapFound { offset in Self.read(from: block, at: offset, order) }
     }
 
     /// Reads the text of a value.
@@ -108,21 +109,31 @@ struct TIFFDirectory {
     ///
     /// - Parameter tag: The number of the value.
     /// - Returns: The text, or `nil` if this directory has no text with this number.
-    func text(_ tag: UInt16) -> Result<String?, MediaTagsError> {
+    func text(_ tag: UInt16) -> Result<String?, ByteReaderError> {
         Result.success(entries[tag].flatMap { Self.textTypes.contains($0.type) ? $0 : nil })
-            .mapFound(bytes)
-            .map { bytes in bytes?.text(.utf8) ?? bytes?.text(.latin1) }
+            .flatMapFound(text)
     }
 
     /// The types of values that can contain text: ASCII, bytes, bytes without a type, and UTF-8.
     private static let textTypes: Set<UInt16> = [2, 1, 7, 129]
 
-    /// Reads the bytes of a value, from the entry itself or from the offset in it.
-    private func bytes(_ entry: Entry) -> Result<Data, MediaTagsError> {
+    /// Reads the text of a value, from the entry itself or from the offset in it.
+    private func text(_ entry: Entry) -> Result<String?, ByteReaderError> {
         guard entry.count > 4 else {
-            return .success(entry.value.prefix(entry.count))
+            let bytes = entry.value.span.bytes
+            return .success(Self.text(bytes.extracting(first: entry.count)))
         }
-        return Result.fromOptional(entry.value.integer(UInt32.self, at: 0, order), error: .damaged)
-            .flatMap { block.read(at: Int($0), count: entry.count) }
+        return block.section(at: offset(entry), count: entry.count)
+            .flatMap { value in value.decode(Self.text) }
+    }
+
+    /// Decodes text in UTF-8, or else in Latin-1.
+    private static func text(_ bytes: RawSpan) -> String? {
+        bytes.text(encoding: .utf8) ?? bytes.text(encoding: .isoLatin1)
+    }
+
+    /// Returns the offset that is in an entry in place of its value.
+    private func offset(_ entry: Entry) -> Int {
+        Int(entry.value.span.bytes.load(fromByteOffset: 0, as: UInt32.self, order))
     }
 }

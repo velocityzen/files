@@ -1,6 +1,6 @@
+import Bytes
 import BytesReader
 import FP
-import Foundation
 
 /// Reads the tags of MP4 files that contain only audio, such as the files of iTunes.
 enum M4A {
@@ -12,7 +12,7 @@ enum M4A {
     private static let wanted = names.all
 
     /// Reads the tags of a file. Each tag is `nil` if nothing describes the file.
-    static func tags(in file: ByteSection) -> Result<MusicTags, MediaTagsError> {
+    static func tags(in file: ByteSection) -> Result<MusicTags, ByteReaderError> {
         Movie.box(in: file)
             .mapFound { movie in Movie.items(in: movie, named: wanted) }
             .map { values in MusicTags((values ?? []).compactMap(text), names) }
@@ -21,7 +21,7 @@ enum M4A {
     /// Converts a value to text. Most values are text, and some are numbers of two bytes.
     private static func text(_ value: MovieValue) -> TagText? {
         let number = { (offset: Int) in
-            value.bytes.integer(UInt16.self, at: offset, .big).map(Int.init)
+            value.bytes.span.bytes.integer(UInt16.self, at: offset, order: .bigEndian).map(Int.init)
         }
         let text: String? =
             switch value.name {

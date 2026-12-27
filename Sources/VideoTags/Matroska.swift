@@ -1,6 +1,6 @@
+import Bytes
 import BytesReader
 import FP
-import Foundation
 
 /// Reads the tags of MKV and WebM files.
 ///
@@ -8,7 +8,7 @@ import Foundation
 /// with the audio and video. This parser never reads the clusters.
 enum Matroska {
     /// The first four bytes of each MKV or WebM file.
-    static let marker = Data([0x1A, 0x45, 0xDF, 0xA3])
+    static let marker: [UInt8] = [0x1A, 0x45, 0xDF, 0xA3]
 
     /// The numbers that the format gives to its elements.
     enum Identifier {
@@ -28,7 +28,7 @@ enum Matroska {
     }
 
     /// Reads the tags of a file. Each tag is `nil` if nothing describes the file.
-    static func tags(in file: ByteSection) -> Result<VideoTags, MediaTagsError> {
+    static func tags(in file: ByteSection) -> Result<VideoTags, ByteReaderError> {
         file.elements { $0.identifier == Identifier.segment }
             .map { elements in
                 elements.last { $0.identifier == Identifier.segment }
@@ -60,7 +60,7 @@ enum Matroska {
     ///
     /// If the file ends early, this finds the elements that are complete.
     private static func descriptions(in segment: EBMLElement) -> Result<
-        [EBMLElement], MediaTagsError
+        [EBMLElement], ByteReaderError
     > {
         segment.content
             .elements(canEndEarly: segment.isOpen) { $0.identifier == Identifier.cluster }
@@ -97,7 +97,7 @@ enum Matroska {
     ///   - segment: The segment.
     private static func places(
         in elements: [EBMLElement], of segment: EBMLElement
-    ) -> Result<[Place], MediaTagsError> {
+    ) -> Result<[Place], ByteReaderError> {
         elements.filter { $0.identifier == Identifier.seekHead }
             .traverse(places)
             .map { $0.flatMap(\.self).unique }
@@ -110,7 +110,7 @@ enum Matroska {
     }
 
     /// Reads the places in one seek list.
-    private static func places(in list: EBMLElement) -> Result<[Place], MediaTagsError> {
+    private static func places(in list: EBMLElement) -> Result<[Place], ByteReaderError> {
         list.children()
             .map { children in children.filter { $0.identifier == Identifier.seek } }
             .flatMap { entries in entries.traverse(place) }
@@ -118,7 +118,7 @@ enum Matroska {
     }
 
     /// Reads one entry of a seek list, or `nil` if a part of the entry is missing.
-    private static func place(_ entry: EBMLElement) -> Result<Place?, MediaTagsError> {
+    private static func place(_ entry: EBMLElement) -> Result<Place?, ByteReaderError> {
         entry.children()
             .bind { parts in parts.number(Identifier.seekIdentifier) }
             .bind { parts, _ in parts.number(Identifier.seekPosition) }
@@ -137,7 +137,7 @@ enum Matroska {
     /// and did not update the seek list, or if the file ends early.
     private static func element(
         at place: Place, in segment: EBMLElement
-    ) -> Result<EBMLElement?, MediaTagsError> {
+    ) -> Result<EBMLElement?, ByteReaderError> {
         segment.content.identifier(at: place.position).flatMap { identifier in
             identifier == place.identifier
                 ? segment.content.element(at: place.position, canEndEarly: segment.isOpen)
@@ -156,20 +156,18 @@ enum Matroska {
 
     /// Reads the general information of a segment.
     private static func information(in elements: [EBMLElement]) -> Result<
-        Information, MediaTagsError
+        Information, ByteReaderError
     > {
         elements.children(of: Identifier.information)
-            .bind { values in values.bytes(Identifier.title) }
-            .bind { values, _ in values.bytes(Identifier.date) }
-            .map { _, title, date in
-                Information(title: title?.text(.utf8), date: date.flatMap(self.date))
-            }
+            .bind { values in values.text(Identifier.title) }
+            .bind { values, _ in values.value(Identifier.date, date) }
+            .map { _, title, date in Information(title: title, date: date) }
     }
 
     /// Decodes a date. The format stores the number of nanoseconds since the start of 2001, which
     /// is negative for an earlier date.
-    private static func date(_ bytes: Data) -> CaptureDate? {
-        bytes.integer(UInt64.self, at: 0, .big).map(Int64.init(bitPattern:)).flatMap { time in
+    private static func date(_ bytes: RawSpan) -> CaptureDate? {
+        bytes.integer(Int64.self, at: 0, order: .bigEndian).flatMap { time in
             let (seconds, rest) = time.quotientAndRemainder(dividingBy: 1_000_000_000)
             let from1970To2001 = 978_307_200
             return CaptureDate(

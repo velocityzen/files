@@ -1,6 +1,5 @@
-import FP
+import Bytes
 import FPBracket
-import Foundation
 
 /// A file format that a tag library can read.
 ///
@@ -18,7 +17,7 @@ package struct TagFormat<Tags: Sendable>: Sendable {
     package let fileExtensions: Set<String>
     /// Returns `true` if a file that starts with these bytes has this format.
     @usableFromInline
-    package let recognizes: @Sendable (_ start: Data) -> Bool
+    package let recognizes: @Sendable (_ start: RawSpan) -> Bool
     /// Reads the tags of a file that has this format.
     @usableFromInline
     package let read: @Sendable (ByteSection) -> Result<Tags, MediaTagsError>
@@ -31,7 +30,21 @@ package struct TagFormat<Tags: Sendable>: Sendable {
     ///   - read: Reads the tags of a file that has this format.
     package init(
         fileExtensions: Set<String>,
-        recognizes: @escaping @Sendable (_ start: Data) -> Bool,
+        recognizes: @escaping @Sendable (_ start: RawSpan) -> Bool,
+        read: @escaping @Sendable (ByteSection) -> Result<Tags, ByteReaderError>
+    ) {
+        self.init(
+            fileExtensions: fileExtensions, recognizes: recognizes,
+            read: { file in read(file).mapError(MediaTagsError.init) })
+    }
+
+    /// Creates a format of which some files are not supported.
+    ///
+    /// The start of such a file does not show this. So `read` can also fail with
+    /// ``MediaTagsError/unsupportedFormat``.
+    package init(
+        fileExtensions: Set<String>,
+        recognizes: @escaping @Sendable (_ start: RawSpan) -> Bool,
         read: @escaping @Sendable (ByteSection) -> Result<Tags, MediaTagsError>
     ) {
         self.fileExtensions = fileExtensions
@@ -50,13 +63,13 @@ package func fileExtensions<Tags>(of formats: [TagFormat<Tags>]) -> Set<String> 
 /// - Parameters:
 ///   - path: The path of the file.
 ///   - formats: The formats to try. The first one that recognizes the file reads it.
-///   - limit: The total cost of the reads that are permitted, in bytes. See ``ByteReader``.
+///   - limit: The total cost of the reads that are permitted, in bytes. See `ByteReader`.
 /// - Returns: The tags, or ``MediaTagsError/unsupportedFormat`` if no format recognizes the file.
 @inlinable
 package func readTags<Tags>(
     at path: String, in formats: [TagFormat<Tags>], limit: Int = ByteReader.defaultLimit
 ) -> Result<Tags, MediaTagsError> {
-    let withFile = ByteReader.file(at: path, limit: limit)
+    let withFile = ByteReader.file(at: path, limit: limit).mapError(MediaTagsError.init)
     return withFile { readTags(from: $0, in: formats) }
 }
 
@@ -71,7 +84,9 @@ package func readTags<Tags>(
     from reader: ByteReader, in formats: [TagFormat<Tags>]
 ) -> Result<Tags, MediaTagsError> {
     let file = ByteSection(reader)
-    return file.read(at: 0, upTo: TagFormat<Tags>.startLength).flatMap { start in
-        formats.first { $0.recognizes(start) }?.read(file) ?? .failure(.unsupportedFormat)
+    return file.decode(at: 0, upTo: TagFormat<Tags>.startLength) { start in
+        formats.first { $0.recognizes(start) }
     }
+    .mapError(MediaTagsError.init)
+    .flatMap { format in format?.read(file) ?? .failure(.unsupportedFormat) }
 }

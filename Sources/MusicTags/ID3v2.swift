@@ -1,6 +1,6 @@
+import Bytes
 import BytesReader
 import FP
-import Foundation
 
 /// Reads the ID3v2 tag, which MP3 files have at the start, and WAV and AIFF files in a chunk.
 ///
@@ -8,7 +8,7 @@ import Foundation
 /// are in use: 2.2, 2.3 and 2.4. Each version stores the sizes of its frames differently.
 enum ID3v2 {
     /// The first three bytes of each tag.
-    static let marker = Data("ID3".utf8)
+    static let marker = Array("ID3".utf8)
 
     /// The names of the frames. The names of versions 2.3 and 2.4 have four letters, and the names
     /// of version 2.2 have three.
@@ -28,9 +28,9 @@ enum ID3v2 {
     /// Reads the tag at the start of a section.
     ///
     /// This does not load frames that are not wanted, such as a cover picture.
-    static func read(_ section: ByteSection) -> Result<Tag, MediaTagsError> {
-        section.read(at: 0, count: ID3v2Header.length)
-            .flatMap { .fromOptional(ID3v2Header($0), error: .damaged) }
+    static func read(_ section: ByteSection) -> Result<Tag, ByteReaderError> {
+        section.decode(at: 0, upTo: ID3v2Header.length) { ID3v2Header($0) }
+            .flatMap { .fromOptional($0, error: .damaged) }
             .bind { header in section.section(at: ID3v2Header.length, count: header.contentSize) }
             .bind { header, content in texts(in: content, header) }
             .map { header, _, texts in
@@ -42,7 +42,7 @@ enum ID3v2 {
 
     /// Reads the texts of the wanted frames.
     private static func texts(in content: ByteSection, _ header: ID3v2Header) -> Result<
-        [TagText], MediaTagsError
+        [TagText], ByteReaderError
     > {
         guard let layout = header.layout else {
             return .success([])
@@ -55,12 +55,12 @@ enum ID3v2 {
             .map { $0.compact() }
     }
 
-    /// Undoes the unsynchronization of a whole tag, if necessary. See `Data.synchronized`.
+    /// Undoes the unsynchronization of a whole tag, if necessary. See `RawSpan.synchronized`.
     ///
     /// Before version 2.4, the sizes of the frames do not include the added zeros. The zeros must
     /// therefore be removed before the frames are read.
     private static func synchronized(_ content: ByteSection, _ header: ID3v2Header) -> Result<
-        ByteSection, MediaTagsError
+        ByteSection, ByteReaderError
     > {
         header.isUnsynchronized && header.layout != .v24
             ? content.synchronized()
@@ -70,11 +70,11 @@ enum ID3v2 {
     /// Returns the content without the optional second header at its start.
     private static func withoutExtendedHeader(
         _ content: ByteSection, _ header: ID3v2Header
-    ) -> Result<ByteSection, MediaTagsError> {
+    ) -> Result<ByteSection, ByteReaderError> {
         guard header.hasExtendedHeader else {
             return .success(content)
         }
-        return content.integer(UInt32.self, at: 0, .big)
+        return content.integer(UInt32.self, at: 0, order: .bigEndian)
             // In version 2.4 the size includes its own four bytes
             .map { header.layout == .v24 ? $0.synchsafe : Int($0) + 4 }
             .flatMap { .fromOptional($0, error: .damaged) }
@@ -90,7 +90,7 @@ struct ID3v2Header {
     /// The layout of the frames, or `nil` if the version of the tag is not known.
     let layout: ID3v2Layout?
     /// A Boolean value that indicates whether the tag has added zeros. See
-    /// `Data.synchronized`.
+    /// `RawSpan.synchronized`.
     let isUnsynchronized: Bool
     /// A Boolean value that indicates whether a second header comes before the frames.
     let hasExtendedHeader: Bool
@@ -100,11 +100,11 @@ struct ID3v2Header {
     let tagSize: Int
 
     /// Decodes a header. The result is `nil` if the bytes are not a valid header.
-    init?(_ bytes: Data) {
+    init?(_ bytes: RawSpan) {
         guard bytes.starts(with: ID3v2.marker),
-            let version = bytes.integer(UInt8.self, at: 3, .big),
-            let flags = bytes.integer(UInt8.self, at: 5, .big),
-            let size = bytes.integer(UInt32.self, at: 6, .big).flatMap(\.synchsafe)
+            let version = bytes.byte(at: 3),
+            let flags = bytes.byte(at: 5),
+            let size = bytes.integer(UInt32.self, at: 6, order: .bigEndian).flatMap(\.synchsafe)
         else {
             return nil
         }

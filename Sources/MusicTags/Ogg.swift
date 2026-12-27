@@ -1,6 +1,6 @@
+import Bytes
 import BytesReader
 import FP
-import Foundation
 
 /// Reads the tags of Ogg files.
 ///
@@ -9,11 +9,34 @@ import Foundation
 /// contains the tags.
 enum Ogg {
     /// The first four bytes of each page.
-    static let marker = Data("OggS".utf8)
+    static let marker = Array("OggS".utf8)
     /// The length of the header of a page before the list of its segments, in bytes.
     private static let headerLength = 27
     /// The maximum number of segments in one page.
     private static let maximumSegments = 255
+
+    /// The encoding of the audio.
+    private enum Codec {
+        case vorbis, opus, flac
+
+        private static let vorbisMarker = [1] + Array("vorbis".utf8)
+        private static let opusMarker = Array("OpusHead".utf8)
+        private static let flacMarker = [0x7F] + Array("FLAC".utf8)
+
+        /// Finds out which encoding the first bytes of the first packet name. The result is `nil`
+        /// for an encoding that is not known.
+        init?(_ start: RawSpan) {
+            if start.starts(with: Self.vorbisMarker) {
+                self = .vorbis
+            } else if start.starts(with: Self.opusMarker) {
+                self = .opus
+            } else if start.starts(with: Self.flacMarker) {
+                self = .flac
+            } else {
+                return nil
+            }
+        }
+    }
 
     /// Reads the tags of a file.
     static func tags(in file: ByteSection) -> Result<MusicTags, MediaTagsError> {
@@ -22,28 +45,24 @@ enum Ogg {
             .flatMap { packets in
                 .fromOptional(packets.count >= 2 ? (packets[0], packets[1]) : nil, error: .damaged)
             }
-            .bind { sound, _ in sound.read(at: 0, upTo: 8) }
-            .flatMap { _, comments, codec in tags(in: comments, codec: codec) }
+            .bind { sound, _ in sound.decode(at: 0, upTo: 8) { Codec($0) } }
+            .flatMap { _, comments, codec in
+                Result.success(codec).mapFound { codec in tags(in: comments, codec) }
+            }
+            .mapError(MediaTagsError.init)
+            .flatMap { tags in .fromOptional(tags, error: .unsupportedFormat) }
     }
 
     /// Reads the tags in the second packet.
-    ///
-    /// - Parameters:
-    ///   - comments: The second packet.
-    ///   - codec: The first bytes of the first packet, which name the encoding of the audio.
-    private static func tags(in comments: ByteSection, codec: Data) -> Result<
-        MusicTags, MediaTagsError
+    private static func tags(in comments: ByteSection, _ codec: Codec) -> Result<
+        MusicTags, ByteReaderError
     > {
-        if codec.starts(with: [1] + Data("vorbis".utf8)) {
+        switch codec {
             // The packet starts with a 3 and "vorbis"
-            comments.section(from: 7).flatMap(VorbisComments.tags(in:))
-        } else if codec.starts(with: Data("OpusHead".utf8)) {
+            case .vorbis: comments.section(from: 7).flatMap(VorbisComments.tags(in:))
             // The packet starts with "OpusTags"
-            comments.section(from: 8).flatMap(VorbisComments.tags(in:))
-        } else if codec.starts(with: [0x7F] + Data("FLAC".utf8)) {
-            FLAC.tags(inBlock: comments)
-        } else {
-            .failure(.unsupportedFormat)
+            case .opus: comments.section(from: 8).flatMap(VorbisComments.tags(in:))
+            case .flac: FLAC.tags(inBlocks: comments)
         }
     }
 
@@ -68,14 +87,14 @@ enum Ogg {
     }
 
     /// Joins the parts in the pages of one stream to packets.
-    private static func packets(of pages: [Page]) -> Result<[ByteSection], MediaTagsError> {
+    private static func packets(of pages: [Page]) -> Result<[ByteSection], ByteReaderError> {
         pages.flatMap(\.parts)
             .split(after: \.isEnd)
             .traverse { parts in ByteSection.joined(parts.map(\.content)) }
     }
 
     /// Reads the pages of the first stream in a file, up to the end of its second packet.
-    private static func firstPages(in file: ByteSection) -> Result<[Page], MediaTagsError> {
+    private static func firstPages(in file: ByteSection) -> Result<[Page], ByteReaderError> {
         unfold(from: (offset: 0, stream: UInt32?.none, packets: 2)) { offset, stream, packets in
             guard packets > 0 else {
                 return .success(nil)
@@ -92,10 +111,10 @@ enum Ogg {
 
     /// Reads the header of the page at `offset`.
     private static func page(in file: ByteSection, at offset: Int) -> Result<
-        Page, MediaTagsError
+        Page, ByteReaderError
     > {
-        file.read(at: offset, upTo: headerLength + maximumSegments)
-            .flatMap { header in .fromOptional(fields(of: header), error: .damaged) }
+        file.decode(at: offset, upTo: headerLength + maximumSegments, fields)
+            .flatMap { .fromOptional($0, error: .damaged) }
             .flatMap { stream, lengths in
                 parts(in: file, from: offset + headerLength + lengths.count, lengths)
                     .map { parts in
@@ -111,25 +130,25 @@ enum Ogg {
     ///
     /// - Returns: The number of the stream and the length of each segment, or `nil` if the bytes
     ///   are not a valid header.
-    private static func fields(of header: Data) -> (stream: UInt32, lengths: Data)? {
+    private static func fields(of header: RawSpan) -> (stream: UInt32, lengths: [UInt8])? {
         guard header.starts(with: marker),
-            let stream = header.integer(UInt32.self, at: 14, .little),
-            let count = header.integer(UInt8.self, at: 26, .big),
-            let lengths = header.bytes(at: headerLength, count: Int(count))
+            let stream = header.integer(UInt32.self, at: 14, order: .littleEndian),
+            let count = header.byte(at: headerLength - 1).map(Int.init)
         else {
             return nil
         }
-        return (stream, lengths)
+        let lengths = header.extracting(droppingFirst: headerLength).extracting(first: count)
+        return lengths.byteCount == count ? (stream, [UInt8](lengths)) : nil
     }
 
     /// Joins the segments of a page to parts of packets.
     ///
     /// A packet continues after a segment of 255 bytes. A shorter segment is the last one of its
     /// packet.
-    private static func parts(in file: ByteSection, from start: Int, _ lengths: Data) -> Result<
-        [Part], MediaTagsError
+    private static func parts(in file: ByteSection, from start: Int, _ lengths: [UInt8]) -> Result<
+        [Part], ByteReaderError
     > {
-        let sizes = Array(lengths).split(after: { $0 < 255 }).map { segments in
+        let sizes = lengths.split(after: { $0 < 255 }).map { segments in
             (length: segments.reduce(0) { $0 + Int($1) }, isEnd: segments.last != 255)
         }
         let starts = sizes.reduce(into: [start]) { $0.append($0[$0.count - 1] + $1.length) }

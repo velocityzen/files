@@ -1,6 +1,5 @@
-import BytesReader
+import Bytes
 import FP
-import Foundation
 
 /// Reads the `INFO` list of a WAV file, which is a list of small chunks with one value each.
 enum RIFFInfo {
@@ -11,8 +10,8 @@ enum RIFFInfo {
     private static let wanted = names.all.sorted().compactMap(ChunkName.init)
 
     /// Reads the tags in the chunks of a file. Each tag is `nil` if the file has no `INFO` list.
-    static func tags(in chunks: [Chunk]) -> Result<MusicTags, MediaTagsError> {
-        chunks.list("INFO")
+    static func tags(in chunks: [Chunk]) -> Result<MusicTags, ByteReaderError> {
+        chunks.list(ofType: "INFO")
             .map { $0 ?? [] }
             .flatMap { values in
                 wanted.traverse { name in

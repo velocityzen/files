@@ -1,13 +1,16 @@
+import Bytes
 import BytesReader
 import FP
-import Foundation
 
 /// Finds the EXIF block in a JPEG file, which is a list of segments and then the pixels.
+///
+/// This does not use the JPEG layout of the Bytes package, because that layout permits only a few
+/// bytes of padding before a marker.
 enum JPEG {
     /// The label before an EXIF block.
     ///
     /// The standard has a second zero after it, but some programs write another byte there.
-    static let exifLabel = Data("Exif\0".utf8)
+    static let exifLabel = Array("Exif\0".utf8)
 
     /// The place of the content of a segment. A segment without content has a length of zero.
     private struct Segment {
@@ -19,7 +22,7 @@ enum JPEG {
     /// Finds the first segment that contains an EXIF block.
     ///
     /// - Returns: The block with its label, or `nil` if there is none before the pixels.
-    static func exif(in file: ByteSection) -> Result<ByteSection?, MediaTagsError> {
+    static func exif(in file: ByteSection) -> Result<ByteSection?, ByteReaderError> {
         // A marker of two bytes starts the file
         unfold(from: 2, until: \.isEXIF) { segment(in: file, at: $0) }
             .map { segments in segments.last(where: \.isEXIF) }
@@ -30,10 +33,10 @@ enum JPEG {
     ///
     /// - Returns: The segment and the offset of the next one, or `nil` if the pixels start here.
     private static func segment(in file: ByteSection, at offset: Int) -> Result<
-        (value: Segment, next: Int)?, MediaTagsError
+        (value: Segment, next: Int)?, ByteReaderError
     > {
-        file.read(at: offset, upTo: 10).flatMap { header in
-            guard header.first == 0xFF, let marker = header.integer(UInt8.self, at: 1, .big) else {
+        file.decode(at: offset, upTo: 10) { header in
+            guard header.byte(at: 0) == 0xFF, let marker = header.byte(at: 1) else {
                 return .failure(.damaged)
             }
             return switch marker {
@@ -46,7 +49,8 @@ enum JPEG {
                 default:
                     length(in: header).map { length in
                         let isEXIF =
-                            marker == 0xE1 && header.dropFirst(4).starts(with: exifLabel)
+                            marker == 0xE1
+                            && header.extracting(droppingFirst: 4).starts(with: exifLabel)
                         return (
                             Segment(start: offset + 4, length: length, isEXIF: isEXIF),
                             offset + 4 + length
@@ -54,12 +58,15 @@ enum JPEG {
                     }
             }
         }
+        .flatMap(\.self)
     }
 
     /// Returns the length of the content. The length in the header includes its own two bytes.
-    private static func length(in header: Data) -> Result<Int, MediaTagsError> {
+    private static func length(in header: RawSpan) -> Result<Int, ByteReaderError> {
         .fromOptional(
-            header.integer(UInt16.self, at: 2, .big).flatMap { $0 >= 2 ? Int($0) - 2 : nil },
+            header.integer(UInt16.self, at: 2, order: .bigEndian).flatMap {
+                $0 >= 2 ? Int($0) - 2 : nil
+            },
             error: .damaged)
     }
 }

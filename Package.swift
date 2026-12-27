@@ -39,6 +39,8 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
+        // Before version 1.0.0, a new minor version of Bytes can change its API
+        .package(url: "https://github.com/velocityzen/Bytes", .upToNextMinor(from: "0.4.0")),
         .package(url: "https://github.com/velocityzen/fp-swift", from: "4.9.0"),
         .package(url: "https://github.com/velocityzen/fp-swift-bracket", from: "3.0.3"),
         .package(url: "https://github.com/velocityzen/ProgramStatus", from: "0.4.1"),
@@ -59,10 +61,12 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
-        // The code that all tag libraries use to read bytes safely, also from a damaged file
+        // The code that several tag libraries share, such as the error and the dates. The Bytes
+        // package reads the files.
         .target(
             name: "BytesReader",
             dependencies: [
+                .product(name: "Bytes", package: "Bytes"),
                 .product(name: "FP", package: "fp-swift"),
                 .product(name: "FPBracket", package: "fp-swift-bracket"),
             ],
@@ -72,6 +76,7 @@ let package = Package(
             name: "ImageTags",
             dependencies: [
                 "BytesReader",
+                .product(name: "Bytes", package: "Bytes"),
                 .product(name: "FP", package: "fp-swift"),
             ],
             swiftSettings: tagSettings
@@ -80,6 +85,7 @@ let package = Package(
             name: "MusicTags",
             dependencies: [
                 "BytesReader",
+                .product(name: "Bytes", package: "Bytes"),
                 .product(name: "FP", package: "fp-swift"),
             ],
             swiftSettings: tagSettings
@@ -88,6 +94,7 @@ let package = Package(
             name: "VideoTags",
             dependencies: [
                 "BytesReader",
+                .product(name: "Bytes", package: "Bytes"),
                 .product(name: "FP", package: "fp-swift"),
             ],
             swiftSettings: tagSettings
@@ -140,11 +147,13 @@ let package = Package(
 let hegel: Target.Dependency = .product(
     name: "HegelTesting", package: "hegel-swift", condition: .when(platforms: [.macOS, .linux]))
 
+let bytes: Target.Dependency = .product(name: "Bytes", package: "Bytes")
+
 // Makes damaged files for the property tests of all tag libraries
 package.targets.append(
     .target(
         name: "MediaFuzzing",
-        dependencies: ["BytesReader", hegel],
+        dependencies: ["BytesReader", bytes, hegel],
         path: "Tests/MediaFuzzing",
         swiftSettings: tagSettings
     )
@@ -159,13 +168,13 @@ for library in ["BytesReader", "ImageTags", "MusicTags", "VideoTags"] {
     package.targets += [
         .testTarget(
             name: "\(library)Tests",
-            dependencies: tested(library) + ["MediaSamples"],
+            dependencies: tested(library) + ["MediaSamples", bytes],
             path: "Tests/\(library)",
             swiftSettings: tagSettings
         ),
         .testTarget(
             name: "\(library)PropertyTests",
-            dependencies: tested(library) + ["MediaFuzzing", "MediaSamples", hegel],
+            dependencies: tested(library) + ["MediaFuzzing", "MediaSamples", bytes, hegel],
             swiftSettings: tagSettings
         ),
     ]

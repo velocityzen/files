@@ -1,6 +1,7 @@
 // Hegel runs on macOS and Linux only
 #if os(macOS) || os(Linux)
 
+import Bytes
 import BytesReader
 import Foundation
 import HegelTesting
@@ -15,7 +16,7 @@ extension VideoTags {
     static func read(
         _ file: [UInt8], limit: Int = ByteReader.defaultLimit
     ) -> Result<VideoTags, MediaTagsError> {
-        readTags(from: ByteReader(Data(file), limit: limit), in: formats)
+        readTags(from: ByteReader(file, limit: limit), in: formats)
     }
 }
 

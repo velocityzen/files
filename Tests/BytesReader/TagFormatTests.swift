@@ -2,23 +2,24 @@ import Foundation
 import MediaSamples
 import Testing
 
+import Bytes
 @testable import BytesReader
 
 @Suite("Tag formats")
 struct TagFormatTests {
     /// Formats whose tags are their own name and the size of the file
     private static let formats = [
-        format("JPEG", ["jpg", "jpeg"], Data([0xFF, 0xD8]), at: 0),
-        format("HEIC", ["heic"], Data("ftyp".utf8), at: 4),
+        format("JPEG", ["jpg", "jpeg"], [0xFF, 0xD8], at: 0),
+        format("HEIC", ["heic"], Array("ftyp".utf8), at: 4),
     ]
 
     private static func format(
-        _ name: String, _ extensions: Set<String>, _ signature: Data, at offset: Int
+        _ name: String, _ extensions: Set<String>, _ signature: [UInt8], at offset: Int
     ) -> TagFormat<String> {
         TagFormat(
             fileExtensions: extensions,
-            recognizes: { $0.bytes(at: offset, count: signature.count) == signature },
-            read: { .success("\(name) \($0.size)") })
+            recognizes: { $0.extracting(droppingFirst: offset).starts(with: signature) },
+            read: { file -> Result<String, ByteReaderError> in .success("\(name) \(file.size)") })
     }
 
     @Test("The extensions are those of all formats")
@@ -51,6 +52,15 @@ struct TagFormatTests {
                         == .failure(.unsupportedFormat))
             }
         }
+    }
+
+    @Test("A format can fail because it does not support what it found in the file")
+    func unsupported() {
+        let format = TagFormat<String>(
+            fileExtensions: ["jpg"], recognizes: { _ in true },
+            read: { _ -> Result<String, MediaTagsError> in .failure(.unsupportedFormat) })
+        let canon = MediaSamples.path("Canon.jpg", .image)
+        #expect(readTags(at: canon, in: [format]) == .failure(.unsupportedFormat))
     }
 
     @Test("The limit covers the signature and the format's own reads together")

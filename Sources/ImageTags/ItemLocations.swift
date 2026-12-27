@@ -1,6 +1,5 @@
-import BytesReader
+import Bytes
 import FP
-import Foundation
 
 /// The `iloc` box of a HEIF file, which says where the pieces of each item are.
 ///
@@ -37,7 +36,7 @@ struct ItemLocations {
     ///
     /// - Parameter bytes: The content of the box.
     /// - Returns: The locations, or `nil` if the box is damaged or has a version that is not known.
-    static func read(_ bytes: Data) -> ItemLocations? {
+    static func read(_ bytes: [UInt8]) -> ItemLocations? {
         var fields = BigEndianFields(bytes)
         guard let version = fields.next(bytes: 1), version <= 2, fields.next(bytes: 3) != nil,
             let widths = fields.next(bytes: 2), let count = fields.next(bytes: version < 2 ? 2 : 4)
@@ -56,7 +55,7 @@ struct ItemLocations {
     ///
     /// - Parameter fields: The numbers in the box, from the start of the location.
     /// - Returns: The location and the numbers after it.
-    func next(in fields: BigEndianFields) -> Result<(Location, BigEndianFields), MediaTagsError> {
+    func next(in fields: BigEndianFields) -> Result<(Location, BigEndianFields), ByteReaderError> {
         var fields = fields
         guard let item = fields.next(bytes: widths.item),
             let method = fields.next(bytes: widths.method),
@@ -87,11 +86,11 @@ struct ItemLocations {
 
 /// Reads big-endian numbers of different widths, one after another.
 struct BigEndianFields {
-    private let bytes: Data
+    private let bytes: [UInt8]
     /// The offset where the next number starts.
     private var offset = 0
 
-    init(_ bytes: Data) {
+    init(_ bytes: [UInt8]) {
         self.bytes = bytes
     }
 
@@ -100,13 +99,10 @@ struct BigEndianFields {
     /// - Parameter width: The number of bytes. A number with no bytes has the value 0.
     /// - Returns: The number, or `nil` if bytes are missing or the number is too large for `Int`.
     mutating func next(bytes width: Int) -> Int? {
-        guard width <= 8, width <= bytes.count - offset else {
-            return nil
+        guard width > 0 else {
+            return 0
         }
         defer { offset += width }
-        return Int(
-            exactly: bytes.withUnsafeBytes { bytes in
-                bytes[offset..<offset + width].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-            })
+        return bytes.span.bytes.integer(at: offset, count: width, order: .bigEndian)
     }
 }

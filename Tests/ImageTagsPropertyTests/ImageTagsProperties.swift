@@ -1,6 +1,7 @@
 // Hegel runs on macOS and Linux only
 #if os(macOS) || os(Linux)
 
+import Bytes
 import BytesReader
 import Foundation
 import HegelTesting
@@ -13,7 +14,7 @@ import Testing
 @Suite("Image tags properties", .hegel)
 struct ImageTagsProperties {
     static func read(_ bytes: [UInt8]) -> Result<ImageTags, MediaTagsError> {
-        readTags(from: ByteReader(Data(bytes)), in: ImageTags.formats)
+        readTags(from: ByteReader(bytes), in: ImageTags.formats)
     }
 
     /// Words with spaces around them, short enough to fit in an entry or too long for one
@@ -152,10 +153,10 @@ struct ImageTagsProperties {
         let start =
             box("ftyp", Array("heic".utf8) + [0, 0, 0, 0] + Array("mif1".utf8))
             + box("meta", [0, 0, 0, 0] + metadata)
-        let reader = ByteReader(size: size, limit: ByteReader.defaultLimit) { buffer, offset in
-            buffer.initializeMemory(as: UInt8.self, repeating: 0)
-            buffer.copyBytes(from: start.dropFirst(offset).prefix(buffer.count))
-            return .success(buffer.count)
+        let reader = ByteReader(size: size, limit: ByteReader.defaultLimit) { bytes, offset in
+            for byte in start.dropFirst(offset).prefix(bytes.freeCapacity) { bytes.append(byte) }
+            bytes.append(repeating: 0, count: bytes.freeCapacity)
+            return .success(())
         }
         #expect(readTags(from: reader, in: ImageTags.formats) == .failure(.damaged))
     }

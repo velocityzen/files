@@ -1,3 +1,4 @@
+import Bytes
 import Foundation
 
 /// The reason why the tags of a file cannot be read.
@@ -18,6 +19,17 @@ public enum MediaTagsError: Error, Sendable, Equatable, LocalizedError {
     ///
     /// The limit protects your app from files that are made to keep a parser busy.
     case readLimitExceeded
+
+    /// Creates the error of a tag library from the error of a read.
+    @usableFromInline
+    package init(_ error: ByteReaderError) {
+        self =
+            switch error {
+                case .unreadable(let reason, _): .unreadable(reason)
+                case .damaged: .damaged
+                case .readLimitExceeded: .readLimitExceeded
+            }
+    }
 
     /// A description that can follow the path of the file.
     public var errorDescription: String? {

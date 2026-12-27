@@ -1,5 +1,5 @@
+import Bytes
 import FP
-import Foundation
 
 /// Reads the values that describe an MP4 or QuickTime file.
 ///
@@ -10,8 +10,8 @@ package enum Movie {
     /// The box can come after gigabytes of audio and video. Those are skipped, not read.
     ///
     /// - Returns: The content of the box, or `nil` if the file has none.
-    package static func box(in file: ByteSection) -> Result<ByteSection?, MediaTagsError> {
-        file.chunk("moov", .iso)
+    package static func box(in file: ByteSection) -> Result<ByteSection?, ByteReaderError> {
+        file.chunk(named: "moov", layout: .iso)
     }
 
     /// Reads the values that have one of the wanted names.
@@ -27,10 +27,10 @@ package enum Movie {
     /// - Returns: The values in file order. The user data comes first.
     package static func items(
         in movie: ByteSection, named wanted: Set<String>
-    ) -> Result<[MovieValue], MediaTagsError> {
+    ) -> Result<[MovieValue], ByteReaderError> {
         userData(in: movie)
-            .flatMapFound { $0.chunk("meta", .iso) }
-            .bind { _ in movie.chunk("meta", .iso) }
+            .flatMapFound { $0.chunk(named: "meta", layout: .iso) }
+            .bind { _ in movie.chunk(named: "meta", layout: .iso) }
             .map { first, second in [first, second].compact() }
             .flatMap { lists in lists.traverse { items(inMetadata: $0, named: wanted) } }
             .map { $0.flatMap(\.self) }
@@ -39,11 +39,13 @@ package enum Movie {
     /// Reads the values with the wanted names from one `meta` box.
     private static func items(
         inMetadata metadata: ByteSection, named wanted: Set<String>
-    ) -> Result<[MovieValue], MediaTagsError> {
+    ) -> Result<[MovieValue], ByteReaderError> {
         boxes(in: metadata)
-            .bind { boxes in boxes.chunk("keys", .iso).mapFound(keys) }
+            .bind { boxes in boxes.chunk(named: "keys", layout: .iso).mapFound(keys) }
             .bind { boxes, _ in
-                boxes.chunk("ilst", .iso).mapFound { list in list.chunks(.iso) }
+                boxes.chunk(named: "ilst", layout: .iso).mapFound { list in
+                    list.chunks(layout: .iso)
+                }
             }
             .flatMap { _, keys, items in
                 (items ?? []).traverse { item in
@@ -64,9 +66,9 @@ package enum Movie {
     ///   - wanted: The names of four characters of the texts to read.
     package static func userTexts(
         in movie: ByteSection, named wanted: Set<String>
-    ) -> Result<[MovieValue], MediaTagsError> {
+    ) -> Result<[MovieValue], ByteReaderError> {
         userData(in: movie)
-            .mapFound { list in list.chunks(.iso) }
+            .mapFound { list in list.chunks(layout: .iso) }
             .map { texts in (texts ?? []).filter { wanted.contains($0.name.text) } }
             .flatMap { texts in texts.traverse(MovieValue.readText) }
             .map { $0.compact() }
@@ -80,21 +82,20 @@ package enum Movie {
     /// - Returns: The date, or `nil` if the header has none.
     package static func creationDate(
         in movie: ByteSection
-    ) -> Result<CaptureDate?, MediaTagsError> {
-        movie.chunk("mvhd", .iso)
-            .mapFound { header in header.read(at: 0, upTo: 12) }
-            .map { header in header.flatMap(creationDate(ofHeader:)) }
+    ) -> Result<CaptureDate?, ByteReaderError> {
+        movie.chunk(named: "mvhd", layout: .iso)
+            .flatMapFound { header in header.decode(at: 0, upTo: 12, creationDate(ofHeader:)) }
     }
 
     /// Decodes the creation date in the first bytes of an `mvhd` box.
     ///
     /// The first byte is the version of the box. In version 0 the date has 32 bits, and in later
     /// versions it has 64 bits.
-    private static func creationDate(ofHeader header: Data) -> CaptureDate? {
+    private static func creationDate(ofHeader header: RawSpan) -> CaptureDate? {
         let written =
-            header.first == 0
-            ? header.integer(UInt32.self, at: 4, .big).map(Int.init)
-            : header.integer(UInt64.self, at: 4, .big).flatMap(Int.init(exactly:))
+            header.byte(at: 0) == 0
+            ? header.integer(UInt32.self, at: 4, order: .bigEndian).map(Int.init)
+            : header.integer(UInt64.self, at: 4, order: .bigEndian).flatMap(Int.init(exactly:))
         return written.flatMap { seconds in
             // The format counts seconds from 1904. A date before 1970 comes from a program that
             // counted from 1970 by mistake.
@@ -108,10 +109,10 @@ package enum Movie {
     ///
     /// Some dashcams store private data in this box instead of a list of boxes. The result is `nil`
     /// for such a file, as if the box did not exist.
-    private static func userData(in movie: ByteSection) -> Result<ByteSection?, MediaTagsError> {
-        movie.chunk("udta", .iso).flatMapFound { box in
-            box.read(at: 0, upTo: 4).map { start in
-                let length = start.integer(UInt32.self, at: 0, .big).map(Int.init) ?? 0
+    private static func userData(in movie: ByteSection) -> Result<ByteSection?, ByteReaderError> {
+        movie.chunk(named: "udta", layout: .iso).flatMapFound { box in
+            box.decode(at: 0, upTo: 4) { start in
+                let length = start.integer(UInt32.self, at: 0, order: .bigEndian).map(Int.init) ?? 0
                 return length == 1 || length >= 8 && length <= box.size ? box : nil
             }
         }
@@ -120,10 +121,9 @@ package enum Movie {
     /// Returns the part of a `meta` box that contains its boxes.
     ///
     /// MP4 writes a version of four bytes before the boxes, and QuickTime does not.
-    private static func boxes(in metadata: ByteSection) -> Result<ByteSection, MediaTagsError> {
-        metadata.read(at: 0, upTo: 8).flatMap { start in
-            metadata.section(from: start.name(at: 4) == "hdlr" ? 0 : 4)
-        }
+    private static func boxes(in metadata: ByteSection) -> Result<ByteSection, ByteReaderError> {
+        metadata.decode(at: 0, upTo: 8) { start in start.name(at: 4) == "hdlr" ? 0 : 4 }
+            .flatMap { offset in metadata.section(from: offset) }
     }
 
     /// Reads the long names in a `keys` box.
@@ -132,13 +132,15 @@ package enum Movie {
     /// length, the type of the name, and the name itself.
     ///
     /// - Returns: The long names, by the four bytes that a value has in place of a short name.
-    private static func keys(in box: ByteSection) -> Result<[ChunkName: String], MediaTagsError> {
+    private static func keys(in box: ByteSection) -> Result<[ChunkName: String], ByteReaderError> {
         box.loaded()
-            .flatMap { box in box.chunks(.iso, from: 8) }
-            .flatMap { keys in keys.traverse { $0.content.readAll() } }
+            .flatMap { box in box.chunks(layout: .iso, from: 8) }
+            .flatMap { keys in
+                keys.traverse { key in key.content.decode { $0.text(encoding: .utf8) } }
+            }
             .map { names in
                 names.enumerated().reduce(into: [:]) { keys, name in
-                    keys[ChunkName(code: UInt32(name.offset + 1))] = name.element.text(.utf8)
+                    keys[ChunkName(code: UInt32(name.offset + 1))] = name.element
                 }
             }
     }

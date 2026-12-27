@@ -1,6 +1,6 @@
+import Bytes
 import BytesReader
 import FP
-import Foundation
 
 /// The tags in a Matroska file.
 ///
@@ -40,7 +40,7 @@ struct MatroskaTags {
     /// Reads all tags of a segment.
     ///
     /// - Parameter elements: The elements that describe the file.
-    static func read(_ elements: [EBMLElement]) -> Result<MatroskaTags, MediaTagsError> {
+    static func read(_ elements: [EBMLElement]) -> Result<MatroskaTags, ByteReaderError> {
         elements.children(of: Matroska.Identifier.tags)
             .map { children in children.filter { $0.identifier == Identifier.tag } }
             .flatMap { tags in tags.traverse(values) }
@@ -79,7 +79,7 @@ struct MatroskaTags {
     }
 
     /// Reads the values of one tag. The result is empty if the tag is about a part of the file.
-    private static func values(of tag: EBMLElement) -> Result<[Tag], MediaTagsError> {
+    private static func values(of tag: EBMLElement) -> Result<[Tag], ByteReaderError> {
         tag.children()
             .bind { children in level(children) }
             .flatMap { children, level in
@@ -93,27 +93,27 @@ struct MatroskaTags {
     }
 
     /// Reads the level of a tag, or `nil` if the tag is about a part of the file, such as a track.
-    private static func level(_ children: [EBMLElement]) -> Result<Int?, MediaTagsError> {
+    private static func level(_ children: [EBMLElement]) -> Result<Int?, ByteReaderError> {
         children.children(of: Identifier.targets)
             .bind { targets in
                 targets.filter { Identifier.others.contains($0.identifier) }
-                    .traverse { $0.content.readAll() }
+                    .traverse { part in part.content.decode { $0.isZero } }
             }
             .bind { targets, _ in targets.number(Identifier.level) }
-            .map { _, others, level in
+            .map { _, areZero, level in
                 // Zero means all tracks, so the tag is about the whole file. Other identifiers
                 // are random, and half of them are too large for `Int`.
-                others.allSatisfy { $0.allSatisfy { $0 == 0 } } ? level ?? Level.episode : nil
+                areZero.allSatisfy(\.self) ? level ?? Level.episode : nil
             }
     }
 
     /// Reads one value, or `nil` if it has no name or no text.
-    private static func value(of tag: EBMLElement, level: Int) -> Result<Tag?, MediaTagsError> {
+    private static func value(of tag: EBMLElement, level: Int) -> Result<Tag?, ByteReaderError> {
         tag.children()
-            .bind { parts in parts.bytes(Identifier.name) }
-            .bind { parts, _ in parts.bytes(Identifier.text) }
+            .bind { parts in parts.text(Identifier.name) }
+            .bind { parts, _ in parts.text(Identifier.text) }
             .map { _, name, text in
-                guard let name = name?.text(.utf8), let text = text?.text(.utf8) else {
+                guard let name, let text else {
                     return nil
                 }
                 return Tag(level: level, name: name.uppercased(), text: text)

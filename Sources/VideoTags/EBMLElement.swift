@@ -1,11 +1,14 @@
+import Bytes
 import BytesReader
 import FP
-import Foundation
 
 /// One element of an EBML file.
 ///
 /// EBML is the binary format on which Matroska and WebM files are based. An element has an
 /// identifier, a length and a content. The content can be a value or a list of other elements.
+///
+/// This does not use the EBML layout of the Bytes package, because that layout does not read a file
+/// that ends early.
 struct EBMLElement {
     /// The number that says what the element is. See ``Matroska/Identifier``.
     let identifier: UInt32
@@ -29,7 +32,7 @@ extension ByteSection {
     ///   - isLast: Returns `true` for the last element to list. The default lists all.
     func elements(
         canEndEarly: Bool = false, until isLast: (EBMLElement) -> Bool = { _ in false }
-    ) -> Result<[EBMLElement], MediaTagsError> {
+    ) -> Result<[EBMLElement], ByteReaderError> {
         unfold(from: 0, until: isLast) { offset in
             offset < size ? element(at: offset, canEndEarly: canEndEarly) : .success(nil)
         }
@@ -43,12 +46,12 @@ extension ByteSection {
     ///     the end of this section. If it is `false`, this is a failure.
     /// - Returns: The element and the offset of the next one, which is always larger than `offset`.
     func element(at offset: Int, canEndEarly: Bool) -> Result<
-        (value: EBMLElement, next: Int)?, MediaTagsError
+        (value: EBMLElement, next: Int)?, ByteReaderError
     > {
-        read(at: offset, upTo: EBMLHeader.longest).flatMap { bytes in
-            guard let header = EBMLHeader(bytes) else {
+        decode(at: offset, upTo: EBMLHeader.longest) { EBMLHeader($0) }.flatMap { header in
+            guard let header else {
                 // Only the last bytes of the section can be too few for a header
-                return canEndEarly && bytes.count < EBMLHeader.longest
+                return canEndEarly && size - offset < EBMLHeader.longest
                     ? .success(nil) : .failure(.damaged)
             }
             let start = offset + header.length
@@ -70,11 +73,11 @@ extension ByteSection {
     }
 
     /// Reads the identifier of the element at `offset`, or `nil` if no element can be there.
-    func identifier(at offset: Int) -> Result<UInt32?, MediaTagsError> {
+    func identifier(at offset: Int) -> Result<UInt32?, ByteReaderError> {
         guard offset < size else {
             return .success(nil)
         }
-        return read(at: offset, upTo: EBMLHeader.longest).map { EBMLHeader($0)?.identifier }
+        return decode(at: offset, upTo: EBMLHeader.longest) { EBMLHeader($0)?.identifier }
     }
 }
 
@@ -90,7 +93,7 @@ private struct EBMLHeader {
     let length: Int
 
     /// Decodes a header. The result is `nil` if the bytes are not a valid header.
-    init?(_ bytes: Data) {
+    init?(_ bytes: RawSpan) {
         guard let identifier = bytes.ebmlNumber(at: 0), identifier.width <= 4,
             let size = bytes.ebmlNumber(at: identifier.width)
         else {
@@ -99,9 +102,9 @@ private struct EBMLHeader {
         // The highest bit that is set says how wide a number is. This bit is part of an
         // identifier, but not of a length. If all other bits of a length are set, the length is
         // not known.
-        let widthBit = UInt64(1) << (7 * size.width)
+        let widthBit = 1 << (7 * size.width)
         self.identifier = UInt32(truncatingIfNeeded: identifier.value)
-        self.contentSize = size.value == widthBit * 2 - 1 ? nil : Int(size.value - widthBit)
+        self.contentSize = size.value == widthBit * 2 - 1 ? nil : size.value - widthBit
         self.length = identifier.width + size.width
     }
 
@@ -114,20 +117,15 @@ private struct EBMLHeader {
     }
 }
 
-extension Data {
+extension RawSpan {
     /// Reads a number of variable width, from one to eight bytes.
     ///
     /// The position of the highest bit that is set gives the width. The value includes this bit.
-    fileprivate func ebmlNumber(at offset: Int) -> (value: UInt64, width: Int)? {
-        withUnsafeBytes { bytes in
-            guard bytes.indices.contains(offset), bytes[offset] != 0 else {
-                return nil
-            }
-            let width = bytes[offset].leadingZeroBitCount + 1
-            guard width <= bytes.count - offset else {
-                return nil
-            }
-            return (bytes[offset..<offset + width].reduce(0) { $0 << 8 | UInt64($1) }, width)
+    fileprivate func ebmlNumber(at offset: Int) -> (value: Int, width: Int)? {
+        guard let first = byte(at: offset), first != 0 else {
+            return nil
         }
+        let width = first.leadingZeroBitCount + 1
+        return integer(at: offset, count: width, order: .bigEndian).map { ($0, width) }
     }
 }

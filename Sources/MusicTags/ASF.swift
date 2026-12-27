@@ -1,6 +1,6 @@
+import Bytes
 import BytesReader
 import FP
-import Foundation
 
 /// Reads the tags of WMA files, which use the ASF format.
 ///
@@ -9,17 +9,17 @@ import Foundation
 /// names.
 enum ASF {
     /// The identifier of the header, which is at the start of each file.
-    static let marker = Data([
+    static let marker: [UInt8] = [
         0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0xA6, 0xD9, 0, 0xAA, 0, 0x62, 0xCE, 0x6C,
-    ])
+    ]
     /// The identifier of the object with the title and the artist.
-    private static let description = Data([
+    private static let description: [UInt8] = [
         0x33, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0xA6, 0xD9, 0, 0xAA, 0, 0x62, 0xCE, 0x6C,
-    ])
+    ]
     /// The identifier of the object with all other values.
-    private static let moreValues = Data([
+    private static let moreValues: [UInt8] = [
         0x40, 0xA4, 0xD0, 0xD2, 0x07, 0xE3, 0xD2, 0x11, 0x97, 0xF0, 0, 0xA0, 0xC9, 0x5E, 0xA8, 0x50,
-    ])
+    ]
 
     /// The names of the values. The parser gives the names `TITLE` and `AUTHOR` to the title and
     /// the artist, because they have no name in the file.
@@ -34,12 +34,12 @@ enum ASF {
         /// The length of the start of an object: the identifier and a length of eight bytes.
         static let headerLength = 24
 
-        let identifier: Data
+        let identifier: [UInt8]
         let content: ByteSection
     }
 
     /// Reads the tags of a file.
-    static func tags(in file: ByteSection) -> Result<MusicTags, MediaTagsError> {
+    static func tags(in file: ByteSection) -> Result<MusicTags, ByteReaderError> {
         // The header is also an object. Six bytes come before the objects in it.
         object(in: file, at: 0)
             .flatMap { header in objects(in: header.content, from: 6) }
@@ -49,7 +49,7 @@ enum ASF {
 
     /// Lists the objects in the header. This reads only the start of each object.
     private static func objects(in header: ByteSection, from start: Int) -> Result<
-        [Object], MediaTagsError
+        [Object], ByteReaderError
     > {
         unfold(from: start) { offset in
             guard header.size - offset >= Object.headerLength else {
@@ -63,24 +63,23 @@ enum ASF {
 
     /// Reads the start of the object at `offset`.
     private static func object(in section: ByteSection, at offset: Int) -> Result<
-        Object, MediaTagsError
+        Object, ByteReaderError
     > {
-        section.read(at: offset, count: Object.headerLength)
-            .bind { header in
-                // The length includes the start of the object
-                Result.fromOptional(
-                    header.integer(UInt64.self, at: 16, .little).flatMap(Int.init(exactly:)),
-                    error: .damaged)
+        section.decode(at: offset, upTo: Object.headerLength) { header in
+            // The length includes the start of the object
+            header.integer(at: 16, count: 8, order: .littleEndian).map { length in
+                (identifier: [UInt8](header.extracting(first: 16)), length: length)
             }
-            .bind { _, length in
-                section.section(
-                    at: offset + Object.headerLength, count: length - Object.headerLength)
-            }
-            .map { header, _, content in Object(identifier: header.prefix(16), content: content) }
+        }
+        .flatMap { .fromOptional($0, error: .damaged) }
+        .flatMap { identifier, length in
+            section.section(at: offset + Object.headerLength, count: length - Object.headerLength)
+                .map { content in Object(identifier: identifier, content: content) }
+        }
     }
 
     /// Reads the wanted texts of an object. The result is empty for an object without tags.
-    private static func texts(of object: Object) -> Result<[TagText], MediaTagsError> {
+    private static func texts(of object: Object) -> Result<[TagText], ByteReaderError> {
         switch object.identifier {
             case description: titleAndArtist(in: object.content)
             case moreValues: values(in: object.content)
@@ -93,24 +92,25 @@ enum ASF {
     /// The object contains five lengths and then five texts. The title and the artist are the first
     /// two texts.
     private static func titleAndArtist(in content: ByteSection) -> Result<
-        [TagText], MediaTagsError
+        [TagText], ByteReaderError
     > {
-        content.integer(UInt16.self, at: 0, .little).map(Int.init)
-            .bind { _ in content.integer(UInt16.self, at: 2, .little).map(Int.init) }
-            .bind { title, _ in content.read(at: 10, count: title) }
-            .bind { title, artist, _ in content.read(at: 10 + title, count: artist) }
-            .map { _, _, title, artist in
-                [
-                    TagText(name: "TITLE", text: title.text(.utf16(.little))),
-                    TagText(name: "AUTHOR", text: artist.text(.utf16(.little))),
-                ]
-                .compact()
+        content.integer(UInt16.self, at: 0, order: .littleEndian).map(Int.init)
+            .bind { _ in content.integer(UInt16.self, at: 2, order: .littleEndian).map(Int.init) }
+            .bind { title, _ in content.section(at: 10, count: title) }
+            .bind { title, artist, _ in content.section(at: 10 + title, count: artist) }
+            .flatMap { _, _, title, artist in
+                [("TITLE", title), ("AUTHOR", artist)].traverse { name, value in
+                    value.decode { bytes in
+                        TagText(name: name, text: bytes.text(encoding: .utf16LittleEndian))
+                    }
+                }
             }
+            .map { $0.compact() }
     }
 
     /// Reads the wanted values in a list. The number of values comes first.
-    private static func values(in content: ByteSection) -> Result<[TagText], MediaTagsError> {
-        content.integer(UInt16.self, at: 0, .little)
+    private static func values(in content: ByteSection) -> Result<[TagText], ByteReaderError> {
+        content.integer(UInt16.self, at: 0, order: .littleEndian)
             .flatMap { count in
                 unfold(from: (offset: 2, left: Int(count))) { offset, left in
                     left == 0
@@ -125,49 +125,74 @@ enum ASF {
 
     /// Reads the value at `offset`.
     ///
-    /// Each entry has the length of the name, the name, the type of the value, its length, and the
-    /// value itself.
-    ///
     /// - Returns: The text, or `nil` if the value is not wanted, with the offset of the next entry.
     private static func value(in content: ByteSection, at offset: Int) -> Result<
-        (TagText?, next: Int), MediaTagsError
+        (TagText?, next: Int), ByteReaderError
     > {
-        content.integer(UInt16.self, at: offset, .little).map(Int.init)
-            .bind { nameLength in content.read(at: offset + 2, count: nameLength + 4) }
-            .bind { nameLength, start in
-                Result.fromOptional(
-                    start.integer(UInt16.self, at: nameLength + 2, .little).map(Int.init),
-                    error: .damaged)
+        content.integer(UInt16.self, at: offset, order: .littleEndian).map(Int.init)
+            .flatMap { nameLength in
+                content.decode(at: offset + 2, upTo: nameLength + 4) {
+                    ValueStart($0, nameLength: nameLength)
+                }
             }
-            .bind { nameLength, _, length in
-                content.section(at: offset + 2 + nameLength + 4, count: length)
+            .flatMap { .fromOptional($0, error: .damaged) }
+            .bind { start in
+                content.section(at: offset + 2 + start.length, count: start.valueLength)
             }
-            .bind { nameLength, start, _, value in
-                text(
-                    of: value, type: start.integer(UInt16.self, at: nameLength, .little),
-                    name: start.prefix(nameLength).text(.utf16(.little))?.uppercased())
-            }
-            .map { nameLength, _, length, _, text in (text, offset + 2 + nameLength + 4 + length) }
+            .bind { start, value in text(of: value, start) }
+            .map { start, value, text in (text, offset + 2 + start.length + value.size) }
     }
 
     /// Reads a value as text, or `nil` if it is not wanted.
-    private static func text(of value: ByteSection, type: UInt16?, name: String?) -> Result<
-        TagText?, MediaTagsError
+    private static func text(of value: ByteSection, _ start: ValueStart) -> Result<
+        TagText?, ByteReaderError
     > {
-        guard let name, wanted.contains(name) else {
+        guard let name = start.name, wanted.contains(name) else {
             return .success(nil)
         }
-        return value.readAll().map { bytes in
+        return value.decode { bytes in
             let text: String? =
-                switch type {
-                    case 0: bytes.text(.utf16(.little))
-                    case 3: bytes.integer(UInt32.self, at: 0, .little).map(String.init)
-                    case 4: bytes.integer(UInt64.self, at: 0, .little).map(String.init)
-                    case 5: bytes.integer(UInt16.self, at: 0, .little).map(String.init)
+                switch start.type {
+                    case 0: bytes.text(encoding: .utf16LittleEndian)
+                    case 3:
+                        bytes.integer(UInt32.self, at: 0, order: .littleEndian).map(String.init)
+                    case 4:
+                        bytes.integer(UInt64.self, at: 0, order: .littleEndian).map(String.init)
+                    case 5:
+                        bytes.integer(UInt16.self, at: 0, order: .littleEndian).map(String.init)
                     // Binary data or a Boolean value
                     default: nil
                 }
             return TagText(name: name, text: text)
+        }
+    }
+
+    /// The part of an entry between the length of its name and its value.
+    ///
+    /// It contains the name, the type of the value, and the length of the value.
+    private struct ValueStart {
+        /// The name in uppercase, or `nil` if it is not valid text.
+        let name: String?
+        /// The number of the type of the value, such as 0 for text.
+        let type: UInt16
+        /// The length of the value, in bytes.
+        let valueLength: Int
+        /// The length of this part, in bytes.
+        let length: Int
+
+        /// Decodes the start of an entry. The result is `nil` if the bytes end too early.
+        init?(_ bytes: RawSpan, nameLength: Int) {
+            guard let type = bytes.integer(UInt16.self, at: nameLength, order: .littleEndian),
+                let valueLength = bytes.integer(
+                    UInt16.self, at: nameLength + 2, order: .littleEndian)
+            else {
+                return nil
+            }
+            self.name = bytes.extracting(first: nameLength)
+                .text(encoding: .utf16LittleEndian)?.uppercased()
+            self.type = type
+            self.valueLength = Int(valueLength)
+            self.length = nameLength + 4
         }
     }
 }

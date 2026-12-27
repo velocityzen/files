@@ -1,6 +1,15 @@
 {
-  "originHash" : "88bbde8d8240135557099f266188cd8a1abed225ef9ad006439789914042e2ff",
+  "originHash" : "28183f6b9890e05df652fbc842f2683febb754a6f41e8c0a314c88af43031125",
   "pins" : [
+    {
+      "identity" : "bytes",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/velocityzen/Bytes",
+      "state" : {
+        "revision" : "fbf735213873312b0b24fcf6b280db362a86241d",
+        "version" : "0.4.0"
+      }
+    },
     {
       "identity" : "fp-swift",
       "kind" : "remoteSourceControl",

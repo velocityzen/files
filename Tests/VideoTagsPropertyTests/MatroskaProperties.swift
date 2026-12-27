@@ -1,6 +1,7 @@
 // Hegel runs on macOS and Linux only
 #if os(macOS) || os(Linux)
 
+import Bytes
 import BytesReader
 import Foundation
 import HegelTesting

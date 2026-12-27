@@ -1,3 +1,4 @@
+import Bytes
 import BytesReader
 import FP
 
@@ -17,7 +18,7 @@ enum EXIF {
     /// Reads the tags in an EXIF block.
     ///
     /// - Parameter block: The block, from the first byte of its TIFF header.
-    static func tags(in block: ByteSection) -> Result<ImageTags, MediaTagsError> {
+    static func tags(in block: ByteSection) -> Result<ImageTags, ByteReaderError> {
         TIFFDirectory.first(in: block)
             .bind { image in image.directory(details) }
             .flatMap { image, details in tags(image: image, details: details) }
@@ -29,7 +30,7 @@ enum EXIF {
     ///   - image: The directory that describes the image.
     ///   - details: The directory that describes how the photo was taken.
     static func tags(image: TIFFDirectory?, details: TIFFDirectory?) -> Result<
-        ImageTags, MediaTagsError
+        ImageTags, ByteReaderError
     > {
         flatten(
             // Some raw files have the date in the directory of the image
@@ -45,7 +46,7 @@ enum EXIF {
     ///
     /// Sony cameras write a row of dashes if they do not recognize the lens. The result is `nil`
     /// for such a text.
-    private static func lens(in details: TIFFDirectory?) -> Result<String?, MediaTagsError> {
+    private static func lens(in details: TIFFDirectory?) -> Result<String?, ByteReaderError> {
         (details?.text(lens) ?? .success(nil)).map { lens in
             lens.flatMap { $0.allSatisfy { $0 == "-" } ? nil : $0 }
         }
@@ -56,7 +57,7 @@ enum EXIF {
     /// This ignores the third date of EXIF, `DateTime`, because image editors change it when they
     /// save the file.
     private static func captureDate(in directories: [TIFFDirectory]) -> Result<
-        CaptureDate?, MediaTagsError
+        CaptureDate?, ByteReaderError
     > {
         [original, digitized]
             .flatMap { tag in directories.map { (tag, $0) } }
