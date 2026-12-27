@@ -558,7 +558,7 @@ Skipped files do not change the exit code. An exception is a file that cannot be
 
 ### JSON output
 
-With `--format json`, the standard output has only JSON. Messages go to the standard error output. The order of the keys can change.
+With `--format json`, the standard output has only JSON. Messages go to the standard error output. The keys and the files are sorted, and the operations have the order in which they run. The same result always gives the same text.
 
 `compare` prints these keys:
 
@@ -578,22 +578,22 @@ files sync /source /backup --dry-run --format json
 
 ```json
 {
-  "summary" : {
-    "failed" : 0,
-    "succeeded" : 1,
-    "total" : 1
-  },
   "failedOperations" : [
 
   ],
   "operations" : [
     {
-      "type" : "+",
-      "path" : "new-file.txt",
       "left" : "\/source\/new-file.txt",
-      "right" : "\/backup\/new-file.txt"
+      "path" : "new-file.txt",
+      "right" : "\/backup\/new-file.txt",
+      "type" : "+"
     }
-  ]
+  ],
+  "summary" : {
+    "failed" : 0,
+    "succeeded" : 1,
+    "total" : 1
+  }
 }
 ```
 

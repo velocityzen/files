@@ -93,23 +93,31 @@ struct TagsReport {
             case .failure(let missing): "no new path: \(missing.localizedDescription)"
         }
     }
+}
 
-    // MARK: - JSON
+extension TagsReport: Encodable {
+    private enum CodingKeys: String, CodingKey {
+        case path, tags, newPath, missingTags, error
+    }
 
-    /// The dictionary to print for the format `json`.
-    var json: [String: Any] {
-        var entry: [String: Any] = ["path": path]
+    /// Writes the JSON form, which has the tags or an error.
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(path, forKey: .path)
         switch content {
-            case .failure(let problem): entry["error"] = problem.description
+            case .failure(let problem): try container.encode(problem.description, forKey: .error)
             case .success(let content):
-                entry["tags"] = Dictionary(
-                    content.values.map { ($0.tag.rawValue, $0.text) }, uniquingKeysWith: { $1 })
+                try container.encode(
+                    Dictionary(
+                        content.values.map { ($0.tag.rawValue, $0.text) },
+                        uniquingKeysWith: { $1 }),
+                    forKey: .tags)
                 switch content.newPath {
-                    case .success(let path): entry["newPath"] = path
-                    case .failure(let missing): entry["missingTags"] = missing.tags
+                    case .success(let path): try container.encode(path, forKey: .newPath)
+                    case .failure(let missing):
+                        try container.encode(missing.tags, forKey: .missingTags)
                     case nil: break
                 }
         }
-        return entry
     }
 }

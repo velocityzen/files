@@ -132,7 +132,7 @@ extension Files {
 
             switch diffResult {
                 case .success(let diff):
-                    OutputFormatter.printDifferenceResults(
+                    try OutputFormatter.printDifferenceResults(
                         diff: diff, format: format, verbose: verbose)
                     let unreadable = diff.unreadableFiles.count
                     guard unreadable == 0 else {

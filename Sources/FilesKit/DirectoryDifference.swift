@@ -146,7 +146,10 @@ public struct DirectoryDifference: Sendable, Codable {
         try container.encode(Array(modified).sorted(), forKey: .modified)
         try container.encode(matches, forKey: .matches)
         try container.encode(Array(skipped).sorted(), forKey: .skipped)
-        try container.encode(skipReasons.mapValues(\.description), forKey: .skipReasons)
+        // Each skipped item has a reason, also if it is the usual one
+        let reasons = skipReasons.merging(
+            skipped.map { ($0, skipReason(for: $0)) }, uniquingKeysWith: { known, _ in known })
+        try container.encode(reasons.mapValues(\.description), forKey: .skipReasons)
         try container.encode(newPaths, forKey: .newPaths)
 
         let summary = Summary(

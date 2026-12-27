@@ -76,6 +76,71 @@ struct CLIOutputTests {
         }
     }
 
+    @Test(
+        "Two runs on the same folders print the same JSON",
+        arguments: [
+            ["compare", "left", "right"], ["compare", "left", "right", "--match-precision", "0.7"],
+            ["sync", "left", "right", "--dry-run", "--deletions"],
+            ["sync", "left", "right", "--dry-run", "--two-way"],
+            ["cp", "left", "right", "--dry-run", "--show-more-right"],
+            ["cp", "left", "closed/right"], ["tags", "left/a1.txt", "left/a2.txt"],
+        ])
+    func sameJSON(arguments: [String]) throws {
+        var files: [String: String] = [:]
+        for index in 0..<12 {
+            files["left/a\(index).txt"] = "left"
+            files["left/both\(index)/b.txt"] = "left"
+            files["right/both\(index)/b.txt"] = "right"
+            files["right/c\(index).txt"] = "right"
+        }
+        // Each copy into this folder fails, because a file has the name of the folder
+        files["closed/right/both0"] = "a file"
+        let directory = try TestHelpers.createTestDirectory(files: files)
+        defer { try? TestHelpers.cleanupTestDirectory(directory) }
+        for index in 0..<12 {
+            try FileManager.default.createSymbolicLink(
+                atPath: directory.appending(path: "left/link\(index)").path(percentEncoded: false),
+                withDestinationPath: "a0.txt")
+        }
+
+        // Each process has another order for its dictionaries
+        let outputs = try (0..<3).map { _ in
+            if arguments[0] == "cp", !arguments.contains("--dry-run") {
+                try FileManager.default.removeItem(at: directory.appending(path: "closed/right"))
+                try FileManager.default.createDirectory(
+                    at: directory.appending(path: "closed/right"),
+                    withIntermediateDirectories: true)
+                try Data("a file".utf8).write(to: directory.appending(path: "closed/right/both0"))
+            }
+            let result = try TestHelpers.runFiles(
+                arguments + ["--format", "json"], in: directory)
+            return String(decoding: result.stdout, as: UTF8.self)
+        }
+        #expect(outputs[0].count > 100)
+        #expect(Set(outputs).count == 1)
+    }
+
+    @Test("The JSON has the message of an error, and not its name in the code")
+    func jsonError() throws {
+        let directory = try TestHelpers.createTestDirectory(files: ["a/b/c.txt": "c"])
+        defer { try? TestHelpers.cleanupTestDirectory(directory) }
+        let result = try TestHelpers.runFiles(
+            ["sync", "a", "a/b", "--format", "json"], in: directory)
+        #expect(result.status == 1)
+        let json = try #require(
+            try JSONSerialization.jsonObject(with: result.stdout) as? [String: Any])
+        let failures = try #require(json["failedOperations"] as? [[String: String]])
+        #expect(
+            failures.map { $0["error"] } == [
+                DirectorySyncError.nestedDirectories("a/b", "a").localizedDescription
+            ])
+    }
+
+    @Test("A value that cannot be written as JSON is an error")
+    func noJSON() {
+        #expect(throws: ExitCode(2)) { try OutputFormatter.printJSON([Double.nan]) }
+    }
+
     /// Changes the title of a terminal and its color
     private static let escape = "\u{1B}]0;x\u{07}\u{1B}[31m\u{9B}7m"
 

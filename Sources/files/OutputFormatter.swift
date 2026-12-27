@@ -99,14 +99,15 @@ enum OutputFormatter {
     ///   - results: The last result of each operation.
     ///   - verbose: Pass `true` to list each file.
     ///   - dryRun: Pass `true` if no file was changed.
+    /// - Throws: An exit code if the results cannot be written as JSON.
     static func printResults(
         format: OutputFormat, results: [OperationResult], verbose: Bool, dryRun: Bool
-    ) {
+    ) throws {
         switch format {
             case .text:
                 printTextFormat(results: results, verbose: verbose, dryRun: dryRun)
             case .json:
-                printJSONFormat(results: results)
+                try printJSON(TransferReport(results))
             case .summary:
                 printSummaryFormat(results: results, dryRun: dryRun)
         }
@@ -219,45 +220,6 @@ enum OutputFormatter {
         printLine(" \(operation.type) \(operation.pathDescription)\(existing ?? "")")
     }
 
-    private static func printJSONFormat(results: [OperationResult]) {
-        let operations = results.operations.map { op in
-            var entry = [
-                "type": String(describing: op.type),
-                "path": op.relativePath,
-                "left": op.left ?? "",
-                "right": op.right,
-            ]
-            entry["reason"] = op.reason
-            entry["newPath"] = op.newPath
-            entry["existingPath"] = op.existingPath
-            return entry
-        }
-
-        let failedOps = results.failedOperations.map { (operation, error) in
-            var entry = [
-                "type": String(describing: operation.type),
-                "path": operation.relativePath,
-                "left": operation.left ?? "",
-                "right": operation.right,
-                "error": String(describing: error),
-            ]
-            entry["newPath"] = operation.newPath
-            return entry
-        }
-
-        let resultDict: [String: Any] = [
-            "operations": operations,
-            "failedOperations": failedOps,
-            "summary": [
-                "total": results.operations.count,
-                "succeeded": results.succeeded,
-                "failed": results.failed,
-            ],
-        ]
-
-        printJSON(resultDict)
-    }
-
     private static func printSummaryFormat(results: [OperationResult], dryRun: Bool) {
         let operations = fileOperations(results)
         let (copies, updates, deletes, infos) = groupOperations(operations)
@@ -291,14 +253,15 @@ enum OutputFormatter {
     ///   - diff: The differences.
     ///   - format: The output format.
     ///   - verbose: Pass `true` to list each file.
+    /// - Throws: An exit code if the differences cannot be written as JSON.
     static func printDifferenceResults(
         diff: DirectoryDifference, format: OutputFormat, verbose: Bool
-    ) {
+    ) throws {
         switch format {
             case .text:
                 printDifferenceTextFormat(diff: diff, verbose: verbose)
             case .json:
-                printDifferenceJSONFormat(diff: diff)
+                try printJSON(diff)
             case .summary:
                 printDifferenceSummaryFormat(diff: diff)
         }
@@ -389,32 +352,6 @@ enum OutputFormatter {
         }
     }
 
-    private static func printDifferenceJSONFormat(diff: DirectoryDifference) {
-        let result: [String: Any] = [
-            "onlyInLeft": Array(diff.onlyInLeft).sorted(),
-            "onlyInRight": Array(diff.onlyInRight).sorted(),
-            "modified": Array(diff.modified).sorted(),
-            "common": Array(diff.common).sorted(),
-            "matches": diff.matches,
-            "skipped": Array(diff.skipped).sorted(),
-            "skipReasons": Dictionary(
-                uniqueKeysWithValues: diff.skipped.map {
-                    ($0, diff.skipReason(for: $0).description)
-                }
-            ),
-            "newPaths": diff.newPaths,
-            "summary": [
-                "onlyInLeftCount": diff.onlyInLeft.count,
-                "onlyInRightCount": diff.onlyInRight.count,
-                "modifiedCount": diff.modified.count,
-                "commonCount": diff.common.count,
-                "identical": !diff.hasDifferences && diff.unreadableFiles.isEmpty,
-            ],
-        ]
-
-        printJSON(result)
-    }
-
     private static func printDifferenceSummaryFormat(diff: DirectoryDifference) {
         let identical =
             diff.hasDifferences ? "no" : diff.unreadableFiles.isEmpty ? "yes" : "unknown"
@@ -430,16 +367,6 @@ enum OutputFormatter {
     }
 
     // MARK: - Utility Functions
-
-    /// Prints a dictionary or an array as JSON.
-    static func printJSON(_ object: Any) {
-        if let jsonData = try? JSONSerialization.data(
-            withJSONObject: object, options: .prettyPrinted),
-            let jsonString = String(data: jsonData, encoding: .utf8)
-        {
-            print(jsonString)
-        }
-    }
 
     /// Groups operations by their type.
     private static func groupOperations(_ operations: [FileOperation]) -> (

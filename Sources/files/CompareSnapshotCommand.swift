@@ -50,7 +50,7 @@ extension Files {
                     right: rightPath
                 )
 
-                OutputFormatter.printDifferenceResults(
+                try OutputFormatter.printDifferenceResults(
                     diff: diff,
                     format: format,
                     verbose: verbose

@@ -366,7 +366,7 @@ public func directorySync(
     // The sync never changes items that are not files or folders, such as symbolic links. It also
     // does not copy files for which a pattern gives no usable path. If a file cannot be read, the
     // sync did not do its work, so this is an error.
-    steps += diff.skipped.map { path in
+    steps += diff.skipped.sorted().map { path in
         let reason = diff.skipReason(for: path)
         let operation = FileOperation(
             type: .skip, relativePath: path, left: joinPath(leftBase, path),

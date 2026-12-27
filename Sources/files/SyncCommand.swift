@@ -200,14 +200,9 @@ extension Files {
                 onTagsRead: TagProgress(then: status.message).show
             )
 
-            var latestResults: [FileOperation: OperationResult] = [:]
+            var latestResults = LatestResults()
             for await result in progressStream {
-                let operation =
-                    switch result {
-                        case .success(let success): success.operation
-                        case .failure(let failure): failure.operation
-                    }
-                latestResults[operation] = result
+                latestResults.add(result)
                 if !isMute {
                     progress.print(result)
                 }
@@ -216,9 +211,9 @@ extension Files {
 
             progress.finish()
 
-            let results = Array(latestResults.values)
+            let results = latestResults.all
 
-            OutputFormatter.printResults(
+            try OutputFormatter.printResults(
                 format: format,
                 results: results,
                 verbose: listsFiles,

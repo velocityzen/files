@@ -44,7 +44,7 @@ extension Files {
             let reports = TagsReport.all(paths, patterns: patterns)
             switch format {
                 case .text: reports.forEach { print($0.text) }
-                case .json: OutputFormatter.printJSON(reports.map(\.json))
+                case .json: try OutputFormatter.printJSON(reports)
             }
             if reports.contains(where: \.isFailed) { throw ExitCode(1) }
         }

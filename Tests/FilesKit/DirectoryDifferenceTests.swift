@@ -2102,7 +2102,13 @@ struct DirectoryDifferenceProperties {
             #expect(loaded.modified == diff.modified)
             #expect(loaded.matches == diff.matches)
             #expect(loaded.skipped == diff.skipped)
-            #expect(loaded.skipReasons == diff.skipReasons)
+            // Each skipped item has a reason in the file
+            let paths = diff.skipped.union(diff.skipReasons.keys)
+            #expect(Set(loaded.skipReasons.keys) == paths)
+            #expect(
+                paths.allSatisfy {
+                    loaded.skipReason(for: $0).description == diff.skipReason(for: $0).description
+                })
             #expect(loaded.newPaths == diff.newPaths)
         }
     }
