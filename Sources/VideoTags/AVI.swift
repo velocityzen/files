@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 /// Reads the tags of AVI files, which are RIFF files with the tags in two lists.
 enum AVI {

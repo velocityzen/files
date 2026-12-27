@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 /// The tags in a Matroska file.
 ///

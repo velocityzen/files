@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 /// Reads the ID3v2 tag, which MP3 files have at the start, and WAV and AIFF files in a chunk.
 ///

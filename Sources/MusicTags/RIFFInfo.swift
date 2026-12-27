@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 /// Reads the `INFO` list of a WAV file, which is a list of small chunks with one value each.
 enum RIFFInfo {

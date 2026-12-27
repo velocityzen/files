@@ -1,6 +1,6 @@
 import Testing
 
-@testable import MediaBytes
+@testable import BytesReader
 
 /// The helpers that go through a file step by step
 @Suite("Steps")

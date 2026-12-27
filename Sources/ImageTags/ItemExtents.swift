@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 /// The places of the bytes of one item in a HEIF file.
 struct ItemExtents {

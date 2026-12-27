@@ -5,7 +5,7 @@ import Foundation
 import HegelTesting
 import Testing
 
-@testable import MediaBytes
+@testable import BytesReader
 
 /// Values in bytes against references that work on plain arrays, a byte at a time
 @Suite("Values in bytes properties", .hegel)

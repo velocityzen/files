@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 /// Finds the EXIF block in a JPEG file, which is a list of segments and then the pixels.
 enum JPEG {

@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 /// Finds the EXIF block in HEIC and AVIF files.
 ///

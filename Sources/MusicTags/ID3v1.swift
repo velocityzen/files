@@ -1,5 +1,5 @@
+import BytesReader
 import Foundation
-import MediaBytes
 
 /// Reads the ID3v1 tag, the oldest tag of MP3 files.
 ///

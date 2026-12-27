@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 /// Reads CR3 files, the raw files of newer Canon cameras.
 ///

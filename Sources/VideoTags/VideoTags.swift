@@ -1,6 +1,6 @@
-@_exported import struct MediaBytes.CaptureDate
-@_exported import enum MediaBytes.MediaTagsError
-import MediaBytes
+@_exported import struct BytesReader.CaptureDate
+@_exported import enum BytesReader.MediaTagsError
+import BytesReader
 
 /// The tags of a video file, such as the title of a film or the date of a recording.
 ///
@@ -66,7 +66,7 @@ public struct VideoTags: Sendable, Equatable {
     ///
     /// Use this set to find the files that are of interest, for example in a folder. The library
     /// itself uses the content of a file to find its format, not the extension.
-    public static let fileExtensions = MediaBytes.fileExtensions(of: formats)
+    public static let fileExtensions = BytesReader.fileExtensions(of: formats)
 
     /// Reads the tags of a video file.
     ///

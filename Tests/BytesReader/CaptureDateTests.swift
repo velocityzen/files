@@ -1,6 +1,6 @@
 import Testing
 
-@testable import MediaBytes
+@testable import BytesReader
 
 @Suite("Capture date")
 struct CaptureDateTests {

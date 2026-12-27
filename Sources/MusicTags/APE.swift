@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 /// Reads the APE tag at the end of Monkey's Audio and WavPack files.
 ///

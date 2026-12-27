@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 /// One frame of an ID3v2 tag, which has a name and a value.
 struct ID3v2Frame {

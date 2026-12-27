@@ -61,7 +61,7 @@ let package = Package(
         ),
         // The code that all tag libraries use to read bytes safely, also from a damaged file
         .target(
-            name: "MediaBytes",
+            name: "BytesReader",
             dependencies: [
                 .product(name: "FP", package: "fp-swift"),
                 .product(name: "FPBracket", package: "fp-swift-bracket"),
@@ -71,7 +71,7 @@ let package = Package(
         .target(
             name: "ImageTags",
             dependencies: [
-                "MediaBytes",
+                "BytesReader",
                 .product(name: "FP", package: "fp-swift"),
             ],
             swiftSettings: tagSettings
@@ -79,7 +79,7 @@ let package = Package(
         .target(
             name: "MusicTags",
             dependencies: [
-                "MediaBytes",
+                "BytesReader",
                 .product(name: "FP", package: "fp-swift"),
             ],
             swiftSettings: tagSettings
@@ -87,7 +87,7 @@ let package = Package(
         .target(
             name: "VideoTags",
             dependencies: [
-                "MediaBytes",
+                "BytesReader",
                 .product(name: "FP", package: "fp-swift"),
             ],
             swiftSettings: tagSettings
@@ -144,7 +144,7 @@ let hegel: Target.Dependency = .product(
 package.targets.append(
     .target(
         name: "MediaFuzzing",
-        dependencies: ["MediaBytes", hegel],
+        dependencies: ["BytesReader", hegel],
         path: "Tests/MediaFuzzing",
         swiftSettings: tagSettings
     )
@@ -152,10 +152,10 @@ package.targets.append(
 
 /// Returns the dependencies that all tests of a library need.
 func tested(_ library: String) -> [Target.Dependency] {
-    Set([library, "MediaBytes"]).sorted().map { .target(name: $0) }
+    Set([library, "BytesReader"]).sorted().map { .target(name: $0) }
 }
 
-for library in ["MediaBytes", "ImageTags", "MusicTags", "VideoTags"] {
+for library in ["BytesReader", "ImageTags", "MusicTags", "VideoTags"] {
     package.targets += [
         .testTarget(
             name: "\(library)Tests",

@@ -1,6 +1,6 @@
-@_exported import struct MediaBytes.CaptureDate
-@_exported import enum MediaBytes.MediaTagsError
-import MediaBytes
+@_exported import struct BytesReader.CaptureDate
+@_exported import enum BytesReader.MediaTagsError
+import BytesReader
 
 /// The tags of an image file, such as the date of the photo and the name of the camera.
 ///
@@ -56,7 +56,7 @@ public struct ImageTags: Sendable, Equatable {
     ///
     /// Use this set to find the files that are of interest, for example in a folder. The library
     /// itself uses the content of a file to find its format, not the extension.
-    public static let fileExtensions = MediaBytes.fileExtensions(of: formats)
+    public static let fileExtensions = BytesReader.fileExtensions(of: formats)
 
     /// Reads the tags of an image file.
     ///

@@ -2,7 +2,7 @@ import Foundation
 import MediaSamples
 import Testing
 
-@testable import MediaBytes
+@testable import BytesReader
 
 @Suite("Tag formats")
 struct TagFormatTests {

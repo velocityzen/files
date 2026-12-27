@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 /// Reads the tags of MP4 files that contain only audio, such as the files of iTunes.
 enum M4A {

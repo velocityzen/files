@@ -5,7 +5,7 @@ import Foundation
 import HegelTesting
 import Testing
 
-@testable import MediaBytes
+@testable import BytesReader
 
 @Suite("Joined sections properties", .hegel)
 struct JoinedSectionsProperties {

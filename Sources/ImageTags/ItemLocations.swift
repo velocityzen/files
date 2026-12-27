@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 /// The `iloc` box of a HEIF file, which says where the pieces of each item are.
 ///

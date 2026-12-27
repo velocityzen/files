@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 /// One directory of a TIFF structure, which is a list of numbered values.
 ///

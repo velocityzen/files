@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import MediaBytes
+@testable import BytesReader
 
 @Suite("Chunks")
 struct ChunksTests {

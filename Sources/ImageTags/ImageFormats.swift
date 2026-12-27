@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 // Each image format stores the EXIF block in a different place. An image without a block is not
 // damaged. It only has no tags.

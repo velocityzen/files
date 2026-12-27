@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 extension EBMLElement {
     /// Reads the elements in this one.

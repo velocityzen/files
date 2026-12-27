@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 extension TagFormat<MusicTags> {
     /// FLAC files.

@@ -1,7 +1,7 @@
+import BytesReader
 import Foundation
 import HegelTesting
 import ImageTags
-import MediaBytes
 import MusicTags
 import Testing
 import VideoTags

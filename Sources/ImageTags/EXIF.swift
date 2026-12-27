@@ -1,5 +1,5 @@
+import BytesReader
 import FP
-import MediaBytes
 
 /// Reads the tags in an EXIF block. The block has the structure of a TIFF file.
 enum EXIF {

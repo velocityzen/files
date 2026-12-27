@@ -5,7 +5,7 @@ import Foundation
 import HegelTesting
 import Testing
 
-@testable import MediaBytes
+@testable import BytesReader
 
 @Suite("Chunks properties", .hegel)
 struct ChunksProperties {

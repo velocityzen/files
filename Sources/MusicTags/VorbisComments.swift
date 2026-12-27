@@ -1,6 +1,6 @@
+import BytesReader
 import FP
 import Foundation
-import MediaBytes
 
 /// Reads Vorbis comments, the tags of FLAC, Ogg Vorbis and Opus files.
 ///

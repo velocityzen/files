@@ -6,7 +6,7 @@ import HegelTesting
 import MediaSamples
 import Testing
 
-@testable import MediaBytes
+@testable import BytesReader
 
 /// The reader against an array of the same bytes and a budget kept beside it
 @Suite("Byte reader properties", .hegel)

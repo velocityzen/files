@@ -1,5 +1,5 @@
+import BytesReader
 import Foundation
-import MediaBytes
 import MediaSamples
 import Testing
 
