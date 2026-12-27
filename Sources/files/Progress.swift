@@ -48,8 +48,8 @@ struct ProgressPrinter {
             // The comparison is not an operation on a file. The summary shows its error.
             case .failure(let failure) where failure.operation.type == .compare: return
             case .failure(let failure):
-                let full =
-                    line(operation, bytes: 0) + " ❌ \(failure.error.localizedDescription)\n"
+                let reason = OutputFormatter.printable(failure.error.localizedDescription)
+                let full = line(operation, bytes: 0) + " ❌ \(reason)\n"
                 write(width() == nil ? "\n" + full : "\r\u{001B}[K" + full)
                 current = nil
                 isCut = false
@@ -75,7 +75,13 @@ struct ProgressPrinter {
 
     /// Returns the full line of an operation.
     private func line(_ operation: FileOperation, bytes: Int64) -> String {
-        " \(operation.type) \(operation.pathDescription)" + size(bytes)
+        " \(operation.type) \(path(operation))" + size(bytes)
+    }
+
+    /// Returns the path of an operation without control characters, because these can change the
+    /// state of the terminal.
+    private func path(_ operation: FileOperation) -> String {
+        OutputFormatter.printable(operation.pathDescription)
     }
 
     /// Returns the size in parentheses, or an empty text for zero bytes.
@@ -94,7 +100,7 @@ struct ProgressPrinter {
 
         let head = " \(operation.type) …"
         let tail = size(bytes)
-        let path = operation.pathDescription
+        let path = path(operation)
         var room = width - 1 - columns(head) - columns(tail)
         var start = path.endIndex
         while start > path.startIndex {

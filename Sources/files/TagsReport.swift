@@ -73,7 +73,8 @@ struct TagsReport {
 
     /// The lines to print for the format `text`.
     var text: String {
-        ([path] + lines.map { "  \(OutputFormatter.printable($0))" }).joined(separator: "\n")
+        ([path] + lines.map { "  \($0)" }).map(OutputFormatter.printable)
+            .joined(separator: "\n")
     }
 
     private var lines: [String] {

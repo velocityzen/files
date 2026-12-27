@@ -65,7 +65,7 @@ extension Files {
                             "Error: --pattern is not a valid pattern for \(kind.rawValue) files: \(error.localizedDescription)"
                         let excerpt = OutputFormatter.excerpt(of: pattern, at: error)
                         OutputFormatter.printDiagnostic(
-                            ([description] + excerpt.map { "  \($0)" }).joined(separator: "\n"))
+                            [description] + excerpt.map { "  \($0)" })
                     }
                 }
                 .map(PathPatterns.init)

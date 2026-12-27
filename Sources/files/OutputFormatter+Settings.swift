@@ -47,8 +47,8 @@ extension Result where Failure == SettingErrors {
             case .success(let value): return value
             case .failure(let errors):
                 for error in errors.all {
-                    let lines = OutputFormatter.lines(error, "Error: \(error.localizedDescription)")
-                    OutputFormatter.printDiagnostic(lines.joined(separator: "\n"))
+                    OutputFormatter.printDiagnostic(
+                        OutputFormatter.lines(error, "Error: \(error.localizedDescription)"))
                 }
                 if let error = errors.all.first(where: \.isUnreadable) {
                     OutputFormatter.printDiagnostic(

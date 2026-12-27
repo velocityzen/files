@@ -167,7 +167,7 @@ extension Files {
             let patterns = try patternOptions.patterns(config, twoWay: twoWay).orExit()
 
             if dryRun {
-                OutputFormatter.printDiagnostic("🔍 DRY RUN - No changes will be made\n")
+                OutputFormatter.printDiagnostic("🔍 DRY RUN - No changes will be made", "")
             }
 
             let syncMode: SyncMode =

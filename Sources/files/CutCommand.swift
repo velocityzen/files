@@ -47,7 +47,8 @@ extension Files {
 
         func validate() throws {
             if let encoding, Self.stringEncoding(named: encoding) == nil {
-                throw ValidationError("Unknown encoding '\(encoding)'")
+                throw ValidationError(
+                    "Unknown encoding '\(OutputFormatter.printable(encoding))'")
             }
         }
 
@@ -55,7 +56,7 @@ extension Files {
             Signals.cleanUpBeforeEnd()
             let tracks = try planTracks().get()
             if dryRun {
-                OutputFormatter.printDiagnostic("🔍 DRY RUN - No files will be written\n")
+                OutputFormatter.printDiagnostic("🔍 DRY RUN - No files will be written", "")
                 tracks.forEach { printTrack($0) }
                 Status.done(
                     "Dry run: \(Status.count(tracks.count, "track")) in \(albumName(tracks))")
@@ -75,7 +76,7 @@ extension Files {
 
         /// Prints an error in the cue sheet.
         private func reportCueError(_ error: CueSheetError) {
-            OutputFormatter.printDiagnostic("Error: \(error.localizedDescription)")
+            OutputFormatter.printError(error)
             Status.failed(error.localizedDescription)
         }
 
@@ -124,7 +125,7 @@ extension Files {
                 { printTrack($0.track, mark: "✓") },
                 { failure in
                     printTrack(failure.track, mark: "✗")
-                    print("    Error: \(failure.localizedDescription)")
+                    OutputFormatter.printLine("    Error: \(failure.localizedDescription)")
                 }
             )
         }
@@ -134,8 +135,8 @@ extension Files {
             Void, ExitCode
         > {
             let (cut, failed) = results.separate()
-            print()
-            print("Summary: \(cut.count) cut, \(failed.count) failed")
+            OutputFormatter.printLine()
+            OutputFormatter.printLine("Summary: \(cut.count) cut, \(failed.count) failed")
             guard failed.isEmpty else {
                 Status.failed(
                     "\(failed.count) of \(Status.count(results.count, "track")) failed cutting \(album)"
@@ -155,11 +156,12 @@ extension Files {
 
         /// Prints the file name of a track, with an optional mark before it.
         private func printTrack(_ track: CueTrack, mark: String? = nil) {
-            print([mark, track.fileName].compactMap { $0 }.joined(separator: " "))
+            OutputFormatter.printLine(
+                [mark, track.fileName].compactMap { $0 }.joined(separator: " "))
             if verbose {
                 let end = track.end.map(String.init(describing:)) ?? "end"
                 let source = (track.source as NSString).lastPathComponent
-                print("    \(source) \(track.start)–\(end)")
+                OutputFormatter.printLine("    \(source) \(track.start)–\(end)")
             }
         }
 

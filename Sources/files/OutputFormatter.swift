@@ -14,13 +14,27 @@ enum OutputFormat: String, ExpressibleByArgument, CaseIterable {
 
 /// Prints the results and the messages of the commands.
 enum OutputFormatter {
-    // MARK: - Diagnostics
+    // MARK: - Lines
 
-    /// Prints a message to the standard error output.
+    /// Prints one line for people to the standard output.
+    ///
+    /// Use this for all text except JSON, because a line can contain the name of a file. See
+    /// ``printable(_:)``.
+    static func printLine(_ line: String = "") {
+        print(printable(line))
+    }
+
+    /// Prints the lines of a message to the standard error output.
     ///
     /// The standard output contains only the results, so that another program can read them.
-    static func printDiagnostic(_ message: String) {
-        FileHandle.standardError.write(Data("\(message)\n".utf8))
+    static func printDiagnostic(_ lines: String...) {
+        printDiagnostic(lines)
+    }
+
+    /// Prints the lines of a message to the standard error output.
+    static func printDiagnostic(_ lines: [String]) {
+        let text = lines.map { printable($0) + "\n" }.joined()
+        FileHandle.standardError.write(Data(text.utf8))
     }
 
     // MARK: - Config Printing
@@ -34,21 +48,22 @@ enum OutputFormatter {
                 printDiagnostic("Using config: \(file)")
             }
             if verbose {
-                printDiagnostic("Config settings:\n\(config)")
+                printDiagnostic(
+                    ["Config settings:"] + "\(config)".components(separatedBy: "\n"))
             }
             hasOutput = true
         }
 
         for (file, setting) in config.ignoredSettings {
             printDiagnostic(
-                "Warning: ignoring '\(printable(setting))' from source config \(file); settings that delete, overwrite or rename files are only read from the destination .files or CLI flags"
+                "Warning: ignoring '\(setting)' from source config \(file); settings that delete, overwrite or rename files are only read from the destination .files or CLI flags"
             )
         }
 
         // The `.files` of the source can belong to another program and have many wrong lines
         let shown = 5
         for warning in config.warnings.prefix(shown) {
-            printDiagnostic("Warning: \(printable(warning.localizedDescription))")
+            printDiagnostic("Warning: \(warning.localizedDescription)")
         }
         if config.warnings.count > shown {
             printDiagnostic(
@@ -104,69 +119,69 @@ enum OutputFormatter {
 
         // Always list the skipped files, because the sync did not do what the user wanted
         if !skipped.isEmpty {
-            print()
-            print("⚠ Skipped (\(skipped.count)):")
+            printLine()
+            printLine("⚠ Skipped (\(skipped.count)):")
             for operation in skipped.sorted(by: { $0.relativePath < $1.relativePath }) {
-                print("  ! \(operation.relativePath): \(operation.reason ?? "skipped")")
+                printLine("  ! \(operation.relativePath): \(operation.reason ?? "skipped")")
             }
         }
 
         if operations.isEmpty && failedOperations.isEmpty {
-            print("✓ No operations needed")
+            printLine("✓ No operations needed")
             return
         }
 
         if !operations.isEmpty {
             let (copies, updates, deletes, infos) = groupOperations(operations)
 
-            print()
+            printLine()
             let verb = dryRun ? "Would perform" : "Performed"
-            print("\(verb) \(operations.count) operation(s)")
-            print()
+            printLine("\(verb) \(operations.count) operation(s)")
+            printLine()
 
             if !copies.isEmpty {
                 printOperationList("Copy", operations: copies, verbose: verbose)
-                print()
+                printLine()
             }
 
             if !updates.isEmpty {
                 printOperationList("Update", operations: updates, verbose: verbose)
-                print()
+                printLine()
             }
 
             if !deletes.isEmpty {
                 printOperationList("Delete", operations: deletes, verbose: verbose)
-                print()
+                printLine()
             }
 
             if !infos.isEmpty {
                 printOperationList("Info", operations: infos, verbose: verbose)
-                print()
+                printLine()
             }
         }
 
         let existing = operations.count { $0.existingPath != nil }
         if existing > 0 {
-            print(
+            printLine(
                 "⚠ Already in the destination under another name: \(existing) of the files to copy")
         }
 
         if !dryRun {
             // Skipped files do not count as successful
-            print(
+            printLine(
                 "Summary: \(results.succeeded - skipped.count) succeeded, \(results.failed) failed"
             )
         }
 
         // A dry run can also have errors, because the comparison can fail
         if !failedOperations.isEmpty {
-            print()
-            print("❌ Failed Operations (\(failedOperations.count)):")
+            printLine()
+            printLine("❌ Failed Operations (\(failedOperations.count)):")
             for (operation, error) in failedOperations {
-                print("  ✗ \(operation.pathDescription)")
+                printLine("  ✗ \(operation.pathDescription)")
                 // An operation of the type `compare` has its error in place of the path
                 if operation.type != .compare {
-                    print("    Error: \(error.localizedDescription)")
+                    printLine("    Error: \(error.localizedDescription)")
                 }
             }
         }
@@ -190,7 +205,7 @@ enum OutputFormatter {
     static func printOperationList(
         _ title: String, operations: [FileOperation], verbose: Bool
     ) {
-        print("\(title) (\(operations.count))")
+        printLine("\(title) (\(operations.count))")
         if verbose {
             for operation in operations.sorted(by: { $0.relativePath < $1.relativePath }) {
                 printOperation(operation)
@@ -201,7 +216,7 @@ enum OutputFormatter {
     /// Prints one operation with its symbol and its paths.
     static func printOperation(_ operation: FileOperation) {
         let existing = operation.existingPath.map { " (the destination has it as \($0))" }
-        print(" \(operation.type) \(operation.pathDescription)\(existing ?? "")")
+        printLine(" \(operation.type) \(operation.pathDescription)\(existing ?? "")")
     }
 
     private static func printJSONFormat(results: [OperationResult]) {
@@ -247,23 +262,23 @@ enum OutputFormatter {
         let operations = fileOperations(results)
         let (copies, updates, deletes, infos) = groupOperations(operations)
 
-        print("Total operations: \(operations.count)")
-        print("Copy: \(copies.count)")
-        print("Update: \(updates.count)")
-        print("Delete: \(deletes.count)")
-        print("Info: \(infos.count)")
-        print("Skipped: \(skippedOperations(results).count)")
+        printLine("Total operations: \(operations.count)")
+        printLine("Copy: \(copies.count)")
+        printLine("Update: \(updates.count)")
+        printLine("Delete: \(deletes.count)")
+        printLine("Info: \(infos.count)")
+        printLine("Skipped: \(skippedOperations(results).count)")
 
         if !dryRun {
-            print("Succeeded: \(results.succeeded)")
-            print("Failed: \(results.failed)")
+            printLine("Succeeded: \(results.succeeded)")
+            printLine("Failed: \(results.failed)")
         } else {
             let existing = operations.count { $0.existingPath != nil }
             if existing > 0 {
-                print("Already there under another name: \(existing)")
+                printLine("Already there under another name: \(existing)")
             }
             if results.failed > 0 {
-                print("Failed: \(results.failed)")
+                printLine("Failed: \(results.failed)")
             }
         }
     }
@@ -296,37 +311,37 @@ enum OutputFormatter {
         if totalDifferences == 0 {
             printSkipped(diff)
             let unreadable = diff.unreadableFiles.count
-            print(
+            printLine(
                 unreadable == 0
                     ? "✓ Directories are identical"
                     : "✗ No differences found, but \(unreadable) file(s) cannot be read")
             if verbose {
-                print("  Common files: \(diff.common.count)")
+                printLine("  Common files: \(diff.common.count)")
             }
             return
         }
 
-        print("✗ Directories differ")
-        print()
+        printLine("✗ Directories differ")
+        printLine()
 
         printFileList(
             "Only in LEFT", prefix: " +", files: diff.onlyInLeft, newPaths: diff.newPaths,
             verbose: verbose)
-        print()
+        printLine()
         printFileList("Only in RIGHT", prefix: " +", files: diff.onlyInRight, verbose: verbose)
-        print()
+        printLine()
         printFileList(
             "Modified", prefix: " ^", files: diff.modified, matches: diff.matches,
             verbose: verbose)
-        print()
+        printLine()
         printFileList(
             "Unchanged", prefix: " ~", files: diff.common, matches: diff.matches,
             verbose: verbose)
-        print()
+        printLine()
 
         printSkipped(diff)
 
-        print(
+        printLine(
             "Summary: \(diff.onlyInLeft.count) left-only, \(diff.onlyInRight.count) right-only, \(diff.modified.count) modified, \(diff.common.count) unchanged"
         )
     }
@@ -336,11 +351,11 @@ enum OutputFormatter {
         guard !diff.skipped.isEmpty else {
             return
         }
-        print("⚠ Skipped (\(diff.skipped.count)):")
+        printLine("⚠ Skipped (\(diff.skipped.count)):")
         for path in diff.skipped.sorted() {
-            print("  ! \(path): \(diff.skipReason(for: path))")
+            printLine("  ! \(path): \(diff.skipReason(for: path))")
         }
-        print()
+        printLine()
     }
 
     /// Prints a title with the number of files, and also each file if `verbose` is `true`.
@@ -360,17 +375,17 @@ enum OutputFormatter {
             return
         }
 
-        print("\(message): (\(files.count)):")
+        printLine("\(message): (\(files.count)):")
         if verbose {
             for file in files.sorted() {
                 if let match = matches[file] {
-                    print("\(prefix) \(file) (matched with: \(match))")
+                    printLine("\(prefix) \(file) (matched with: \(match))")
                 } else {
-                    print("\(prefix) \(file.arrow(to: newPaths[file]))")
+                    printLine("\(prefix) \(file.arrow(to: newPaths[file]))")
                 }
             }
         } else {
-            print("  Use --verbose to see file list")
+            printLine("  Use --verbose to see file list")
         }
     }
 
@@ -403,13 +418,13 @@ enum OutputFormatter {
     private static func printDifferenceSummaryFormat(diff: DirectoryDifference) {
         let identical =
             diff.hasDifferences ? "no" : diff.unreadableFiles.isEmpty ? "yes" : "unknown"
-        print("Identical: \(identical)")
-        print("Only in left: \(diff.onlyInLeft.count)")
-        print("Only in right: \(diff.onlyInRight.count)")
-        print("Modified: \(diff.modified.count)")
-        print("Unchanged: \(diff.common.count)")
-        print("Skipped: \(diff.skipped.count)")
-        print(
+        printLine("Identical: \(identical)")
+        printLine("Only in left: \(diff.onlyInLeft.count)")
+        printLine("Only in right: \(diff.onlyInRight.count)")
+        printLine("Modified: \(diff.modified.count)")
+        printLine("Unchanged: \(diff.common.count)")
+        printLine("Skipped: \(diff.skipped.count)")
+        printLine(
             "Total files: \(diff.onlyInLeft.count + diff.onlyInRight.count + diff.modified.count + diff.common.count)"
         )
     }
