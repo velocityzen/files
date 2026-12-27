@@ -86,7 +86,7 @@ private func clientFormat(for format: AVAudioFormat, path: String) -> Result<
     let description = format.streamDescription.pointee
     switch description.mFormatID {
         case kAudioFormatLinearPCM:
-            return .success(linearPCMFormat(description))
+            return .fromOptional(linearPCMFormat(description), error: .unsupportedAudio(path))
 
         case kAudioFormatFLAC:
             // Core Audio uses the flags of Apple Lossless for the bit depth of a FLAC file
@@ -107,9 +107,15 @@ private func clientFormat(for format: AVAudioFormat, path: String) -> Result<
 }
 
 /// Returns the format for uncompressed audio, with the smallest type that keeps all bits.
-private func linearPCMFormat(_ description: AudioStreamBasicDescription) -> AVAudioCommonFormat {
+///
+/// - Returns: The format, or `nil` for more than 32 bits. `AVAudioFile` writes such audio with only
+///   32 bits.
+private func linearPCMFormat(_ description: AudioStreamBasicDescription) -> AVAudioCommonFormat? {
+    guard description.mBitsPerChannel <= 32 else {
+        return nil
+    }
     if description.mFormatFlags & kAudioFormatFlagIsFloat != 0 {
-        return description.mBitsPerChannel > 32 ? .pcmFormatFloat64 : .pcmFormatFloat32
+        return .pcmFormatFloat32
     }
     return description.mBitsPerChannel <= 16 ? .pcmFormatInt16 : .pcmFormatInt32
 }

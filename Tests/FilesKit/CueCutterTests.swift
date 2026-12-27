@@ -35,6 +35,7 @@ struct CueCutterTests {
             AudioFixture(fileExtension: "wav", bits: 24, sampleRate: 48_000),
             AudioFixture(fileExtension: "aiff", bits: 24, sampleRate: 44_100),
             AudioFixture(fileExtension: "wav", bits: 32, sampleRate: 44_100),
+            AudioFixture(fileExtension: "wav", bits: 8, sampleRate: 44_100),
             // Core Audio often reads fewer mono frames than it is asked for
             AudioFixture(fileExtension: "wav", bits: 16, sampleRate: 44_100, channels: 1),
             AudioFixture(fileExtension: "wav", bits: 24, sampleRate: 48_000, channels: 1),
@@ -216,6 +217,42 @@ struct CueCutterTests {
         #expect(bits == 24)
         #expect(try FLACTags.read(at: outputs[0].path).get().comments.contains("TITLE=One"))
         #expect(!FileManager.default.fileExists(atPath: output + "/decoded.flac"))
+    }
+
+    @Test(
+        "Audio that a FLAC file cannot keep is refused", .enabled(if: findFFmpeg() != nil),
+        arguments: ["s32p", "fltp"])
+    func wavPackWith32Bits(sampleFormat: String) async throws {
+        try await expectUnsupported("album.wv", encoder: ["wavpack", "-sample_fmt", sampleFormat])
+    }
+
+    @Test("A WAV file with 64 bits is refused", .enabled(if: findFFmpeg() != nil))
+    func wavWith64Bits() async throws {
+        try await expectUnsupported("album.wav", encoder: ["pcm_f64le"])
+    }
+
+    /// Core Audio writes only 24 bits to a FLAC file and only 32 bits to a WAV file, so the tracks
+    /// once lost bits without an error
+    private func expectUnsupported(_ name: String, encoder: [String]) async throws {
+        let directory = try TestHelpers.createTestDirectory(files: [:])
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let source = directory.appendingPathComponent(name).path(percentEncoded: false)
+        try runFFmpeg(
+            ["-f", "lavfi", "-i", "sine=d=4,volume=0.3333", "-c:a"] + encoder + [source])
+        let cuePath = directory.appendingPathComponent("album.cue").path(percentEncoded: false)
+        let tracks = try CueSheet.parse(Self.cue).flatMap { $0.plan(cuePath: cuePath) }.get()
+        let output = directory.appendingPathComponent("out").path(percentEncoded: false)
+
+        let results = await collect(cutTracks(tracks, to: output))
+        for result in results {
+            guard case .failure(let failure) = result else {
+                Issue.record("Expected the cut to be refused")
+                continue
+            }
+            #expect(failure.error == .unsupportedAudio(source))
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: output).isEmpty)
     }
 
     @Test("ffmpeg is looked up on PATH, then in fallback directories")

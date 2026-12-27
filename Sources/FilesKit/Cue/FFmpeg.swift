@@ -32,7 +32,7 @@ func decodedWithFFmpeg(_ source: String) -> Bracket<String, CueCutError> {
         .bind { Bracket.fromAcquire { locateFFmpeg(for: source) } }
         .bind { _ in temporaryDirectory(prefix: "files-cut").mapError(CueCutError.fileSystem) }
         .bind { ffmpeg, directory in
-            Bracket.fromAcquire { runFFmpeg(ffmpeg, decoding: source, into: directory) }
+            Bracket.fromAcquire { decode(source, with: ffmpeg, into: directory) }
         }
         .map { _, _, decoded in decoded }
 }
@@ -42,16 +42,69 @@ private func locateFFmpeg(for source: String) -> Result<String, CueCutError> {
     .fromOptional(findFFmpeg(), error: .ffmpegNotFound(source))
 }
 
-/// Runs FFmpeg and returns the path of the FLAC file that it wrote.
+/// Decodes a file into a folder and returns the path of the FLAC file.
 ///
-/// FFmpeg can continue after an error and leave out a part of the audio. A message is therefore a
-/// failure, also if the program ends without an error.
-private func runFFmpeg(_ ffmpeg: String, decoding source: String, into directory: String)
+/// FFmpeg writes at most 24 bits to a FLAC file, and lowers other audio to 24 bits. This makes sure
+/// that the FLAC file has exactly the samples of the source. A comparison of the bit depths is not
+/// sufficient, because a source with 32 bits can contain audio with only 24 bits.
+private func decode(_ source: String, with ffmpeg: String, into directory: String)
     -> Result<String, CueCutError>
 {
-    let output = (directory as NSString).appendingPathComponent("decoded.flac")
+    let path = { (name: String) in (directory as NSString).appendingPathComponent(name) }
+    let decoded = path("decoded.flac")
+    // Without `-err_detect`, FFmpeg accepts audio with a wrong checksum and prints nothing
+    let input = ["-err_detect", "crccheck+explode", "-i", fileArgument(source), "-map", "0:a:0"]
+    let toFLAC = ["-c:a", "flac", "-compression_level", "0", fileArgument(decoded)]
+    return runFFmpeg(
+        ffmpeg,
+        input + toFLAC + ["-map", "0:a:0"] + checksumArguments(path("source.md5")),
+        source: source
+    )
+    .flatMap { _ in
+        runFFmpeg(
+            ffmpeg, ["-i", fileArgument(decoded)] + checksumArguments(path("decoded.md5")),
+            source: source)
+    }
+    .flatMap { _ in
+        fileContents(at: path("source.md5"))
+            .flatMap { expected in
+                fileContents(at: path("decoded.md5")).map { $0 == expected }
+            }
+            .mapError(CueCutError.fileSystem)
+    }
+    .flatMap { isExact in isExact ? .success(decoded) : .failure(.unsupportedAudio(source)) }
+}
+
+/// The arguments that write a checksum of all samples to a file.
+private func checksumArguments(_ output: String) -> [String] {
+    ["-c:a", "pcm_s32le", "-f", "md5", fileArgument(output)]
+}
+
+/// The argument for a file. Without the prefix "file:", FFmpeg reads a name such as "pipe:x" as a
+/// protocol.
+private func fileArgument(_ path: String) -> String {
+    "file:\(URL(fileURLWithPath: path).path(percentEncoded: false))"
+}
+
+/// Runs FFmpeg and waits until it ends.
+///
+/// FFmpeg can continue after an error and leave out a part of the audio. A message is therefore a
+/// failure, also if the program ends without an error. With `-xerror`, it stops at the first error.
+///
+/// - Parameters:
+///   - ffmpeg: The path of the program.
+///   - arguments: The arguments for the input and the output.
+///   - source: The path of the audio file, for the errors.
+private func runFFmpeg(_ ffmpeg: String, _ arguments: [String], source: String)
+    -> Result<Void, CueCutError>
+{
     let errors = Pipe()
-    let process = ffmpegProcess(ffmpeg, input: source, output: output, errors: errors)
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: ffmpeg)
+    process.arguments = ["-nostdin", "-loglevel", "error", "-xerror"] + arguments
+    process.standardError = errors
+    process.standardOutput = FileHandle.nullDevice
+    process.standardInput = FileHandle.nullDevice
     return Result { try process.run() }
         .mapError { CueCutError.ffmpegFailed(path: source, reason: $0.localizedDescription) }
         .map { waitForExit(process, errors: errors) }
@@ -61,29 +114,8 @@ private func runFFmpeg(_ ffmpeg: String, decoding source: String, into directory
                 return .failure(
                     .ffmpegFailed(path: source, reason: message.isEmpty ? status : message))
             }
-            return .success(output)
+            return .success(())
         }
-}
-
-/// Makes the process that decodes one file. The process writes its messages to `errors`.
-private func ffmpegProcess(_ ffmpeg: String, input: String, output: String, errors: Pipe)
-    -> Process
-{
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: ffmpeg)
-    // Without `-err_detect`, FFmpeg accepts audio with a wrong checksum and prints nothing. With
-    // `-xerror`, it stops at the first error.
-    //
-    // Without the prefix "file:", it reads a name such as "pipe:x" as a protocol
-    process.arguments = [
-        "-nostdin", "-loglevel", "error", "-xerror", "-err_detect", "crccheck+explode",
-        "-i", "file:\(URL(fileURLWithPath: input).path(percentEncoded: false))",
-        "-map", "0:a:0", "-c:a", "flac", "-compression_level", "0", "file:\(output)",
-    ]
-    process.standardError = errors
-    process.standardOutput = FileHandle.nullDevice
-    process.standardInput = FileHandle.nullDevice
-    return process
 }
 
 /// Waits for a process to end and returns the messages that it wrote.
