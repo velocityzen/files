@@ -5,6 +5,8 @@ import FPBracket
 
 /// An open audio file from which tracks are cut.
 struct OpenSource {
+    /// The path of the original audio file, for an error message.
+    let path: String
     let file: AVAudioFile
     /// The format in which samples are read and written. It keeps each sample as it is.
     let clientFormat: AVAudioCommonFormat
@@ -37,7 +39,7 @@ private func open(_ readable: String, reportingAs path: String) -> Result<
     openAudioFile(at: readable)
         .flatMap { clientFormat(for: $0.fileFormat, path: path) }
         .bind { format in openAudioFile(at: readable, commonFormat: format) }
-        .map { format, file in OpenSource(file: file, clientFormat: format) }
+        .map { format, file in OpenSource(path: path, file: file, clientFormat: format) }
 }
 
 /// Returns the format that keeps the samples of an audio file as they are.

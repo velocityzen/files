@@ -183,41 +183,35 @@ private func writeAudio(
 ) -> Result<Void, CueCutError> {
     let withOutput = audioOutput(
         at: path, settings: source.file.fileFormat.settings, commonFormat: source.clientFormat)
-    return withOutput { copyFrames(range, from: source.file, to: $0) }
+    return withOutput { copyFrames(range, from: source, to: $0) }
 }
 
 /// Copies a range of sample frames from one file to another.
+///
+/// `AVAudioFile` can read fewer frames than the request, also in the middle of a file. The loop
+/// therefore counts the frames that were read, and ends only when the range is complete.
 private func copyFrames(
     _ range: Range<AVAudioFramePosition>,
-    from input: AVAudioFile,
+    from source: OpenSource,
     to output: AVAudioFile
 ) -> Result<Void, CueCutError> {
-    input.framePosition = range.lowerBound
+    source.file.framePosition = range.lowerBound
     return makePCMBuffer(
-        for: input.processingFormat, capacity: chunkFrames,
-        path: input.url.path(percentEncoded: false)
+        for: source.file.processingFormat, capacity: chunkFrames, path: source.path
     )
     .flatMap { buffer in
-        chunks(of: range).traverse { copyChunk($0, from: input, to: output, buffer) }
+        var position = range.lowerBound
+        while position < range.upperBound {
+            let request = min(AVAudioFramePosition(chunkFrames), range.upperBound - position)
+            let copied = readFrames(AVAudioFrameCount(request), from: source, into: buffer)
+                .flatMap { frames in writeFrames(buffer, to: output).map { frames } }
+            guard case .success(let frames) = copied else {
+                return copied.asUnit()
+            }
+            position += AVAudioFramePosition(frames)
+        }
+        return .success(())
     }
-    .asUnit()
-}
-
-/// Splits a range into the number of sample frames for each read.
-private func chunks(of range: Range<AVAudioFramePosition>) -> [AVAudioFrameCount] {
-    stride(from: range.lowerBound, to: range.upperBound, by: Int(chunkFrames))
-        .map { AVAudioFrameCount(min(AVAudioFramePosition(chunkFrames), range.upperBound - $0)) }
-}
-
-/// Copies the next sample frames from one file to another.
-private func copyChunk(
-    _ frames: AVAudioFrameCount,
-    from input: AVAudioFile,
-    to output: AVAudioFile,
-    _ buffer: AVAudioPCMBuffer
-) -> Result<Void, CueCutError> {
-    readFrames(frames, from: input, into: buffer)
-        .flatMap { _ in writeFrames(buffer, to: output) }
 }
 
 /// Writes the tags to a FLAC file. WAV and AIFF files do not get tags.

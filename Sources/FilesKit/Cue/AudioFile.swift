@@ -1,5 +1,6 @@
 #if canImport(AVFoundation)
 import AVFoundation
+import AudioToolbox
 import FP
 import FPBracket
 
@@ -69,14 +70,22 @@ func makePCMBuffer(for format: AVAudioFormat, capacity: AVAudioFrameCount, path:
         error: .unsupportedAudio(path))
 }
 
-/// Reads sample frames from the current position of a file into a buffer.
+/// Reads sample frames from the current position of a source into a buffer.
+///
+/// - Returns: The number of frames in the buffer. It can be smaller than `count`, also in the middle
+///   of the file, but it is never zero. If there are no more frames, the result is
+///   ``CueCutError/damagedAudio(_:)``.
 func readFrames(
     _ count: AVAudioFrameCount,
-    from file: AVAudioFile,
+    from source: OpenSource,
     into buffer: AVAudioPCMBuffer
-) -> Result<Void, CueCutError> {
-    Result { try file.read(into: buffer, frameCount: count) }
-        .mapError { audioError($0, path: file.url.path(percentEncoded: false)) }
+) -> Result<AVAudioFrameCount, CueCutError> {
+    Result { try source.file.read(into: buffer, frameCount: count) }
+        .mapError { audioError($0, path: source.path) }
+        .flatMap { _ in
+            buffer.frameLength > 0
+                ? .success(buffer.frameLength) : .failure(.damagedAudio(source.path))
+        }
 }
 
 /// Writes all sample frames of a buffer to the end of a file.
@@ -86,7 +95,11 @@ func writeFrames(_ buffer: AVAudioPCMBuffer, to file: AVAudioFile) -> Result<Voi
 }
 
 /// Converts an error of Core Audio to a ``CueCutError``.
+///
+/// Core Audio reports the end of the file if a packet of a FLAC file is damaged, or if an AIFF file
+/// is shorter than its header says.
 private func audioError(_ error: any Error, path: String) -> CueCutError {
-    .audio(path: path, reason: error.localizedDescription)
+    (error as NSError).code == Int(kAudioFileEndOfFileError)
+        ? .damagedAudio(path) : .audio(path: path, reason: error.localizedDescription)
 }
 #endif

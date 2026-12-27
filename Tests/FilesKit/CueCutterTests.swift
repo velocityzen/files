@@ -34,6 +34,14 @@ struct CueCutterTests {
             AudioFixture(fileExtension: "wav", bits: 16, sampleRate: 44_100),
             AudioFixture(fileExtension: "wav", bits: 24, sampleRate: 48_000),
             AudioFixture(fileExtension: "aiff", bits: 24, sampleRate: 44_100),
+            AudioFixture(fileExtension: "wav", bits: 32, sampleRate: 44_100),
+            // Core Audio often reads fewer mono frames than it is asked for
+            AudioFixture(fileExtension: "wav", bits: 16, sampleRate: 44_100, channels: 1),
+            AudioFixture(fileExtension: "wav", bits: 24, sampleRate: 48_000, channels: 1),
+            AudioFixture(
+                fileExtension: "wav", bits: 16, sampleRate: 8_000, seconds: 60, channels: 1),
+            AudioFixture(fileExtension: "aiff", bits: 16, sampleRate: 44_100, channels: 1),
+            AudioFixture(fileExtension: "flac", bits: 16, sampleRate: 44_100, channels: 1),
         ])
     func sampleExact(fixture: AudioFixture) async throws {
         let album = try makeAlbum(source: fixture)
@@ -47,6 +55,7 @@ struct CueCutterTests {
         #expect(joined == (try readSamples(album.source)))
 
         for output in outputs {
+            #expect(output.frames == (try frameCount(output.path)))
             #expect(output.path.hasSuffix(".\(fixture.fileExtension)"))
             let bits = try sourceBits(output.path)
             #expect(bits == fixture.bits)
@@ -281,9 +290,10 @@ struct AudioFixture: Sendable, CustomTestStringConvertible {
     var bits: Int
     var sampleRate: Double
     var seconds: Double = 4
+    var channels: Int = 2
 
     var testDescription: String {
-        "\(bits)-bit \(fileExtension) at \(Int(sampleRate)) Hz"
+        "\(bits)-bit \(channels == 1 ? "mono" : "stereo") \(fileExtension) at \(Int(sampleRate)) Hz"
     }
 }
 
@@ -291,7 +301,7 @@ struct AudioFixture: Sendable, CustomTestStringConvertible {
 func writeAudio(_ fixture: AudioFixture, to url: URL) throws {
     var settings: [String: Any] = [
         AVSampleRateKey: fixture.sampleRate,
-        AVNumberOfChannelsKey: 2,
+        AVNumberOfChannelsKey: fixture.channels,
     ]
     if fixture.fileExtension == "flac" {
         settings[AVFormatIDKey] = kAudioFormatFLAC
@@ -312,7 +322,7 @@ func writeAudio(_ fixture: AudioFixture, to url: URL) throws {
     // Int32 samples are left-aligned, so the low bits below the bit depth stay zero
     let unusedBits = Int32(32 - fixture.bits)
     var state: UInt32 = 0x1234_5678
-    for channel in 0..<2 {
+    for channel in 0..<fixture.channels {
         let samples = try #require(buffer.int32ChannelData)[channel]
         for frame in 0..<Int(frames) {
             state = state &* 1_664_525 &+ 1_013_904_223
@@ -352,12 +362,22 @@ func readSamples(_ path: String) throws -> [Int32] {
     let buffer = try #require(
         AVAudioPCMBuffer(
             pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
-    try file.read(into: buffer)
     let channels = Int(file.processingFormat.channelCount)
-    return Array(
-        UnsafeBufferPointer(
+    var samples: [Int32] = []
+    // One read can return fewer frames than the file has
+    while file.framePosition < file.length {
+        try file.read(into: buffer)
+        try #require(buffer.frameLength > 0)
+        samples += UnsafeBufferPointer(
             start: try #require(buffer.int32ChannelData)[0],
-            count: Int(buffer.frameLength) * channels))
+            count: Int(buffer.frameLength) * channels)
+    }
+    return samples
+}
+
+/// The number of sample frames in a file
+func frameCount(_ path: String) throws -> Int64 {
+    try AVAudioFile(forReading: URL(fileURLWithPath: path)).length
 }
 
 /// Bit depth the file stores, from the PCM format or the FLAC source flags

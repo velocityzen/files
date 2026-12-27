@@ -10,6 +10,8 @@ public enum CueCutError: Error, Sendable, Equatable, LocalizedError {
     case startPastEnd(track: Int)
     /// The audio file at this path has an encoding or a bit depth that cannot be cut without loss.
     case unsupportedAudio(String)
+    /// The audio file at this path is damaged, or it ends too early.
+    case damagedAudio(String)
     /// The audio file cannot be read or written.
     case audio(path: String, reason: String)
     /// A file system operation failed.
@@ -32,6 +34,8 @@ public enum CueCutError: Error, Sendable, Equatable, LocalizedError {
                 "Track \(track) starts past the end of its audio file"
             case .unsupportedAudio(let path):
                 "Can't cut \(path) losslessly: unsupported encoding or bit depth"
+            case .damagedAudio(let path):
+                "Can't cut \(path) without gaps: the audio is damaged or incomplete"
             case .audio(let path, let reason):
                 "Could not process the audio in \(path): \(reason)"
             case .fileSystem(let error):
