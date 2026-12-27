@@ -58,26 +58,33 @@ enum TrackFileName {
 
     /// Makes all names different, so that no track replaces another.
     ///
-    /// If a name repeats, this adds a number to it, such as `Title (2).flac`. The letter case of
-    /// the names does not matter.
+    /// If a name repeats, this adds a number to it, such as `Title (2).flac`. Names that differ only
+    /// in the letter case are the same.
     static func deduplicated(_ names: [String]) -> [String] {
         names.reduce(into: (names: [String](), used: Set<String>())) { result, name in
             let unique = uniqueName(name, avoiding: result.used)
             result.names.append(unique)
-            result.used.insert(unique.lowercased())
+            result.used.insert(comparable(unique))
         }
         .names
     }
 
     /// Returns the name, or the name with a number if it is already used.
     private static func uniqueName(_ name: String, avoiding used: Set<String>) -> String {
-        guard used.contains(name.lowercased()) else {
+        guard used.contains(comparable(name)) else {
             return name
         }
         let stem = (name as NSString).deletingPathExtension
         let pathExtension = (name as NSString).pathExtension
         // Only `used.count` numbers can be taken, so the search always ends
         return (2...).lazy.map { "\(stem) (\($0)).\(pathExtension)" }
-            .first { !used.contains($0.lowercased()) } ?? name
+            .first { !used.contains(comparable($0)) } ?? name
+    }
+
+    /// Returns a form of a name that is the same for names that differ only in the letter case.
+    ///
+    /// Some letters become equal only as uppercase letters. For example, `ß` becomes `SS`.
+    private static func comparable(_ name: String) -> String {
+        name.uppercased().lowercased()
     }
 }

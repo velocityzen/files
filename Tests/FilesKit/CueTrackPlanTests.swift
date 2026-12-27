@@ -188,6 +188,13 @@ struct CueTrackPlanTests {
         }
     }
 
+    @Test("Titles that differ only in the letter case get a suffix")
+    func duplicatesInOtherLetterCase() throws {
+        #expect(
+            TrackFileName.deduplicated(["1 - Straße.flac", "1 - STRASSE.flac", "1 - straße.flac"])
+                == ["1 - Straße.flac", "1 - STRASSE (2).flac", "1 - straße (3).flac"])
+    }
+
     @Test("Duplicate titles get a suffix so no track overwrites another")
     func duplicateNames() throws {
         let (tracks, directory) = try plan(

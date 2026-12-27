@@ -20,8 +20,10 @@ private struct CutTarget {
     let directory: String
     /// A Boolean value that indicates whether a track can replace an existing file.
     let overwrite: Bool
-    /// The audio files from which tracks are cut, as comparable paths. A track never replaces one.
-    let sources: Set<String>
+    /// The audio files from which tracks are cut. A track never replaces one.
+    let sources: Set<ItemIdentity>
+    /// The tracks that this cut wrote. A later track never replaces one.
+    var written: Set<ItemIdentity> = []
 }
 
 /// Cuts tracks from their audio files and writes each one to a new file.
@@ -55,7 +57,7 @@ public func cutTracks(
 ) -> AsyncStream<CueTrackResult> {
     let target = CutTarget(
         directory: outputDirectory, overwrite: overwrite,
-        sources: Set(tracks.map { comparablePath($0.source) }))
+        sources: Set(tracks.compactMap { resolvedIdentity(at: $0.source) }))
 
     return AsyncStream { continuation in
         let task = Task.detached {
@@ -93,9 +95,10 @@ private func cutGroups(
     to target: CutTarget,
     _ continuation: AsyncStream<CueTrackResult>.Continuation
 ) {
+    var target = target
     for group in groups where !Task.isCancelled {
         let withSource = openSource(group.source)
-        withSource { cut(group.tracks, from: $0, to: target, continuation) }
+        withSource { cut(group.tracks, from: $0, to: &target, continuation) }
             .match({ _ in }, { fail(group.tracks, with: $0, continuation) })
     }
 }
@@ -104,13 +107,15 @@ private func cutGroups(
 private func cut(
     _ tracks: [CueTrack],
     from source: OpenSource,
-    to target: CutTarget,
+    to target: inout CutTarget,
     _ continuation: AsyncStream<CueTrackResult>.Continuation
 ) -> Result<Void, CueCutError> {
     for track in tracks where !Task.isCancelled {
-        continuation.yield(
-            cutTrack(track, from: source, to: target)
-                .mapError { CueTrackError(track: track, error: $0) })
+        let result = cutTrack(track, from: source, to: target)
+        if case .success(let output) = result, let identity = itemIdentity(at: output.path) {
+            target.written.insert(identity)
+        }
+        continuation.yield(result.mapError { CueTrackError(track: track, error: $0) })
     }
     return .success(())
 }
@@ -134,7 +139,10 @@ private func cutTrack(_ track: CueTrack, from source: OpenSource, to target: Cut
         .path(percentEncoded: false)
     return checkDestination(destination, in: target)
         .flatMap { _ in frameRange(of: track, in: source.file) }
-        .bind { range in writeTrack(range, from: source, tags: track.tags, to: destination) }
+        .bind { range in
+            writeTrack(
+                range, from: source, tags: track.tags, to: destination, overwrite: target.overwrite)
+        }
         .map { range, _ in
             CueTrackOutput(
                 track: track, path: destination, frames: range.upperBound - range.lowerBound)
@@ -142,16 +150,26 @@ private func cutTrack(_ track: CueTrack, from source: OpenSource, to target: Cut
 }
 
 /// Makes sure that a track can be written to a path.
+///
+/// Two different names can belong to one item. For example, a Mac volume usually sees `Straße` and
+/// `STRASSE` as the same name. This therefore compares the items and not their names.
 private func checkDestination(_ destination: String, in target: CutTarget) -> Result<
     Void, CueCutError
 > {
-    if target.sources.contains(comparablePath(destination)) {
+    if let identity = resolvedIdentity(at: destination), target.sources.contains(identity) {
         return .failure(.outputIsSource(destination))
     }
-    if !target.overwrite && fileExists(at: destination) {
+    guard let kind = itemKind(at: destination) else {
+        return .success(())
+    }
+    guard target.overwrite else {
         return .failure(.outputExists(destination))
     }
-    return .success(())
+    guard kind == .file else {
+        return .failure(.outputIsNotFile(destination))
+    }
+    let isWritten = itemIdentity(at: destination).map(target.written.contains) ?? false
+    return isWritten ? .failure(.outputIsTrack(destination)) : .success(())
 }
 
 /// Returns the sample frames of a track. A track that is too long ends at the end of the file.
@@ -172,13 +190,14 @@ private func writeTrack(
     _ range: Range<AVAudioFramePosition>,
     from source: OpenSource,
     tags: AudioTags,
-    to destination: String
+    to destination: String,
+    overwrite: Bool
 ) -> Result<Void, CueCutError> {
     let withTemporaryFile = temporaryFile(nextTo: destination).mapError(CueCutError.fileSystem)
     return withTemporaryFile { temporary in
         writeAudio(range, from: source, to: temporary)
             .flatMap { _ in tag(temporary, with: tags) }
-            .flatMap { _ in moveIntoPlace(temporary, destination) }
+            .flatMap { _ in moveIntoPlace(temporary, destination, overwrite: overwrite) }
     }
 }
 
@@ -230,17 +249,17 @@ private func tag(_ path: String, with tags: AudioTags) -> Result<Void, CueCutErr
 }
 
 /// Moves a complete track from its temporary path to its destination.
-private func moveIntoPlace(_ temporary: String, _ destination: String) -> Result<
+///
+/// Without `overwrite`, this fails if another program made a file there during the cut.
+private func moveIntoPlace(_ temporary: String, _ destination: String, overwrite: Bool) -> Result<
     Void, CueCutError
 > {
-    moveReplacingItem(at: temporary, to: destination).mapError(CueCutError.fileSystem)
+    let move = overwrite ? moveReplacingItem : moveItem
+    return move(temporary, destination).mapError(CueCutError.fileSystem)
 }
 
-/// Returns a form of a path that is the same for two paths of one file.
-///
-/// The result is lowercase, because most volumes on a Mac ignore the letter case of paths.
-private func comparablePath(_ path: String) -> String {
-    URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
-        .path(percentEncoded: false).lowercased()
+/// Returns the identity of the item at the path. This follows symbolic links.
+private func resolvedIdentity(at path: String) -> ItemIdentity? {
+    canonicalPath(path).flatMap(itemIdentity)
 }
 #endif

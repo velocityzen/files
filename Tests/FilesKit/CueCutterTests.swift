@@ -207,6 +207,71 @@ struct CueCutterTests {
         #expect(try Data(contentsOf: source) == before)
     }
 
+    @Test(
+        "A track replaces only a file, even with overwrite", arguments: ["folder", "link", "pipe"])
+    func outputIsNotFile(kind: String) async throws {
+        let album = try makeAlbum(
+            source: AudioFixture(fileExtension: "wav", bits: 16, sampleRate: 44_100))
+        defer { try? FileManager.default.removeItem(at: album.directory) }
+        let existing = album.output + "/02 - Guest - Two.wav"
+        let kept = album.directory.appendingPathComponent("kept.txt").path(percentEncoded: false)
+        try createDirectory(at: album.output).get()
+        switch kind {
+            case "folder":
+                try createDirectory(at: existing).get()
+                try writeFile(Data("keep me".utf8), to: existing + "/kept.txt").get()
+            case "link":
+                try writeFile(Data("keep me".utf8), to: kept).get()
+                try FileManager.default.createSymbolicLink(
+                    atPath: existing, withDestinationPath: kept)
+            default:
+                #expect(mkfifo(existing, 0o600) == 0)
+        }
+        let before = itemIdentity(at: existing)
+
+        let results = await collect(cutTracks(album.tracks, to: album.output, overwrite: true))
+        #expect(results.filter { (try? $0.get()) != nil }.count == 2)
+        guard case .failure(let failure) = results[1] else {
+            Issue.record("Expected track 2 to fail")
+            return
+        }
+        #expect(failure.error == .outputIsNotFile(existing))
+        #expect(itemIdentity(at: existing) == before)
+        if kind != "pipe" {
+            let path = kind == "folder" ? existing + "/kept.txt" : kept
+            #expect(try fileContents(at: path).get() == Data("keep me".utf8))
+        }
+    }
+
+    /// The plan gives different names to tracks, but the caller can also make the tracks. The volume
+    /// decides which names are the same
+    @Test("A track never replaces another track of the same cut", arguments: [true, false])
+    func outputIsTrack(overwrite: Bool) async throws {
+        var album = try makeAlbum(
+            source: AudioFixture(fileExtension: "wav", bits: 16, sampleRate: 44_100))
+        defer { try? FileManager.default.removeItem(at: album.directory) }
+        album.tracks[0].fileName = "Straße.wav"
+        album.tracks[1].fileName = "STRASSE.wav"
+        album.tracks[2].fileName = "Straße.wav"
+        let first = album.output + "/Straße.wav"
+        try createDirectory(at: album.output).get()
+        try writeFile(Data(), to: first).get()
+        let isOneName = fileExists(at: album.output + "/STRASSE.wav")
+        if !overwrite { try removeItem(at: first).get() }
+
+        let results = await collect(cutTracks(album.tracks, to: album.output, overwrite: overwrite))
+        let errors = results.map { result in
+            if case .failure(let failure) = result { failure.error } else { CueCutError?.none }
+        }
+        let error = { (name: String) -> CueCutError in
+            overwrite
+                ? .outputIsTrack(album.output + "/" + name)
+                : .outputExists(album.output + "/" + name)
+        }
+        #expect(errors == [nil, isOneName ? error("STRASSE.wav") : nil, error("Straße.wav")])
+        #expect(try frameCount(first) == results[0].get().frames)
+    }
+
     @Test("A track past the end fails alone")
     func startPastEnd() async throws {
         let album = try makeAlbum(

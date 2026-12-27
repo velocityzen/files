@@ -6,6 +6,11 @@ public enum CueCutError: Error, Sendable, Equatable, LocalizedError {
     case outputExists(String)
     /// The track has the same path as an audio file from which tracks are cut.
     case outputIsSource(String)
+    /// The track has the same path as another track of the same cut.
+    case outputIsTrack(String)
+    /// The item at the path of the track is a folder, a link or a special item. A track replaces
+    /// only a file.
+    case outputIsNotFile(String)
     /// The track starts after the end of its audio file.
     case startPastEnd(track: Int)
     /// The audio file at this path has an encoding or a bit depth that cannot be cut without loss.
@@ -30,6 +35,10 @@ public enum CueCutError: Error, Sendable, Equatable, LocalizedError {
                 "\((path as NSString).lastPathComponent) already exists; pass --overwrite to replace it"
             case .outputIsSource(let path):
                 "\(path) is a source of this cue sheet and won't be overwritten"
+            case .outputIsTrack(let path):
+                "\((path as NSString).lastPathComponent) is already the file of another track"
+            case .outputIsNotFile(let path):
+                "\(path) is not a file and won't be overwritten"
             case .startPastEnd(let track):
                 "Track \(track) starts past the end of its audio file"
             case .unsupportedAudio(let path):
