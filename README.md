@@ -743,6 +743,6 @@ See [Benchmarks](Benchmarks/README.md) for the performance tests.
 
 ## License
 
-MIT
+Files has the [MIT License](LICENSE).
 
 The test files in [Tests/MediaSamples/exiftool](Tests/MediaSamples/exiftool/README.md) come from ExifTool and have its license. The libraries and the `files` command do not contain them.
