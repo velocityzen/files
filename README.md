@@ -199,7 +199,7 @@ If a file is different in the two folders, `--conflict-resolution` decides which
 | `newest` | The file that changed last. This is the default. If both have the same time, Files skips them |
 | `source` | The file from the first folder |
 | `destination` | The file from the second folder |
-| `skip` | Both files stay as they are |
+| `skip` | Both files stay as they are, and Files lists them |
 
 ```bash
 files sync laptop desktop --two-way --conflict-resolution source

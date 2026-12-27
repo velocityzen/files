@@ -110,18 +110,6 @@ extension String {
     }
 }
 
-/// The rule for a two-way sync when a file is different on both sides.
-public enum ConflictResolution: Sendable {
-    /// Keep the file with the later modification date.
-    case keepNewest
-    /// Keep the file on the left side.
-    case keepLeft
-    /// Keep the file on the right side.
-    case keepRight
-    /// Keep both files as they are.
-    case skip
-}
-
 /// The direction of a sync.
 public enum SyncMode: Sendable {
     /// Change only the right side, so that it gets the files of the left side.
@@ -367,30 +355,13 @@ public func directorySync(
     let leftBase = absolutePath(leftPath)
     let rightBase = absolutePath(rightPath)
 
-    let planResult = await planFileOperations(
+    var steps = await planFileOperations(
         diff: diff,
         leftPath: leftBase,
         rightPath: rightBase,
         mode: mode,
         deletions: deletions
     )
-
-    var steps: [SyncStep]
-    switch planResult {
-        case .success(let planned):
-            steps = planned
-        case .failure(let planError):
-            let operation = FileOperation.compareOperation(
-                leftPath: leftPath,
-                rightPath: rightPath,
-                error: "Planning failed: \(planError.localizedDescription)"
-            )
-
-            return .fastFail(
-                on: operation,
-                with: planError
-            )
-    }
 
     // The sync never changes items that are not files or folders, such as symbolic links. It also
     // does not copy files for which a pattern gives no usable path. If a file cannot be read, the
@@ -485,20 +456,15 @@ private func planFileOperations(
     rightPath: String,
     mode: SyncMode,
     deletions: Bool
-) async -> Result<[SyncStep], DirectorySyncError> {
+) async -> [SyncStep] {
     switch mode {
         case .oneWay:
-            return .success(
-                planOneWaySync(
-                    diff: diff, leftPath: leftPath, rightPath: rightPath, deletions: deletions))
+            planOneWaySync(
+                diff: diff, leftPath: leftPath, rightPath: rightPath, deletions: deletions)
         case .twoWay(let conflictResolution):
-            return await planTwoWaySync(
-                diff: diff,
-                leftPath: leftPath,
-                rightPath: rightPath,
-                conflictResolution: conflictResolution
-            )
-            .map { $0.map(SyncStep.operation) }
+            await planTwoWaySync(
+                diff: diff, leftPath: leftPath, rightPath: rightPath,
+                conflictResolution: conflictResolution)
     }
 }
 
@@ -620,162 +586,31 @@ private func planOneWaySync(
         + (copyOps + updateOps + takenOps).sortedByPath().map(SyncStep.operation)
 }
 
-/// Makes the list of operations for a two-way sync.
+/// Makes the list of operations for a two-way sync, in the order of their paths.
+///
+/// If the names of a pair are only similar, each side keeps its own name.
+@concurrent
 private func planTwoWaySync(
     diff: DirectoryDifference,
     leftPath: String,
     rightPath: String,
     conflictResolution: ConflictResolution
-) async -> Result<[FileOperation], DirectorySyncError> {
-    let leftToRightOps = diff.onlyInLeft.map {
-        makeFileOperation(
-            type: .copy,
-            relativePath: $0,
-            leftBasePath: leftPath,
-            rightBasePath: rightPath
-        )
+) async -> [SyncStep] {
+    let copy = { (path: String, source: String, destination: String) in
+        SyncStep.operation(
+            makeFileOperation(
+                type: .copy, relativePath: path, leftBasePath: source, rightBasePath: destination))
     }
-
-    let rightToLeftOps = diff.onlyInRight.map {
-        makeFileOperation(
-            type: .copy,
-            relativePath: $0,
-            leftBasePath: rightPath,
-            rightBasePath: leftPath
-        )
-    }
-
-    let conflictResult = await resolveModifiedFiles(
-        diff: diff,
-        leftPath: leftPath,
-        rightPath: rightPath,
-        conflictResolution: conflictResolution
-    )
-
-    switch conflictResult {
-        case .success(let conflictOps):
-            return .success(
-                (leftToRightOps + rightToLeftOps + conflictOps).sortedByPath())
-        case .failure(let error):
-            return .failure(error)
-    }
-}
-
-/// Makes the operations for all files that are different on both sides.
-///
-/// If the names of a pair are only similar, each side keeps its own name.
-private func resolveModifiedFiles(
-    diff: DirectoryDifference,
-    leftPath: String,
-    rightPath: String,
-    conflictResolution: ConflictResolution
-) async -> Result<[FileOperation], DirectorySyncError> {
-    var operations: [FileOperation] = []
-
-    for relativePath in diff.modified {
-        let leftFile = joinPath(leftPath, relativePath)
-        let rightFile = joinPath(rightPath, diff.rightPath(for: relativePath))
-
-        let result = await resolveConflict(
-            relativePath: relativePath,
-            leftFile: leftFile,
-            rightFile: rightFile,
-            resolution: conflictResolution
-        )
-
-        switch result {
-            case .success(let operation):
-                if let operation = operation {
-                    operations.append(operation)
-                }
-            case .failure(let error):
-                return .failure(error)
+    let steps =
+        diff.onlyInLeft.map { ($0, copy($0, leftPath, rightPath)) }
+        + diff.onlyInRight.map { ($0, copy($0, rightPath, leftPath)) }
+        + diff.modified.map { path in
+            let conflict = Conflict(
+                relativePath: path, left: joinPath(leftPath, path),
+                right: joinPath(rightPath, diff.rightPath(for: path)))
+            return (path, conflict.resolved(by: conflictResolution))
         }
-    }
-
-    return .success(operations)
-}
-
-/// Makes the operation that keeps the file with the later modification date.
-@concurrent
-private func resolveConflictByNewest(
-    relativePath: String,
-    leftFile: String,
-    rightFile: String
-) async -> Result<FileOperation?, DirectorySyncError> {
-    fileAttributes(at: leftFile)
-        .flatMap { left in fileAttributes(at: rightFile).map { right in (left, right) } }
-        .mapError { .accessDenied("Failed to read file attributes: \($0.localizedDescription)") }
-        .map { left, right in
-            guard let leftDate = left.modificationDate, let rightDate = right.modificationDate
-            else {
-                return FileOperation(
-                    type: .skip, relativePath: relativePath, left: leftFile, right: rightFile,
-                    reason: "changed on both sides, and a modification time is unknown")
-            }
-
-            if leftDate > rightDate {
-                return FileOperation(
-                    type: .update,
-                    relativePath: relativePath,
-                    left: leftFile,
-                    right: rightFile
-                )
-            } else if rightDate > leftDate {
-                return FileOperation(
-                    type: .update,
-                    relativePath: relativePath,
-                    left: rightFile,
-                    right: leftFile
-                )
-            } else {
-                // The dates are equal, so there is no newest file
-                return FileOperation(
-                    type: .skip, relativePath: relativePath, left: leftFile, right: rightFile,
-                    reason: "changed on both sides at the same time")
-            }
-        }
-}
-
-/// Makes the operation for one file that is different on both sides.
-///
-/// - Returns: The operation, or `nil` if the rule is to keep both files.
-@concurrent
-private func resolveConflict(
-    relativePath: String,
-    leftFile: String,
-    rightFile: String,
-    resolution: ConflictResolution
-) async -> Result<FileOperation?, DirectorySyncError> {
-    switch resolution {
-        case .skip:
-            return .success(nil)
-
-        case .keepLeft:
-            return .success(
-                FileOperation(
-                    type: .update,
-                    relativePath: relativePath,
-                    left: leftFile,
-                    right: rightFile
-                ))
-
-        case .keepRight:
-            return .success(
-                FileOperation(
-                    type: .update,
-                    relativePath: relativePath,
-                    left: rightFile,
-                    right: leftFile
-                ))
-
-        case .keepNewest:
-            return await resolveConflictByNewest(
-                relativePath: relativePath,
-                leftFile: leftFile,
-                rightFile: rightFile
-            )
-    }
+    return steps.sorted { $0.0 < $1.0 }.map(\.1)
 }
 
 /// Runs the steps and returns a stream of their results.

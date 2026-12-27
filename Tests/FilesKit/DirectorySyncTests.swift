@@ -459,8 +459,13 @@ struct DirectorySyncTests {
             results.append(opResult)
         }
 
-        // Should have no operations for the conflicting file
-        #expect(results.operations.isEmpty)
+        // The sync names the file, but does nothing with it
+        #expect(results.failed == 0)
+        #expect(results.operations.map(\.type) == [.skip])
+        #expect(results.operations.first?.relativePath == "conflict.txt")
+        #expect(
+            results.operations.first?.reason
+                == "different on both sides, and the rule is to keep both files")
 
         // Both should keep their original content
         #expect(
@@ -501,10 +506,35 @@ struct DirectorySyncTests {
             results.append(opResult)
         }
 
-        // Should only copy the unique file
-        #expect(results.operations.count == 1)
-        #expect(results.operations.first?.relativePath == "unique.txt")
-        #expect(results.operations.first?.type == .copy)
+        // Should only copy the unique file, and list the conflicts
+        #expect(
+            results.operations.map(\.relativePath)
+                == ["conflict1.txt", "conflict2.txt", "unique.txt"])
+        #expect(results.operations.map(\.type) == [.skip, .skip, .copy])
+    }
+
+    @Test(
+        "The command lists the conflicts that it skips", arguments: ["text", "json"],
+        [false, true])
+    func skippedConflictOutput(format: String, dryRun: Bool) async throws {
+        let left = ["a.txt": Data("left".utf8)]
+        let right = ["a.txt": Data("right".utf8)]
+        try await Sides.with(left: left, right: right) { sides in
+            let result = try TestHelpers.runFiles(
+                [
+                    "sync", sides.leftPath, sides.rightPath, "--two-way",
+                    "--conflict-resolution", "skip", "--no-config", "--format", format,
+                ] + (dryRun ? ["--dry-run"] : []), in: sides.right)
+
+            #expect(result.status == 0)
+            let text = String(decoding: result.stdout, as: UTF8.self)
+            #expect(text.contains("a.txt"))
+            #expect(text.contains("different on both sides"))
+            let after = (
+                try TestHelpers.contents(of: sides.left), try TestHelpers.contents(of: sides.right)
+            )
+            #expect(after == (left, right))
+        }
     }
 
     // MARK: - Dry-Run Tests
@@ -1366,15 +1396,17 @@ struct DirectorySyncProperties {
         }
     }
 
-    /// The files each side holds that both have, changed on both sides at the same time
-    static func simultaneous(_ setup: Setup, recursive: Bool, ignore: Ignore) -> Set<String> {
+    /// The files that both sides hold with different contents
+    static func conflicts(_ setup: Setup, recursive: Bool, ignore: Ignore) -> Set<String> {
         let left = Trees.visible(setup.leftTree, recursive: recursive, ignore: ignore)
         let right = Trees.visible(setup.rightTree, recursive: recursive, ignore: ignore)
-        return Set(
-            left.keys.filter {
-                right[$0] != nil && right[$0] != left[$0]
-                    && setup.leftDates[$0] == setup.rightDates[$0]
-            })
+        return Set(left.keys.filter { right[$0] != nil && right[$0] != left[$0] })
+    }
+
+    /// The conflicts in which both files changed at the same time
+    static func simultaneous(_ setup: Setup, recursive: Bool, ignore: Ignore) -> Set<String> {
+        conflicts(setup, recursive: recursive, ignore: ignore)
+            .filter { setup.leftDates[$0] == setup.rightDates[$0] }
     }
 
     /// Without names that differ only in case or files facing folders, every mode leaves
@@ -1450,9 +1482,10 @@ struct DirectorySyncProperties {
         }
     }
 
-    /// Sync reports a file as skipped exactly when the newest copy is to win and both copies
-    /// changed at the same time: it can't choose, and says so with the reason, on every run.
-    /// No other mode skips a file.
+    /// Sync reports a file as skipped exactly when it doesn't resolve its conflict, and says so
+    /// with the reason, on every run. This is each conflict if the rule is to skip them, and one
+    /// that changed at the same time on both sides if the newest copy is to win. No other mode
+    /// skips a file.
     @Test(.hegel(testCases: 200))
     func syncSkipsOnlyWhatItCannotDecide() async throws {
         try await property(
@@ -1466,30 +1499,46 @@ struct DirectorySyncProperties {
                     "rightDates": ["a": Date(timeIntervalSince1970: 1_600_000_000)],
                 ]
             ],
-            reaching: ["changed at the same time"]
+            reaching: ["changed at the same time", "skipped by the rule"]
         ) { tc in
             let trees = try tc.draw(Trees.pair(clashes: false), named: "trees")
-            // Only two-way sync that keeps the newest can't decide
+            // Only these two modes skip a file
             let mode = try tc.draw(
-                .oneOf(.element(of: [Mode.twoWay(.keepNewest)]), Self.mode), named: "mode")
+                .oneOf(
+                    .element(of: [Mode.twoWay(.keepNewest), .twoWay(.skip)]), Self.mode),
+                named: "mode")
             let recursive = try tc.draw(.bool(probability: 0.8), named: "recursive")
             let ignore = Ignore(patterns: try tc.draw(Trees.ignorePatterns, named: "ignore"))
             let setup = try Self.setUp(trees, tc)
             defer { setup.remove() }
 
-            var expected = Set<String>()
-            if case .twoWay(.keepNewest) = mode {
-                expected = Self.simultaneous(setup, recursive: recursive, ignore: ignore)
-            }
+            let (expected, reason): (Set<String>, String) =
+                switch mode {
+                    case .twoWay(.keepNewest):
+                        (
+                            Self.simultaneous(setup, recursive: recursive, ignore: ignore),
+                            "changed on both sides at the same time"
+                        )
+                    case .twoWay(.skip):
+                        (
+                            Self.conflicts(setup, recursive: recursive, ignore: ignore),
+                            "different on both sides, and the rule is to keep both files"
+                        )
+                    default: ([], "")
+                }
             let first = await Self.sync(setup, mode, recursive: recursive, ignore: ignore)
             let again = await Self.sync(
                 setup, mode, recursive: recursive, ignore: ignore, dryRun: true)
             for run in [first.operations, again.operations] {
                 let skips = run.filter { $0.type == .skip }
                 #expect(Set(skips.map(\.relativePath)) == expected)
-                #expect(skips.allSatisfy { $0.reason == "changed on both sides at the same time" })
+                #expect(skips.allSatisfy { $0.reason == reason })
             }
-            if !expected.isEmpty { try tc.event("changed at the same time") }
+            if case .twoWay(.skip) = mode, !expected.isEmpty {
+                try tc.event("skipped by the rule")
+            } else if !expected.isEmpty {
+                try tc.event("changed at the same time")
+            }
         }
     }
 
