@@ -40,7 +40,8 @@ private struct CutTarget {
 /// ```
 ///
 /// If a cut fails, there is no incomplete file at the path of the track. The other tracks are still
-/// cut. To stop early, cancel the task that reads the stream.
+/// cut. To stop early, cancel the task that reads the stream, or stop reading it. The cut then ends
+/// after the current track.
 ///
 /// - Parameters:
 ///   - tracks: The tracks to cut. Use ``CueSheet/plan(cuePath:)`` to get them.
@@ -57,7 +58,7 @@ public func cutTracks(
         sources: Set(tracks.map { comparablePath($0.source) }))
 
     return AsyncStream { continuation in
-        Task.detached {
+        let task = Task.detached {
             createDirectory(at: outputDirectory)
                 .mapError(CueCutError.fileSystem)
                 .match(
@@ -65,6 +66,12 @@ public func cutTracks(
                     { fail(tracks, with: $0, continuation) }
                 )
             continuation.finish()
+        }
+        // If nobody reads the stream any more, the cut must stop
+        continuation.onTermination = { termination in
+            if case .cancelled = termination {
+                task.cancel()
+            }
         }
     }
 }

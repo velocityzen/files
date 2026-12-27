@@ -149,6 +149,40 @@ struct CueCutterTests {
         #expect(try leftovers(in: album.output).isEmpty)
     }
 
+    /// The cut once continued with all other tracks, although nobody read their results
+    @Test("A reader that stops also stops the cut", arguments: [true, false])
+    func stoppedReader(cancel: Bool) async throws {
+        let count = 40
+        let cue =
+            "FILE \"album.wav\" WAVE\n"
+            + (1...count).map {
+                "TRACK \($0) AUDIO\nINDEX 01 \(CueTime(frames: ($0 - 1) * 5))\n"
+            }.joined()
+        let album = try makeAlbum(
+            source: AudioFixture(fileExtension: "wav", bits: 16, sampleRate: 44_100), cue: cue)
+        defer { try? FileManager.default.removeItem(at: album.directory) }
+        // The names of temporary files start with a dot
+        let written = { @Sendable in
+            try FileManager.default.contentsOfDirectory(atPath: album.output)
+                .count { !$0.hasPrefix(".") }
+        }
+
+        let atStop = try await Task {
+            var atStop = 0
+            for await _ in cutTracks(album.tracks, to: album.output) where atStop == 0 {
+                atStop = try written()
+                if cancel { withUnsafeCurrentTask { $0?.cancel() } } else { break }
+            }
+            return atStop
+        }.value
+        try await Task.sleep(for: .milliseconds(300))
+
+        #expect(atStop < count)
+        // The track that was in progress is complete
+        #expect(try written() <= atStop + 1)
+        #expect(try leftovers(in: album.output).isEmpty)
+    }
+
     @Test("A track named like its source never replaces it, even with overwrite")
     func outputIsSource() async throws {
         let directory = try TestHelpers.createTestDirectory(files: [:])
