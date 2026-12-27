@@ -13,7 +13,7 @@ func temporaryDirectory(prefix: String) -> Bracket<String, FileSystemError> {
     return Bracket(
         acquire: {
             OngoingWork.shared.add([path])
-            return createDirectory(at: path).as(path)
+            return OngoingWork.shared.creating { createDirectory(at: path) }.as(path)
         },
         dispose: { path in
             defer { OngoingWork.shared.remove([path]) }

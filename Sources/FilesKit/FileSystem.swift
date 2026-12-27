@@ -522,10 +522,12 @@ struct OutputFile {
 ///
 /// This fails if an item already exists at the path. A symbolic link also counts.
 func createFileDescriptor(forWritingAt path: String) -> Result<OutputFile, FileSystemError> {
-    let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
-    return descriptor >= 0
-        ? .success(OutputFile(descriptor: descriptor, path: path))
-        : .failure(posixFailure(.write, path: path))
+    OngoingWork.shared.creating {
+        let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
+        return descriptor >= 0
+            ? .success(OutputFile(descriptor: descriptor, path: path))
+            : .failure(posixFailure(.write, path: path))
+    }
 }
 
 /// Opens an existing file to write to it. The content of the file stays.
@@ -650,8 +652,10 @@ private func existingDirectory(at path: String) -> Result<Void, FileSystemError>
 
 /// Copies a file with its attributes.
 func copyItem(_ source: SourceFile, to destination: String) -> Result<Void, FileSystemError> {
-    let copied = perform(.copy, path: source.path, destination: destination) {
-        try $0.copyItem(atPath: source.path, toPath: destination)
+    let copied = OngoingWork.shared.creating {
+        perform(.copy, path: source.path, destination: destination) {
+            try $0.copyItem(atPath: source.path, toPath: destination)
+        }
     }
     #if canImport(Darwin)
     return copied
@@ -686,15 +690,17 @@ func cloneItem(at source: String, to destination: String) -> Result<Void, FileSy
         return nil
     }
     // `copyfile` does not keep the access control list of a clone, but `clonefile` can
-    if clonefile(source, destination, UInt32(CLONE_NOFOLLOW | CLONE_ACL)) == 0 {
-        return .success(())
+    return OngoingWork.shared.creating {
+        if clonefile(source, destination, UInt32(CLONE_NOFOLLOW | CLONE_ACL)) == 0 {
+            return .success(())
+        }
+        guard errno == EEXIST else {
+            return nil
+        }
+        return .failure(
+            FileSystemError(
+                operation: .copy, path: source, destination: destination, reason: .alreadyExists))
     }
-    guard errno == EEXIST else {
-        return nil
-    }
-    return .failure(
-        FileSystemError(
-            operation: .copy, path: source, destination: destination, reason: .alreadyExists))
     #else
     return nil
     #endif

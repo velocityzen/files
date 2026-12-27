@@ -68,7 +68,10 @@ enum FLACTags {
                         .flatMap { _ in output.writeChunk(header) }
                         .flatMap { _ in copyContents(from: input, to: output) }
                 }
-                .flatMap { _ in renameItem(at: temporary, to: path) }
+                .flatMap { _ in
+                    // The file can itself be a temporary file, such as a new track of an album
+                    OngoingWork.shared.creating { renameItem(at: temporary, to: path) }
+                }
             }
             .mapError(FLACTagsError.fileSystem)
         }

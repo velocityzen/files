@@ -42,10 +42,12 @@ func audioOutput(
 ) -> Bracket<AVAudioFile, CueCutError> {
     Bracket(
         acquire: {
-            Result {
-                try AVAudioFile(
-                    forWriting: URL(fileURLWithPath: path), settings: settings,
-                    commonFormat: commonFormat, interleaved: false)
+            OngoingWork.shared.creating {
+                Result {
+                    try AVAudioFile(
+                        forWriting: URL(fileURLWithPath: path), settings: settings,
+                        commonFormat: commonFormat, interleaved: false)
+                }
             }
             .mapError { audioError($0, path: path) }
         },
