@@ -96,7 +96,7 @@ extension [FileOperation] {
     ///
     /// This sorts the indexes of the array, not the operations. A sort of the operations is slower,
     /// because each comparison copies all fields of two operations.
-    fileprivate func sortedByPath() -> [FileOperation] {
+    func sortedByPath() -> [FileOperation] {
         indices.sorted { self[$0].relativePath < self[$1].relativePath }.map { self[$0] }
     }
 }
@@ -162,6 +162,8 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
     case accessDenied(String)
     /// An operation failed. The text gives the reason.
     case operationFailed(String)
+    /// The sync did not delete the old right file, because the copy of this left file failed.
+    case keptWithoutCopy(of: String)
     /// The first directory is inside the second one, so the sync cannot keep their files apart.
     case nestedDirectories(String, String)
     /// The sync has two directions, but also patterns.
@@ -177,6 +179,7 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
                 "Patterns name files in one direction only, so two-way sync can't use them"
             case .invalidDirectory(let path): "Invalid directory: \(path)"
             case .accessDenied(let message): "Access denied: \(message)"
+            case .keptWithoutCopy(let path): "Kept, because the copy of \(path) failed"
             case .operationFailed(let message): "Operation failed: \(message)"
         }
     }
@@ -350,10 +353,10 @@ public func directorySync(
         deletions: deletions
     )
 
-    var operations: [FileOperation]
+    var steps: [SyncStep]
     switch planResult {
         case .success(let planned):
-            operations = planned
+            steps = planned
         case .failure(let planError):
             let operation = FileOperation.compareOperation(
                 leftPath: leftPath,
@@ -369,15 +372,16 @@ public func directorySync(
 
     // The sync never changes items that are not files or folders, such as symbolic links. It also
     // does not copy files for which a pattern gives no usable path.
-    operations += diff.skipped.map {
-        FileOperation(
-            type: .skip, relativePath: $0, left: joinPath(leftBase, $0),
-            right: joinPath(rightBase, diff.rightPath(for: $0)),
-            reason: diff.skipReason(for: $0).description, newPath: diff.newPaths[$0])
+    steps += diff.skipped.map {
+        .operation(
+            FileOperation(
+                type: .skip, relativePath: $0, left: joinPath(leftBase, $0),
+                right: joinPath(rightBase, diff.rightPath(for: $0)),
+                reason: diff.skipReason(for: $0).description, newPath: diff.newPaths[$0]))
     }
 
     if rightMode == .leafFoldersOnly {
-        operations += diff.onlyInRight
+        steps += diff.onlyInRight
             .map {
                 makeFileOperation(
                     type: .info,
@@ -387,9 +391,11 @@ public func directorySync(
                 )
             }
             .sortedByPath()
+            .map(SyncStep.operation)
     }
 
     if dryRun {
+        var operations = steps.flatMap(\.operations)
         let isNamed = { (operation: FileOperation) in
             operation.type == .copy && operation.newPath != nil
         }
@@ -418,7 +424,7 @@ public func directorySync(
         }
     }
 
-    return executeFileOperationsStream(operations)
+    return runStream(of: steps)
 }
 
 /// Finds out whether one directory is inside the other. This resolves symbolic links.
@@ -450,7 +456,7 @@ private func planFileOperations(
     rightPath: String,
     mode: SyncMode,
     deletions: Bool
-) async -> Result<[FileOperation], DirectorySyncError> {
+) async -> Result<[SyncStep], DirectorySyncError> {
     switch mode {
         case .oneWay:
             return .success(
@@ -463,6 +469,7 @@ private func planFileOperations(
                 rightPath: rightPath,
                 conflictResolution: conflictResolution
             )
+            .map { $0.map(SyncStep.operation) }
     }
 }
 
@@ -487,22 +494,23 @@ private func planOneWaySync(
     leftPath: String,
     rightPath: String,
     deletions: Bool
-) -> [FileOperation] {
+) -> [SyncStep] {
     // If the new path of a file is not known, its copy looks like a file that only the right side
     // has. A deletion then deletes the copy, so nothing is deleted in this case.
     let unknown = diff.skipReasons.values.filter(\.isPathUnknown).count
     guard !deletions || unknown == 0 else {
         let kept = diff.onlyInRight.count
-        let operations = planOneWaySync(
+        let steps = planOneWaySync(
             diff: diff, leftPath: leftPath, rightPath: rightPath, deletions: false)
         guard kept > 0 else {
-            return operations
+            return steps
         }
-        return operations + [
-            FileOperation(
-                type: .skip, relativePath: ".", left: nil, right: rightPath,
-                reason: "nothing is deleted, because the new path of \(unknown) skipped"
-                    + " item(s) is unknown: \(kept) file(s) only in the destination stay")
+        return steps + [
+            .operation(
+                FileOperation(
+                    type: .skip, relativePath: ".", left: nil, right: rightPath,
+                    reason: "nothing is deleted, because the new path of \(unknown) skipped"
+                        + " item(s) is unknown: \(kept) file(s) only in the destination stay"))
         ]
     }
 
@@ -519,7 +527,7 @@ private func planOneWaySync(
     }
 
     // A sync with deletions also gives the right files the names of the left files. If the names of
-    // a pair differ, it deletes the right file and copies the left file. This applies to similar
+    // a pair differ, it copies the left file and then deletes the right file. This applies to similar
     // names and to a different letter case. It does not apply in these cases:
     //
     // - The names differ only in their Unicode form. Swift strings are then equal.
@@ -534,26 +542,24 @@ private func planOneWaySync(
                     && folders(of: right).contains { kept.contains(caseFolded($0)) })
         } : [:]
 
-    let copyOps = diff.onlyInLeft.union(renamed.keys).map {
+    let copy = { (path: String) in
         FileOperation(
             type: .copy,
-            relativePath: $0,
-            left: joinPath(leftPath, $0),
-            right: joinPath(rightPath, named[$0] ?? $0),
-            newPath: named[$0]
+            relativePath: path,
+            left: joinPath(leftPath, path),
+            right: joinPath(rightPath, named[path] ?? path),
+            newPath: named[path]
         )
     }
-
-    let deleteOps =
-        deletions
-        ? diff.onlyInRight.union(renamed.values).map {
-            makeFileOperation(
-                type: .delete,
-                relativePath: $0,
-                leftBasePath: nil,
-                rightBasePath: rightPath
-            )
-        } : []
+    let deletion = { (path: String) in
+        makeFileOperation(
+            type: .delete, relativePath: path, leftBasePath: nil, rightBasePath: rightPath)
+    }
+    let copyOps = diff.onlyInLeft.map(copy)
+    let deleteOps = deletions ? diff.onlyInRight.map(deletion) : []
+    let replacements = renamed.keys.sorted().map { path in
+        Replacement(copy: copy(path), deletion: deletion(renamed[path] ?? path))
+    }
 
     // If the volume uses both names of a pair for one file, the update writes to the right name, so
     // that there is never a second file. If the names are only similar, the update writes to the
@@ -575,10 +581,13 @@ private func planOneWaySync(
         return update
     }
 
-    // Deletions must come first. If only the letter case of a name changed, there is a copy of `A`
-    // and a deletion of `a`. On a volume that ignores the letter case, both are the same file, and
-    // a later deletion deletes the copy.
-    return deleteOps.sortedByPath() + (copyOps + updateOps + takenOps).sortedByPath()
+    // Deletions come first, because a right file can be in the way of a new file or folder. For the
+    // same reason, the pairs come before the other copies.
+    let newPaths =
+        renamed.isEmpty ? [] : renamed.keys + copyOps.map { $0.newPath ?? $0.relativePath }
+    return deleteOps.sortedByPath().map(SyncStep.operation)
+        + planReplacements(replacements, copies: newPaths, in: rightPath)
+        + (copyOps + updateOps + takenOps).sortedByPath().map(SyncStep.operation)
 }
 
 /// Makes the list of operations for a two-way sync.
@@ -739,13 +748,11 @@ private func resolveConflict(
     }
 }
 
-/// Runs the operations and returns a stream of their results.
-private func executeFileOperationsStream(
-    _ operations: [FileOperation]
-) -> AsyncStream<OperationResult> {
+/// Runs the steps and returns a stream of their results.
+private func runStream(of steps: [SyncStep]) -> AsyncStream<OperationResult> {
     AsyncStream<OperationResult> { continuation in
         let task = Task {
-            await executeFileOperations(operations, with: continuation)
+            await run(steps, with: continuation)
         }
         // If nobody reads the stream any more, the sync must stop
         continuation.onTermination = { termination in
@@ -756,73 +763,119 @@ private func executeFileOperationsStream(
     }
 }
 
-/// Runs operations one after another, until the task is canceled.
-private func executeFileOperations(
-    _ operations: [FileOperation],
+/// Runs steps one after another, until the task is canceled.
+private func run(
+    _ steps: [SyncStep],
     with continuation: AsyncStream<OperationResult>.Continuation
 ) async {
     defer {
         continuation.finish()
     }
 
-    for operation in operations {
+    for step in steps {
         if Task.isCancelled {
             return
         }
-        await executeFileOperation(operation, with: continuation)
+        switch step {
+            case .operation(let operation):
+                await detached { run(operation, with: continuation) }
+            case .folderNames(let names, let oldFiles, let directory):
+                await detached { renameFolders(names, holdingOnly: oldFiles, in: directory) }
+            case .replacement(let replacement):
+                let state = await detached { copyNewFile(of: replacement, with: continuation) }
+                if Task.isCancelled {
+                    return
+                }
+                await detached { deleteOldFile(of: replacement, after: state, with: continuation) }
+            case .blockedReplacements(let replacements, let directory):
+                await detached { runBlocked(replacements, in: directory, with: continuation) }
+        }
     }
+}
+
+/// Runs work in a task that a cancellation does not stop, and waits for it.
+private func detached<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
+    // A detached task does not inherit task-local values, so pass the switch for clones to it
+    let cloning = Cloning.isEnabled
+    return await Task.detached { Cloning.$isEnabled.withValue(cloning, operation: work) }.value
 }
 
 /// Runs one operation and reports its result.
-private func executeFileOperation(
+private func run(
     _ operation: FileOperation,
     with continuation: AsyncStream<OperationResult>.Continuation
-) async {
-    // A detached task does not inherit task-local values, so pass the switch for clones to it
-    let cloning = Cloning.isEnabled
-    await Task.detached {
-        await Cloning.$isEnabled.withValue(cloning) {
-            switch operation.type {
-                case .copy, .update:
-                    await copyOperation(for: operation, with: continuation)
+) {
+    switch operation.type {
+        case .copy, .update:
+            copyOperation(for: operation, with: continuation)
+        case .delete:
+            continuation.yield(deleteOperation(for: operation))
+        case .info, .skip, .compare:
+            continuation.success(operation: operation, bytesTransferred: 0)
+    }
+}
 
-                case .delete:
-                    let result = deleteOperation(for: operation)
-                    continuation.yield(result)
+/// A file to copy.
+struct SourceFile {
+    /// The path of the file.
+    let path: String
+    /// The attributes of the file at the start of the copy.
+    let attributes: FileAttributes
 
-                case .info, .skip, .compare:
-                    continuation.success(operation: operation, bytesTransferred: 0)
-            }
-        }
-    }.value
+    /// Reads the attributes of a file.
+    static func load(_ path: String) -> Result<SourceFile, FileSystemError> {
+        fileAttributes(at: path).map { SourceFile(path: path, attributes: $0) }
+    }
 }
 
 /// Copies or updates one file, and reports its progress and its result.
-private func copyOperation(
+///
+/// - Returns: `true` if the copy succeeded.
+@discardableResult
+func copyOperation(
     for operation: FileOperation,
     with continuation: AsyncStream<OperationResult>.Continuation
-) async {
+) -> Bool {
+    reportCopy(for: operation, with: continuation) { source, onProgress in
+        copyIntoPlace(
+            source, to: operation.right,
+            replacingFile: operation.type == .update && operation.replacesComparedFile,
+            onProgress: onProgress)
+    }
+}
+
+/// Runs the copy of one file, and reports its progress and its result.
+///
+/// - Returns: `true` if the copy succeeded.
+func reportCopy(
+    for operation: FileOperation,
+    with continuation: AsyncStream<OperationResult>.Continuation,
+    _ copy: (SourceFile, (Int64) -> Void) -> Result<Void, FileSystemError>
+) -> Bool {
     guard let left = operation.left else {
-        return continuation.failure(
+        continuation.failure(
             operation: operation,
             error: DirectorySyncError.operationFailed("No left for copy/update operation")
         )
+        return false
     }
 
-    fileAttributes(at: left)
-        .flatMap { attributes in
-            copyIntoPlace(
-                left, to: operation.right,
-                replacingFile: operation.type == .update && operation.replacesComparedFile,
-                attributes
-            ) { bytesCopied in
+    return SourceFile.load(left)
+        .flatMap { source in
+            copy(source) { bytesCopied in
                 continuation.success(operation: operation, bytesTransferred: bytesCopied)
             }
-            .map { attributes.size }
+            .map { source.attributes.size }
         }
         .match(
-            { continuation.success(operation: operation, bytesTransferred: $0) },
-            { continuation.failure(operation: operation, error: $0) }
+            {
+                continuation.success(operation: operation, bytesTransferred: $0)
+                return true
+            },
+            {
+                continuation.failure(operation: operation, error: $0)
+                return false
+            }
         )
 }
 
@@ -835,7 +888,7 @@ private func foldersOfNamedFiles(_ diff: DirectoryDifference) -> Set<String> {
 }
 
 /// Returns a form of a path that is the same for all letter cases.
-private func caseFolded(_ path: String) -> String {
+func caseFolded(_ path: String) -> String {
     path.folding(options: .caseInsensitive, locale: nil)
 }
 
@@ -854,16 +907,14 @@ private func caseFolded(_ path: String) -> String {
 /// - Any other folder, a symbolic link or a special item causes an error.
 ///
 /// - Parameters:
-///   - source: The path of the file.
+///   - source: The file.
 ///   - destination: The path of the copy.
 ///   - replacingFile: Pass `true` for an update.
-///   - attributes: The attributes of the source.
 ///   - onProgress: A function that receives the number of copied bytes.
 private func copyIntoPlace(
-    _ source: String,
+    _ source: SourceFile,
     to destination: String,
     replacingFile: Bool,
-    _ attributes: FileAttributes,
     onProgress: (Int64) -> Void
 ) -> Result<Void, FileSystemError> {
     if itemKind(at: destination) == .folder, holdsOnlyFolders(destination) {
@@ -878,23 +929,24 @@ private func copyIntoPlace(
         case .folder:
             return .failure(
                 FileSystemError(
-                    operation: .copy, path: source, destination: destination, reason: .isADirectory)
+                    operation: .copy, path: source.path, destination: destination,
+                    reason: .isADirectory)
             )
         case .file, .other:
             return .failure(
                 FileSystemError(
-                    operation: .copy, path: source, destination: destination, reason: .alreadyExists
-                ))
+                    operation: .copy, path: source.path, destination: destination,
+                    reason: .alreadyExists))
     }
     let directory = URL(fileURLWithPath: destination).deletingLastPathComponent()
         .path(percentEncoded: false)
     return createDirectory(at: directory).flatMap { _ in
-        if existing == nil, let cloned = cloneItem(at: source, to: destination) {
+        if existing == nil, let cloned = cloneItem(at: source.path, to: destination) {
             return cloned
         }
         let withTemporaryFile = temporaryFile(nextTo: destination)
         return withTemporaryFile { temporary in
-            copyFile(source, to: temporary, attributes, onProgress: onProgress)
+            copyFile(source, to: temporary, onProgress: onProgress)
                 .flatMap { _ in
                     replacingFile
                         ? moveReplacingItem(at: temporary, to: destination)
@@ -905,17 +957,23 @@ private func copyIntoPlace(
 }
 
 /// Returns `true` if there is no file in a folder or in any of its subfolders.
-private func holdsOnlyFolders(_ path: String) -> Bool {
+///
+/// - Parameters:
+///   - path: The path of the folder.
+///   - isIgnored: A condition for files that do not count.
+func holdsOnlyFolders(_ path: String, and isIgnored: (String) -> Bool = { _ in false }) -> Bool {
     guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else {
         return false
     }
     return names.allSatisfy { name in
-        itemKind(at: joinPath(path, name)) == .folder && holdsOnlyFolders(joinPath(path, name))
+        let item = joinPath(path, name)
+        return itemKind(at: item) == .folder
+            ? holdsOnlyFolders(item, and: isIgnored) : isIgnored(item)
     }
 }
 
 /// Deletes a folder that contains only folders. The deepest folders are deleted first.
-private func removeFolders(at path: String) {
+func removeFolders(at path: String) {
     for name in (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? [] {
         removeFolders(at: joinPath(path, name))
     }
@@ -924,31 +982,31 @@ private func removeFolders(at path: String) {
 }
 
 /// Copies a file with its attributes. A large file is cloned, or copied with progress reports.
-private func copyFile(
-    _ source: String,
+func copyFile(
+    _ source: SourceFile,
     to destination: String,
-    _ attributes: FileAttributes,
     onProgress: (Int64) -> Void
 ) -> Result<Void, FileSystemError> {
-    if attributes.size < minSizeToChunk {
-        return copyItem(at: source, to: destination)
+    if source.attributes.size < minSizeToChunk {
+        return copyItem(at: source.path, to: destination)
     }
     // A clone needs almost no time, so it does not report progress
-    if let cloned = cloneItem(at: source, to: destination) {
+    if let cloned = cloneItem(at: source.path, to: destination) {
         return cloned
     }
     // This copies only the bytes, so set the attributes afterward, as `copyItem` does
     return copyFileWithProgress(
-        from: source, to: destination, expectedFileSize: attributes.size, onProgress: onProgress
+        from: source.path, to: destination, expectedFileSize: source.attributes.size,
+        onProgress: onProgress
     )
-    .flatMap { _ in setFileAttributes(attributes, at: destination) }
+    .flatMap { _ in setFileAttributes(source.attributes, at: destination) }
 }
 
 /// Deletes a file, and then each parent folder that is empty after that.
 ///
 /// This does not delete the right directory itself. It is necessary to delete empty folders,
 /// because a left file can have the same path as such a folder.
-private func deleteOperation(for operation: FileOperation) -> OperationResult {
+func deleteOperation(for operation: FileOperation) -> OperationResult {
     removeItemIfPresent(at: operation.right)
         .map {
             var folder = URL(fileURLWithPath: operation.right)

@@ -51,6 +51,23 @@ func temporaryFile(nextTo destination: String) -> Bracket<String, FileSystemErro
     )
 }
 
+/// Returns one path for a temporary file in each of the folders.
+///
+/// The bracket deletes the files that are still at their paths when the body returns.
+func temporaryFiles(in folders: [String]) -> Bracket<[String], FileSystemError> {
+    Bracket(
+        acquire: {
+            .success(folders.map { joinPath($0, ".\(UUID().uuidString)\(temporaryFileMarker)") })
+        },
+        dispose: { paths in
+            for path in paths {
+                _ = unlink(path)
+            }
+            return .success(())
+        }
+    )
+}
+
 /// Opens a file to read it, and closes it when the body of the bracket returns.
 func openForReading(_ path: String) -> Bracket<OpenFile, FileSystemError> {
     Bracket(

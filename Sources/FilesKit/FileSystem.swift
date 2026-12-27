@@ -683,6 +683,13 @@ func moveItem(at source: String, to destination: String) -> Result<Void, FileSys
     }
 }
 
+/// Changes the name of an item. Use this to change only the letter case of a name.
+///
+/// This replaces an item that already has the new name.
+func renameItem(at source: String, to destination: String) -> Result<Void, FileSystemError> {
+    rename(source, destination) == 0 ? .success(()) : .failure(posixFailure(.move, path: source))
+}
+
 /// Moves a file, and replaces a file that already exists at the destination.
 ///
 /// The change occurs in one step, so there is always a complete file at the destination. The new
