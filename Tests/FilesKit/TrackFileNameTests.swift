@@ -18,6 +18,26 @@ struct TrackFileNameTests {
         #expect(long.allSatisfy { $0 == "й" })
     }
 
+    @Test(
+        "Joiners stay between visible characters and are replaced everywhere else",
+        arguments: [
+            // The emoji of a family, and a Persian word
+            ("👨\u{200D}👩\u{200D}👧", "👨\u{200D}👩\u{200D}👧"),
+            ("می\u{200C}خواهم", "می\u{200C}خواهم"),
+            ("\u{200D}", "_"), ("\u{200C}a", "_a"), ("a\u{200D}", "a_"),
+            ("a\u{200D} b", "a_ b"), ("a\u{200D}.", "a_"), ("a\u{200C}/b", "a__b"),
+            ("a\u{200D}\u{200D}b", "a__b"), ("a\u{200E}b", "a_b"),
+        ])
+    func joiners(title: String, name: String) {
+        #expect(
+            Array(FileName.sanitized(title).unicodeScalars) == Array(name.unicodeScalars))
+    }
+
+    @Test("A name that is cut after a joiner does not end with it")
+    func cutAtJoiner() {
+        #expect(FileName.sanitized("ab\u{200C}cd", maxBytes: 5) == "ab")
+    }
+
     @Test("Numbers are padded to two digits, or more for long sheets")
     func numbering() {
         #expect(TrackFileName.numberWidth([1, 9]) == 2)
@@ -35,6 +55,11 @@ struct TrackFileNameTests {
         #expect(
             TrackFileName.deduplicated(["a.wav", "A.wav", "a.wav", "b.wav"]) == [
                 "a.wav", "A (2).wav", "a (3).wav", "b.wav",
+            ])
+        // Names that differ only in an invisible joiner look the same
+        #expect(
+            TrackFileName.deduplicated(["ab.wav", "a\u{200C}b.wav"]) == [
+                "ab.wav", "a\u{200C}b (2).wav",
             ])
         // A title that already reads "a (2)" pushes the duplicate on to "(3)"
         #expect(
@@ -59,6 +84,7 @@ struct TrackFileNameProperties {
         .string(of: .characters("a. /\\:*?\"<>|"), count: 0...12),
         .string(
             of: .characters("a. \t\n\u{301}\u{200D}\u{FEFF}\u{0D4E}\u{3000}/:é😀"), count: 0...12),
+        .string(of: .characters("aی👩\u{200C}\u{200D}\u{200E}. /"), count: 0...12),
         .string(count: 0...40),
         Hegel.zip(Gen.string(of: .characters("aé😀 ."), count: 1...4), Gen.int(in: 1...120))
             .map { String(repeating: $0, count: $1) }
@@ -72,24 +98,49 @@ struct TrackFileNameProperties {
 
     static let reserved: Set<Unicode.Scalar> = ["/", "\\", ":", "*", "?", "\"", "<", ">", "|"]
 
+    /// The scalars that a file name cannot hold: reserved ones, controls and format characters.
+    /// A joiner is a format character that can stay, but only between two visible ones.
+    static func unsafeScalars(in name: String) -> [Unicode.Scalar] {
+        let scalars = Array(name.unicodeScalars)
+        let isUnsafe = { (scalar: Unicode.Scalar) in
+            Self.reserved.contains(scalar)
+                || [.control, .format].contains(scalar.properties.generalCategory)
+        }
+        let isHidden = { (scalar: Unicode.Scalar) in
+            isUnsafe(scalar) || isBlank(scalar) || scalar == "."
+        }
+        return scalars.indices.filter { index in
+            guard ["\u{200C}", "\u{200D}"].contains(scalars[index]) else {
+                return isUnsafe(scalars[index])
+            }
+            return index == 0 || index == scalars.count - 1 || isHidden(scalars[index - 1])
+                || isHidden(scalars[index + 1])
+        }
+        .map { scalars[$0] }
+    }
+
     /// No scalar of a sanitized name is reserved, a control or a format character, even when
-    /// it combines with the character next to it.
+    /// it combines with the character next to it. A joiner stays only between visible ones.
     @Test(.hegel(testCases: 2_000))
     func sanitizedNamesHoldNoUnsafeCharacters() throws {
         // A reserved character and an accent are one `Character`, which once kept the ":"
-        try property(examples: [
-            ["title": ":\u{301}", "maxBytes": 240], ["title": "AC/\u{301}DC", "maxBytes": 240],
-        ]) { tc in
+        try property(
+            examples: [
+                ["title": ":\u{301}", "maxBytes": 240],
+                ["title": "AC/\u{301}DC", "maxBytes": 240],
+            ],
+            reaching: ["a joiner that stays"]
+        ) { tc in
             let title = try tc.draw(Self.title, named: "title")
             let maxBytes = try tc.draw(Self.maxBytes, named: "maxBytes")
             let name = FileName.sanitized(title, maxBytes: maxBytes)
-            let unsafe = name.unicodeScalars.filter { scalar in
-                Self.reserved.contains(scalar)
-                    || [.control, .format].contains(scalar.properties.generalCategory)
-            }
+            let unsafe = Self.unsafeScalars(in: name)
             #expect(
                 unsafe.isEmpty,
                 "\(name.debugDescription) holds \(unsafe.map { String($0).debugDescription })")
+            if name.unicodeScalars.contains(where: { ["\u{200C}", "\u{200D}"].contains($0) }) {
+                try tc.event("a joiner that stays")
+            }
         }
     }
 
@@ -143,10 +194,12 @@ struct TrackFileNameProperties {
     /// takes exactly `maxBytes`.
     @Test(.hegel(testCases: 1_000))
     func safeNamesPassUnchanged() throws {
-        try property(reaching: ["at the limit"]) { tc in
+        try property(reaching: ["at the limit", "a joiner"]) { tc in
             let title = try tc.draw(
                 Gen.oneOf(
                     Gen.string(of: .characters("aZ09 .-_()'é"), count: 1...20),
+                    Gen.array(of: .string(of: .characters("aی👩é"), count: 1...2), count: 1...5)
+                        .map { $0.joined(separator: "\u{200D}") },
                     Gen.string(count: 1...20),
                     Hegel.zip(
                         Gen.string(of: .characters("aé😀 ."), count: 1...4), Gen.int(in: 1...120)
@@ -154,10 +207,7 @@ struct TrackFileNameProperties {
                     .map { "x" + String(repeating: $0, count: $1) + "x" }
                 )
                 .filter { title in
-                    !title.unicodeScalars.contains { scalar in
-                        Self.reserved.contains(scalar)
-                            || [.control, .format].contains(scalar.properties.generalCategory)
-                    }
+                    Self.unsafeScalars(in: title).isEmpty
                         && title.unicodeScalars.first.map(Self.isBlank) == false
                         && title.unicodeScalars.last.map(Self.isBlank) == false
                         && title.unicodeScalars.last != "."
@@ -168,6 +218,7 @@ struct TrackFileNameProperties {
             let maxBytes = title.utf8.count + room
             #expect(FileName.sanitized(title, maxBytes: maxBytes) == title)
             if room == 0 { try tc.event("at the limit") }
+            if title.unicodeScalars.contains("\u{200D}") { try tc.event("a joiner") }
         }
     }
 

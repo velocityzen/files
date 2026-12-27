@@ -83,8 +83,9 @@ enum TrackFileName {
 
     /// Returns a form of a name that is the same for names that differ only in the letter case.
     ///
-    /// Some letters become equal only as uppercase letters. For example, `ß` becomes `SS`.
+    /// Some letters become equal only as uppercase letters. For example, `ß` becomes `SS`. The
+    /// form has no invisible joiners, because names that differ only in them look the same.
     private static func comparable(_ name: String) -> String {
-        name.uppercased().lowercased()
+        String(name.unicodeScalars.filter { !FileName.isJoiner($0) }).uppercased().lowercased()
     }
 }
