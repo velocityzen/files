@@ -2,6 +2,11 @@ import FP
 import Foundation
 
 /// The tags of a FLAC file, which have the format of Vorbis comments.
+///
+/// `MusicTags` has a parser of its own, because the two have different rules. This one keeps each
+/// comment in its order, so that a cut can write all of them to the new files. It refuses a block
+/// that is not complete. The one in `MusicTags` returns only the values of the tags that it knows,
+/// and it does not read the content of other comments, such as a cover picture.
 struct VorbisComments: Sendable, Equatable {
     /// The name of the encoder that wrote the file.
     var vendor: String

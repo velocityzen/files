@@ -4,7 +4,8 @@ import Foundation
 
 /// Reads Vorbis comments, the tags of FLAC, Ogg Vorbis and Opus files.
 ///
-/// Each comment is a text such as `ARTIST=Name`.
+/// Each comment is a text such as `ARTIST=Name`. `FilesKit` has a parser of its own, which keeps
+/// all comments to write them again.
 enum VorbisComments {
     /// The names of the comments. Programs use different names for the same value.
     static let names = TagNames(
