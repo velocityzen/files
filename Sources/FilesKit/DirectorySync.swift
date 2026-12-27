@@ -772,9 +772,14 @@ private func run(
         continuation.finish()
     }
 
+    var cleanFolders: Set<String> = []
     for step in steps {
         if Task.isCancelled {
             return
+        }
+        // An interrupted sync leaves its temporary file in a folder to which this sync copies again
+        for folder in step.changedFolders where cleanFolders.insert(folder).inserted {
+            await detached { removeAbandonedFiles(in: folder) }
         }
         switch step {
             case .operation(let operation):

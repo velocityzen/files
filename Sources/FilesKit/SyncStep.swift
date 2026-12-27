@@ -20,6 +20,13 @@ enum SyncStep: Sendable {
             case .blockedReplacements(let replacements, _): replacements.flatMap(\.operations)
         }
     }
+
+    /// The absolute paths of the folders that get a new file.
+    var changedFolders: Set<String> {
+        Set(
+            operations.filter { $0.type == .copy || $0.type == .update }
+                .map { ($0.right as NSString).deletingLastPathComponent })
+    }
 }
 
 /// A pair of files whose names differ, in a sync with deletions.

@@ -15,7 +15,9 @@ func runBlocked(
         in: replacements.map { nearestFolder(of: $0.copy.relativePath, in: directory) })
     _ = withTemporaryFiles { temporaries -> Result<Void, FileSystemError> in
         let copies = zip(replacements, temporaries).map(BlockedCopy.init)
-        let placed = place(withPlace(copies.map { $0.completed() }, in: directory), in: directory)
+        let complete = withPlace(copies.map { $0.completed() }, in: directory)
+        // Between the deletion and the move, only the temporary files have the content
+        let placed = OngoingWork.shared.withoutInterruption { place(complete, in: directory) }
         for copy in placed {
             report(copy, with: continuation)
         }

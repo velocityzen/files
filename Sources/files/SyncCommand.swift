@@ -121,6 +121,7 @@ extension Files {
         }
 
         mutating func run() async throws {
+            Signals.cleanUpBeforeEnd()
             // The .files of the source cannot change settings that can cause the loss of files
             let config =
                 noConfig

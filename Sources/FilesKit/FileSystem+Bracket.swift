@@ -11,58 +11,53 @@ func temporaryDirectory(prefix: String) -> Bracket<String, FileSystemError> {
     let path = URL.temporaryDirectory.appending(path: "\(prefix)-\(UUID().uuidString)")
         .path(percentEncoded: false)
     return Bracket(
-        acquire: { createDirectory(at: path).as(path) },
-        dispose: discardingFailure(removeItemIfPresent)
+        acquire: {
+            OngoingWork.shared.add([path])
+            return createDirectory(at: path).as(path)
+        },
+        dispose: { path in
+            defer { OngoingWork.shared.remove([path]) }
+            return discardingFailure(removeItemIfPresent)(path)
+        }
     )
 }
-
-/// The text that the name of each temporary file contains.
-///
-/// It identifies a file that an interrupted command did not delete.
-let temporaryFileMarker = ".files-tmp"
 
 /// Returns a path for a temporary file in the same directory as its destination.
 ///
 /// Write the file at this path first, and then move it to the destination. The bracket deletes a
 /// file that is still at the path when the body returns, so an incomplete file never stays there.
 ///
-/// The name is hidden. It has a random identifier, ``temporaryFileMarker`` and the extension of the
-/// destination, because `AVAudioFile` uses the extension to choose the format. It does not have the
-/// name of the destination, which can already have the maximum length. The extension is also
-/// missing if it is too long.
-///
-/// - Parameter destination: The path of the final file.
+/// - Parameter destination: The path of the final file. ``TemporaryFileName`` uses its extension.
 func temporaryFile(nextTo destination: String) -> Bracket<String, FileSystemError> {
     let url = URL(fileURLWithPath: destination)
-    let name = ".\(UUID().uuidString)\(temporaryFileMarker)"
-    let fileExtension = url.pathExtension
-    let fits = name.utf8.count + 1 + fileExtension.utf8.count <= Int(NAME_MAX)
     let path = url.deletingLastPathComponent()
-        .appending(path: fileExtension.isEmpty || !fits ? name : "\(name).\(fileExtension)")
+        .appending(path: TemporaryFileName.make(fileExtension: url.pathExtension))
         .path(percentEncoded: false)
-    return Bracket(
-        acquire: { .success(path) },
-        dispose: { path in
-            // Usually the file is not here now, because it moved to its destination. `unlink` is
-            // five times faster in this case than FileManager, which also creates an error.
-            _ = unlink(path)
-            return .success(())
-        }
-    )
+    return temporaryItems([path]).map { $0[0] }
 }
 
 /// Returns one path for a temporary file in each of the folders.
 ///
 /// The bracket deletes the files that are still at their paths when the body returns.
 func temporaryFiles(in folders: [String]) -> Bracket<[String], FileSystemError> {
+    temporaryItems(folders.map { joinPath($0, TemporaryFileName.make()) })
+}
+
+/// Deletes the files at the paths when the body of the bracket returns, or when a signal ends the
+/// program.
+private func temporaryItems(_ paths: [String]) -> Bracket<[String], FileSystemError> {
     Bracket(
         acquire: {
-            .success(folders.map { joinPath($0, ".\(UUID().uuidString)\(temporaryFileMarker)") })
+            OngoingWork.shared.add(paths)
+            return .success(paths)
         },
         dispose: { paths in
             for path in paths {
+                // Usually the file is not here now, because it moved to its destination. `unlink` is
+                // five times faster in this case than FileManager, which also creates an error.
                 _ = unlink(path)
             }
+            OngoingWork.shared.remove(paths)
             return .success(())
         }
     )

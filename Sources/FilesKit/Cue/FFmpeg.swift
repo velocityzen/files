@@ -105,7 +105,7 @@ private func runFFmpeg(_ ffmpeg: String, _ arguments: [String], source: String)
     process.standardError = errors
     process.standardOutput = FileHandle.nullDevice
     process.standardInput = FileHandle.nullDevice
-    return Result { try process.run() }
+    return Result { try OngoingWork.shared.start(process) }
         .mapError { CueCutError.ffmpegFailed(path: source, reason: $0.localizedDescription) }
         .map { waitForExit(process, errors: errors) }
         .flatMap { message in
@@ -125,6 +125,7 @@ private func runFFmpeg(_ ffmpeg: String, _ arguments: [String], source: String)
 private func waitForExit(_ process: Process, errors: Pipe) -> String {
     let message = errors.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
+    OngoingWork.shared.didEnd(process)
     return String(decoding: message, as: UTF8.self)
         .trimmingCharacters(in: .whitespacesAndNewlines)
 }

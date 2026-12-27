@@ -62,6 +62,7 @@ public func cutTracks(
     return AsyncStream { continuation in
         let task = Task.detached {
             createDirectory(at: outputDirectory)
+                .map { removeAbandonedFiles(in: outputDirectory) }
                 .mapError(CueCutError.fileSystem)
                 .match(
                     { _ in cutGroups(groupedBySource(tracks), to: target, continuation) },
