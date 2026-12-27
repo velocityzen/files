@@ -293,9 +293,9 @@ struct ConfigPrecedenceTests {
         }
 
         let one = paths + ["--concurrent-reads", "1"]
-        #expect(try Files.CompareCommand.parse(one).concurrentReads == 1)
-        #expect(try Files.SyncCommand.parse(one).concurrentReads == 1)
-        #expect(try Files.CopyCommand.parse(one).concurrentReads == 1)
+        #expect(try Files.CompareCommand.parse(one).comparison.concurrentReads == 1)
+        #expect(try Files.SyncCommand.parse(one).transfer.comparison.concurrentReads == 1)
+        #expect(try Files.CopyCommand.parse(one).transfer.comparison.concurrentReads == 1)
     }
 
     @Test("cp: source .files cannot disable ignore patterns")
@@ -405,21 +405,13 @@ struct CommandLineProperties {
             let arguments = ["/a", "/b", "\(option)=\(value)"]
             let precision = option == "--match-precision"
             // The value the command holds, or nil when it refused the arguments
-            let parsed: Double?? =
+            let options: ComparisonOptions? =
                 switch command {
-                    case "compare":
-                        (try? Files.CompareCommand.parse(arguments)).map {
-                            precision ? $0.matchPrecision : $0.sizeTolerance
-                        }
-                    case "cp":
-                        (try? Files.CopyCommand.parse(arguments)).map {
-                            precision ? $0.matchPrecision : $0.sizeTolerance
-                        }
-                    default:
-                        (try? Files.SyncCommand.parse(arguments)).map {
-                            precision ? $0.matchPrecision : $0.sizeTolerance
-                        }
+                    case "compare": (try? Files.CompareCommand.parse(arguments))?.comparison
+                    case "cp": (try? Files.CopyCommand.parse(arguments))?.transfer.comparison
+                    default: (try? Files.SyncCommand.parse(arguments))?.transfer.comparison
                 }
+            let parsed = options.map { precision ? $0.matchPrecision : $0.sizeTolerance }
 
             #expect((parsed != nil) == (0...1).contains(value), "\(command) \(option)=\(value)")
             if let parsed {
@@ -442,9 +434,14 @@ struct CommandLineProperties {
             let parsed: Int?? =
                 switch command {
                     case "compare":
-                        (try? Files.CompareCommand.parse(arguments)).map(\.concurrentReads)
-                    case "cp": (try? Files.CopyCommand.parse(arguments)).map(\.concurrentReads)
-                    default: (try? Files.SyncCommand.parse(arguments)).map(\.concurrentReads)
+                        (try? Files.CompareCommand.parse(arguments))
+                            .map(\.comparison.concurrentReads)
+                    case "cp":
+                        (try? Files.CopyCommand.parse(arguments))
+                            .map(\.transfer.comparison.concurrentReads)
+                    default:
+                        (try? Files.SyncCommand.parse(arguments))
+                            .map(\.transfer.comparison.concurrentReads)
                 }
 
             #expect((parsed != nil) == (value >= 1), "\(command) --concurrent-reads=\(value)")

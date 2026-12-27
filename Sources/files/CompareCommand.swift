@@ -45,74 +45,18 @@ extension Files {
         @Option(name: .long, help: "Output format: text (default), json, summary")
         var format: OutputFormat?
 
-        @Option(
-            name: .long,
-            help:
-                "Fuzzy filename matching threshold from 0.0 to 1.0 (default: 1.0 for exact matching)"
-        )
-        var matchPrecision: Double?
-
-        @Option(
-            name: .long,
-            help:
-                "File size difference tolerance for fuzzy matches from 0.0 to 1.0 (default: 0.0 for exact comparison)"
-        )
-        var sizeTolerance: Double?
-
-        @Option(
-            name: .long,
-            help:
-                "How many files to read and compare at once, at least 1 (default: \(defaultConcurrentReads)). Raise it for network volumes"
-        )
-        var concurrentReads: Int?
-
-        @Flag(
-            name: .customLong("ignore"), inversion: .prefixedNo,
-            help: "Apply .filesignore patterns (default: on)")
-        var useIgnore: Bool?
-
         @OptionGroup
-        var patternOptions: PatternOptions
-
-        @Flag(name: .long, help: "Disable .files configuration loading")
-        var noConfig: Bool = false
-
-        func validate() throws {
-            if let concurrentReads, concurrentReads < 1 {
-                throw ValidationError("--concurrent-reads must be at least 1")
-            }
-            if let matchPrecision, !(0...1).contains(matchPrecision) {
-                throw ValidationError("--match-precision must be from 0.0 to 1.0")
-            }
-            if let sizeTolerance, !(0...1).contains(sizeTolerance) {
-                throw ValidationError("--size-tolerance must be from 0.0 to 1.0")
-            }
-        }
+        var comparison: ComparisonOptions
 
         mutating func run() async throws {
-            let config =
-                noConfig
-                ? Config()
-                : await Config.load(leftPath: leftPath, rightPath: rightPath)
+            let config = await comparison.config(left: leftPath, right: rightPath, trustLeft: true)
 
             // An option replaces the setting in .files, and a setting replaces the default
             let recursive = recursive ?? config.recursive ?? true
             let verbose = verbose ?? config.verbose ?? false
-            let format =
-                format ?? config.format.flatMap { OutputFormat(rawValue: $0) } ?? .text
-            let matchPrecision = matchPrecision ?? config.matchPrecision ?? 1.0
-            let sizeTolerance = sizeTolerance ?? config.sizeTolerance ?? 0.0
-            let concurrentReads =
-                concurrentReads ?? config.concurrentReads ?? defaultConcurrentReads
-            let noIgnore = useIgnore.map { !$0 } ?? config.noIgnore ?? false
-
-            let ignore =
-                noIgnore
-                ? Ignore(patterns: [])
-                : try await Ignore.load(leftPath: leftPath, rightPath: rightPath).validated.orExit()
-
-            OutputFormatter.printConfig(config, ignore: ignore, verbose: verbose)
-            let patterns = try patternOptions.patterns(config).orExit()
+            let format = format ?? config.outputFormat ?? .text
+            let comparison = try await comparison.resolved(
+                with: config, left: leftPath, right: rightPath, verbose: verbose)
 
             let subject = "\(Status.name(of: leftPath)) and \(Status.name(of: rightPath))"
             let message = "Comparing \(subject)"
@@ -122,11 +66,11 @@ extension Files {
                 left: leftPath,
                 right: rightPath,
                 recursive: recursive,
-                ignore: ignore,
-                matchPrecision: matchPrecision,
-                sizeTolerance: sizeTolerance,
-                concurrentReads: concurrentReads,
-                patterns: patterns,
+                ignore: comparison.ignore,
+                matchPrecision: comparison.matchPrecision,
+                sizeTolerance: comparison.sizeTolerance,
+                concurrentReads: comparison.concurrentReads,
+                patterns: comparison.patterns,
                 onTagsRead: TagProgress(then: message).show
             )
 
