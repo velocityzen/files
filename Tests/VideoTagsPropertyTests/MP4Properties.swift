@@ -31,18 +31,6 @@ struct MP4Properties {
         )
     }
 
-    /// The list of QuickTime: names in one box, and items with their numbers in another
-    private static func keyed(
-        _ values: [(name: String, value: [UInt8])], in file: MovieFile
-    ) -> [UInt8] {
-        let names = values.flatMap { box("mdta", Array($0.name.utf8)) }
-        return file.metadata(
-            before: box("keys", [0, 0, 0, 0] + big(values.count, 4) + names),
-            items: values.enumerated().map {
-                MovieFile.item(big($0.offset + 1, 4), $0.element.value)
-            })
-    }
-
     /// An entry of the oldest list, with a second one after it as some programs write
     private static func userText(_ name: String, _ text: String, isMacRoman: Bool) -> [UInt8] {
         let roman = isMacRoman ? text.data(using: .macOSRoman).map(Array.init) : nil
@@ -142,7 +130,7 @@ struct MP4Properties {
 
             // The list with keys has a box of its own, or the one where iTunes has its list
             let items = texts + numbers
-            let keyed = Self.keyed(isReversed ? written.reversed() : written, in: file)
+            let keyed = file.keyed(isReversed ? written.reversed() : written)
             let hasItems = try !items.isEmpty || tc.draw(.bool(), named: "has a list of items")
             let lists =
                 hasItems

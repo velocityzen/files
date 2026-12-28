@@ -1,4 +1,5 @@
 import Bytes
+import BytesReader
 import FP
 
 /// Reads the `INFO` list of a WAV file, which is a list of small chunks with one value each.
@@ -15,7 +16,8 @@ enum RIFFInfo {
             .map { $0 ?? [] }
             .flatMap { values in
                 wanted.traverse { name in
-                    values.text(of: name).map { TagText(name: name.text, text: $0) }
+                    values.text(of: name) { $0.latin1OrWindowsText }
+                        .map { TagText(name: name.text, text: $0) }
                 }
             }
             .map { MusicTags($0.compact(), names) }

@@ -1,5 +1,5 @@
 {
-  "originHash" : "f8232c544ca10e087ce17fd8940f845530e5119bdfc74e85721bee07b920ab0d",
+  "originHash" : "b19ec6f6a3d887c2e10993634fef857af6273906418f40e90a82e8c22d334a9f",
   "pins" : [
     {
       "identity" : "bytes",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "902050b63fd1208bf67c77782da9f31b1b328389",
         "version" : "0.5.0"
+      }
+    },
+    {
+      "identity" : "filetype",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/velocityzen/FileType",
+      "state" : {
+        "revision" : "37d5e732a973ef2c34b3b7a28f2adfca13375f51",
+        "version" : "3.1.0"
       }
     },
     {

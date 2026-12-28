@@ -4,12 +4,21 @@ import FP
 
 /// Reads the tags of MP4 files that contain only audio, such as the files of iTunes.
 enum M4A {
-    /// The names of the values in the metadata list.
+    /// The names of the values in the metadata lists. The short names of iTunes come first.
     static let names = TagNames(
-        title: ["©nam"], artist: ["©ART"], album: ["©alb"], albumArtist: ["aART"],
-        track: ["trkn"], disc: ["disk"], date: ["©day"], genre: ["©gen", "gnre"],
-        composer: ["©wrt"])
+        title: ["©nam"] + long("title"), artist: ["©ART"] + long("artist"),
+        album: ["©alb"] + long("album"),
+        albumArtist: ["aART"] + long("album_artist", "albumartist"),
+        track: ["trkn"] + long("track"), disc: ["disk"] + long("disc"),
+        date: ["©day"] + long("date", "year", "creationdate"),
+        genre: ["©gen", "gnre"] + long("genre"), composer: ["©wrt"] + long("composer"))
     private static let wanted = names.all
+
+    /// Returns the long names of a value. FFmpeg writes them as they are, and programs from Apple
+    /// write them with a prefix.
+    private static func long(_ names: String...) -> [String] {
+        names.flatMap { [$0, "com.apple.quicktime.\($0)"] }
+    }
 
     /// Reads the tags of a file. Each tag is `nil` if nothing describes the file.
     static func tags(in file: ByteSection) -> Result<MusicTags, ByteReaderError> {

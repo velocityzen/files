@@ -12,7 +12,8 @@ struct ID3v2Frame {
 
     /// Lists the frames of a tag. This reads only the headers of the frames.
     ///
-    /// The list ends at the end of the tag or at the zeros that fill the rest of it.
+    /// The list ends at the end of the tag or at the zeros that fill the rest of it. A frame whose
+    /// name is not valid does not end the list if another frame follows it.
     static func all(in frames: ByteSection, _ layout: ID3v2Layout) -> Result<
         [ID3v2Frame], ByteReaderError
     > {
@@ -20,27 +21,42 @@ struct ID3v2Frame {
             guard frames.size - offset > layout.headerLength else {
                 return .success(nil)
             }
-            return frame(in: frames, at: offset, layout).map { frame in
-                frame.map { ($0, offset + layout.headerLength + $0.content.size) }
-            }
+            return frame(in: frames, at: offset, layout)
         }
+        .map { $0.compact() }
     }
 
-    /// Reads the header of the frame at `offset`, or returns `nil` if no frame is there.
+    /// Reads the header of the frame at `offset`.
+    ///
+    /// - Returns: The frame, or `nil` if its name is not valid, with the offset of the next frame.
+    ///   The result is `nil` if the list ends here.
     private static func frame(in frames: ByteSection, at offset: Int, _ layout: ID3v2Layout)
-        -> Result<ID3v2Frame?, ByteReaderError>
+        -> Result<(value: ID3v2Frame?, next: Int)?, ByteReaderError>
     {
         frames.decode(at: offset, upTo: layout.headerLength) { ID3v2FrameHeader($0, layout) }
-            .mapFound { header in
+            .flatMapFound { header in
                 let start = offset + layout.headerLength
-                return size(of: header, in: frames, from: start, layout)
-                    .flatMap { size in frames.section(at: start, count: size) }
-                    .map { content in
-                        ID3v2Frame(
-                            name: header.name, layout: layout, flags: header.flags,
-                            content: content)
+                return size(of: header, in: frames, from: start, layout).flatMap { size in
+                    guard let name = header.name else {
+                        return startsFrame(at: start + size, in: frames, layout)
+                            .map { $0 ? (nil, start + size) : nil }
                     }
+                    return frames.section(at: start, count: size).map { content in
+                        let frame = ID3v2Frame(
+                            name: name, layout: layout, flags: header.flags, content: content)
+                        return (frame, start + size)
+                    }
+                }
             }
+    }
+
+    /// Finds out whether a frame with a valid name starts at an offset.
+    private static func startsFrame(
+        at offset: Int, in frames: ByteSection, _ layout: ID3v2Layout
+    ) -> Result<Bool, ByteReaderError> {
+        offset < frames.size
+            ? frames.decode(at: offset, upTo: layout.nameLength) { $0.frameName(layout) != nil }
+            : .success(false)
     }
 
     // MARK: - Size
@@ -120,10 +136,10 @@ struct ID3v2Frame {
     private static func text(_ frame: RawSpan) -> String? {
         let text = frame.extracting(droppingFirst: 1)
         return switch frame.byte(at: 0) {
-            case 0: text.text(encoding: .isoLatin1)
+            case 0: text.latin1OrWindowsText
             // Some programs write a single zero byte after the text, which is ignored
-            case 1, 2:
-                text.extracting(droppingLast: text.byteCount % 2).text(encoding: .utf16)
+            case 1: text.extracting(droppingLast: text.byteCount % 2).markedUTF16Text
+            case 2: text.extracting(droppingLast: text.byteCount % 2).text(encoding: .utf16)
             case 3: text.text(encoding: .utf8)
             default: nil
         }
@@ -132,30 +148,42 @@ struct ID3v2Frame {
 
 /// The header of a frame.
 private struct ID3v2FrameHeader {
-    /// The name of the frame.
-    let name: String
+    /// The name of the frame, or `nil` if it is not valid.
+    let name: String?
     /// The size of the content as the file has it. Version 2.4 stores it in a different way.
     let writtenSize: UInt32
     /// The flags that say how the content is stored. Version 2.2 has none.
     let flags: UInt8
 
-    /// Decodes a header. The result is `nil` if no frame starts with the bytes.
+    /// Decodes a header. The result is `nil` if the bytes are zeros or end too early.
     init?(_ bytes: RawSpan, _ layout: ID3v2Layout) {
         // In version 2.2 the size has three bytes, and the last letter of the name is before them
         let size =
             layout == .v22
             ? bytes.integer(UInt32.self, at: 2, order: .bigEndian).map { $0 & 0xFF_FFFF }
             : bytes.integer(UInt32.self, at: 4, order: .bigEndian)
-        guard let name = bytes.frameName(layout), let size else {
+        guard let size, bytes.byte(at: 0) != 0 else {
             return nil
         }
-        self.name = name
+        self.name = bytes.frameName(layout)
         self.writtenSize = size
         self.flags = bytes.byte(at: 9) ?? 0
     }
 }
 
 extension RawSpan {
+    /// The bytes as UTF-16 text that starts with a mark for its byte order.
+    ///
+    /// Some programs leave the mark out. They run on Windows, where the less significant byte comes
+    /// first. If the first byte is zero, the text has the other order, because it starts with a
+    /// Latin letter.
+    fileprivate var markedUTF16Text: String? {
+        let start = integer(UInt16.self, at: 0, order: .bigEndian) ?? 0
+        return text(
+            encoding: start == 0xFEFF || start == 0xFFFE || start < 0x100
+                ? .utf16 : .utf16LittleEndian)
+    }
+
     /// The name at the start of a frame.
     ///
     /// Some old programs write the names of version 2.2 in later versions, with a zero or a space

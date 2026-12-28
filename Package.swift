@@ -42,7 +42,7 @@ let package = Package(
         // Before version 1.0.0, a new minor version of Bytes can change its API
         .package(url: "https://github.com/velocityzen/Bytes", .upToNextMinor(from: "0.5.0")),
         // Finds the format of a file from its content
-        .package(path: "../FileType"),
+        .package(url: "https://github.com/velocityzen/FileType", from: "3.1.0"),
         .package(url: "https://github.com/velocityzen/fp-swift", from: "4.9.0"),
         .package(url: "https://github.com/velocityzen/fp-swift-bracket", from: "3.0.3"),
         .package(url: "https://github.com/velocityzen/ProgramStatus", from: "0.4.1"),
@@ -144,7 +144,10 @@ let package = Package(
             name: "MediaSamples",
             path: "Tests/MediaSamples",
             exclude: ["expected.sh", "headers.py"],
-            resources: [.copy("exiftool"), .copy("tagged"), .copy("pixls"), .copy("expected")],
+            resources: [
+                .copy("exiftool"), .copy("tagged"), .copy("taglib"), .copy("pixls"),
+                .copy("expected"),
+            ],
             swiftSettings: tagSettings
         ),
     ]

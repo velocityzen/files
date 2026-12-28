@@ -13,7 +13,7 @@ struct VorbisProperties {
     private static let names: [Value.Field: [String]] = [
         .title: ["TITLE"], .artist: ["ARTIST"], .album: ["ALBUM"],
         .albumArtist: ["ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST"],
-        .track: ["TRACKNUMBER", "TRACK"], .trackTotal: ["TRACKTOTAL", "TOTALTRACKS"],
+        .track: ["TRACKNUMBER", "TRACK", "TRACKNUM"], .trackTotal: ["TRACKTOTAL", "TOTALTRACKS"],
         .disc: ["DISCNUMBER", "DISC"], .discTotal: ["DISCTOTAL", "TOTALDISCS"],
         .year: ["DATE", "YEAR"],
         .genre: ["GENRE"], .composer: ["COMPOSER"],
@@ -52,6 +52,13 @@ struct VorbisProperties {
                 blocks: before + [(4, try Self.block(values, tc))]
                     + (try tc.draw(others, named: "after")))
             #expect(MusicTags.read(file.bytes) == .success(MusicTags(values)))
+            // An older tag at the end counts only if there are no comments
+            let older = ID3v1Tag(
+                title: [97], artist: [], album: [], year: "", track: 0, genre: 255)
+            let expected = MusicTags(values)
+            #expect(
+                MusicTags.read(file.bytes + older.bytes)
+                    == .success(expected == MusicTags() ? MusicTags(title: "a") : expected))
             if values.count >= 6 { try tc.event("many values") }
             if !before.isEmpty { try tc.event("blocks before") }
         }
@@ -60,15 +67,25 @@ struct VorbisProperties {
     /// Comments in an Ogg file, however it is cut into pages, read back as they were.
     @Test(.hegel(testCases: 2_000))
     func oggReadsBack() throws {
-        try property(reaching: ["vorbis", "opus", "flac", "over pages", "another stream"]) { tc in
+        try property(
+            reaching: [
+                "vorbis", "opus", "flac", "over pages", "another stream", "streams before",
+            ]
+        ) { tc in
             let values = try tc.draw(Value.listWithTotals, named: "values")
+            let video = Gen<[UInt8]>.element(of: [
+                Array("fishead\0".utf8) + [3, 0], [0x80] + Array("theora".utf8) + [3, 2, 1], [],
+                [1],
+            ])
             let file = OggFile(
                 codec: try tc.draw(.element(of: OggFile.Codec.allCases), named: "codec"),
                 comments: try Self.block(values, tc),
                 segmentsPerPage: try tc.draw(
                     .array(of: .int(in: 1...12), count: 1...4), named: "segments per page"),
-                hasOtherStream: try tc.draw(.bool(), named: "has another stream"))
+                hasOtherStream: try tc.draw(.bool(), named: "has another stream"),
+                before: try tc.draw(.array(of: video, count: 0...3), named: "before"))
             #expect(MusicTags.read(file.bytes) == .success(MusicTags(values)))
+            if !file.before.isEmpty { try tc.event("streams before") }
             try tc.event("\(file.codec)")
             if file.comments.count > 255 * (file.segmentsPerPage.max() ?? 1) {
                 try tc.event("over pages")

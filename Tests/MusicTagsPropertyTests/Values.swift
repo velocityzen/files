@@ -21,6 +21,8 @@ struct Value: Sendable {
     private static let text: Gen<String> = .oneOf(
         .string(of: .characters("aZ7 -é"), count: 0...14),
         .string(of: .characters("日я é"), count: 0...9),
+        // Windows programs have these in one byte, where Latin-1 has control characters
+        .string(of: .characters("a’… €"), count: 0...9),
         .just(String(repeating: "long ", count: 80)))
 
     private typealias Meaning = (written: String, number: Int?, total: Int?)
@@ -111,6 +113,16 @@ extension MusicTags {
             disc: value(.disc)?.number,
             discTotal: value(.disc)?.total ?? value(.discTotal)?.number,
             year: value(.year)?.number, genre: text(.genre), composer: text(.composer))
+    }
+}
+
+extension String {
+    /// The text in one byte for each character, or `nil` if a character has none. This is Latin-1,
+    /// with the characters that Windows programs add to it.
+    var oneByteCharacters: [UInt8]? {
+        let added: [Unicode.Scalar: UInt8] = ["€": 0x80, "…": 0x85, "’": 0x92]
+        let bytes = unicodeScalars.map { UInt8(exactly: $0.value) ?? added[$0] }
+        return bytes.contains(nil) ? nil : bytes.compactMap(\.self)
     }
 }
 

@@ -1,12 +1,17 @@
 import Bytes
 import BytesReader
 import FP
+import FileType
+import Foundation
 
 /// Reads the tags of Ogg files.
 ///
 /// An Ogg file is a sequence of pages. It stores packets of data and cuts each packet into parts
 /// that fit in the pages. The first packet says how the audio is encoded, and the second packet
 /// contains the tags.
+///
+/// A file can contain several streams, for example video next to the audio. The tags are those of
+/// the first stream with audio.
 enum Ogg {
     /// The first four bytes of each page.
     private static let marker = Array("OggS".utf8)
@@ -14,6 +19,8 @@ enum Ogg {
     private static let headerLength = 27
     /// The maximum number of segments in one page.
     private static let maximumSegments = 255
+    /// The number of bytes from which FileType finds the encoding of a stream.
+    private static let startLength = FileType.minimumPrefixBytes(for: [.ogg, .opus, .oga])
 
     /// The encoding of the audio.
     enum Codec {
@@ -49,10 +56,65 @@ enum Ogg {
         }
     }
 
+    // MARK: - Streams
+
+    /// The start of a stream with audio.
+    private struct Audio {
+        let codec: Codec
+        let offset: Int
+    }
+
+    /// Reads the tags of the first stream with audio, or returns `nil` if no stream has audio that
+    /// this library can read.
+    static func tagsOfFirstAudio(in file: ByteSection) -> Result<MusicTags?, ByteReaderError> {
+        firstAudio(in: file).mapFound { audio in
+            file.section(from: audio.offset).flatMap { tags(in: $0, audio.codec) }
+        }
+    }
+
+    /// Finds the first stream with audio that this library can read.
+    ///
+    /// Each stream starts with a page that has only its first packet. These pages come before all
+    /// other pages, so this does not go through the whole file.
+    private static func firstAudio(in file: ByteSection) -> Result<Audio?, ByteReaderError> {
+        unfold(from: 0, until: { $0 != nil }) { offset in
+            page(in: file, at: offset).flatMap {
+                page -> Result<(value: Audio?, next: Int)?, ByteReaderError> in
+                guard page.isStart else {
+                    return .success(nil)
+                }
+                return codec(in: file, at: offset).map { codec in
+                    (codec.map { Audio(codec: $0, offset: offset) }, page.end)
+                }
+            }
+        }
+        .map { $0.compact().first }
+    }
+
+    /// Finds the encoding of the stream that starts at `offset`, or returns `nil` if it is not
+    /// audio that this library can read.
+    ///
+    /// The type of an Ogg file is that of its first stream. So the type of the rest of the file is
+    /// that of the stream that starts there.
+    private static func codec(
+        in file: ByteSection, at offset: Int
+    ) -> Result<Codec?, ByteReaderError> {
+        file.decode(at: offset, upTo: startLength) { bytes in
+            switch FileType.detect(in: Data([UInt8](copying: bytes)))?.type {
+                case .ogg: .vorbis
+                case .opus: .opus
+                case .oga: .flac
+                default: nil
+            }
+        }
+    }
+
     // MARK: - Packets
 
     /// One page of a file.
     private struct Page {
+        /// A Boolean value that indicates whether a stream starts with this page.
+        let isStart: Bool
         /// The number of the stream to which the page belongs. A file can contain several streams.
         let stream: UInt32
         /// The parts of packets in the page.
@@ -98,12 +160,12 @@ enum Ogg {
     > {
         file.decode(at: offset, upTo: headerLength + maximumSegments, fields)
             .flatMap { .fromOptional($0, error: .damaged) }
-            .flatMap { stream, lengths in
+            .flatMap { isStart, stream, lengths in
                 parts(in: file, from: offset + headerLength + lengths.count, lengths)
                     .map { parts in
                         let size = parts.reduce(0) { $0 + $1.content.size }
                         return Page(
-                            stream: stream, parts: parts,
+                            isStart: isStart, stream: stream, parts: parts,
                             end: offset + headerLength + lengths.count + size)
                     }
             }
@@ -111,17 +173,20 @@ enum Ogg {
 
     /// Decodes the header of a page.
     ///
-    /// - Returns: The number of the stream and the length of each segment, or `nil` if the bytes
-    ///   are not a valid header.
-    private static func fields(of header: RawSpan) -> (stream: UInt32, lengths: [UInt8])? {
-        guard header.starts(with: marker),
+    /// - Returns: Whether a stream starts here, the number of the stream, and the length of each
+    ///   segment. The result is `nil` if the bytes are not a valid header.
+    private static func fields(
+        of header: RawSpan
+    ) -> (isStart: Bool, stream: UInt32, lengths: [UInt8])? {
+        guard header.starts(with: marker), let flags = header.byte(at: 5),
             let stream = header.integer(UInt32.self, at: 14, order: .littleEndian),
             let count = header.byte(at: headerLength - 1).map(Int.init)
         else {
             return nil
         }
         let lengths = header.extracting(droppingFirst: headerLength).extracting(first: count)
-        return lengths.byteCount == count ? (stream, [UInt8](copying: lengths)) : nil
+        return lengths.byteCount == count
+            ? (flags & 0x02 != 0, stream, [UInt8](copying: lengths)) : nil
     }
 
     /// Joins the segments of a page to parts of packets.

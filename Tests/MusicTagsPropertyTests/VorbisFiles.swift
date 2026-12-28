@@ -39,6 +39,8 @@ struct OggFile: Sendable {
     var segmentsPerPage: [Int]
     /// Whether a page of another stream follows each page
     var hasOtherStream = false
+    /// The first packets of streams that come before the one with audio
+    var before: [[UInt8]] = []
 
     private var packets: [[UInt8]] {
         switch codec {
@@ -61,15 +63,21 @@ struct OggFile: Sendable {
         }
     }
 
-    private static func page(_ stream: Int, _ segments: ArraySlice<[UInt8]>) -> [UInt8] {
-        Array("OggS".utf8) + [0, 0] + [UInt8](repeating: 0, count: 8) + little(stream, 4)
+    private static func page(
+        _ stream: Int, _ segments: ArraySlice<[UInt8]>, isStart: Bool = false
+    ) -> [UInt8] {
+        Array("OggS".utf8) + [0, isStart ? 2 : 0] + [UInt8](repeating: 0, count: 8)
+            + little(stream, 4)
             + [UInt8](repeating: 0, count: 8) + [UInt8(segments.count)]
             + segments.map { UInt8($0.count) } + segments.flatMap(\.self)
     }
 
     var bytes: [UInt8] {
-        // The first packet has a page of its own
-        var file = Self.page(1, packets.prefix(1))
+        // All streams start before one of them goes on. The first packet has a page of its own.
+        var file = before.enumerated().flatMap { index, packet in
+            Self.page(10 + index, [packet], isStart: true)
+        }
+        file += Self.page(1, packets.prefix(1), isStart: true)
         if hasOtherStream { file += Self.page(2, [[1, 2, 3]]) }
         // Each packet in segments of 255 bytes, and a shorter one that ends it
         var segments = packets.dropFirst().flatMap { packet in

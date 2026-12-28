@@ -16,7 +16,7 @@ enum AVI {
             .flatMap { _, header, info in
                 header.text(of: "IDIT")
                     .bind { _ in info.text(of: "ICRD") }
-                    .bind { _, _ in info.text(of: "INAM") }
+                    .bind { _, _ in info.text(of: "INAM") { $0.latin1OrWindowsText } }
             }
             .map { recorded, created, title in
                 VideoTags(

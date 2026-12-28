@@ -69,12 +69,15 @@ struct APEProperties {
         ]
     }
 
-    /// The tag of a Monkey's Audio or WavPack file reads back, with an older tag after it or
+    /// The tag of a Monkey's Audio, WavPack or MP3 file reads back, with an older tag after it or
     /// without one.
     @Test(.hegel(testCases: 1_500))
     func tagReadsBack() throws {
         try property(
-            reaching: ["APE", "WavPack", "ID3v1 after it", "only ID3v1", "as long as ID3v1"]
+            reaching: [
+                "APE", "WavPack", "MP3", "MP3 with ID3v2", "ID3v1 after it", "only ID3v1",
+                "as long as ID3v1", "damaged",
+            ]
         ) { tc in
             let values = try tc.draw(Value.listWithTotals, named: "values")
             var tag = APETag(
@@ -86,11 +89,16 @@ struct APEProperties {
                 tag = longer
                 try tc.event("as long as ID3v1")
             }
-            let marker = try tc.draw(.element(of: ["MAC ", "wvpk"]), named: "marker")
-            // The version 3.99 comes after the marker of Monkey's Audio
-            let sound =
-                Array(marker.utf8) + little(3_990, 2)
-                + (try tc.draw(.bytes(count: 0...200), named: "sound"))
+            // The version 3.99 comes after the marker of Monkey's Audio. The ID3v2 tag has no
+            // values, so it does not count.
+            let other = ID3Tag(version: 4, frames: [.init(name: "TSSE", content: [3, 120])])
+            let (kind, start) = try tc.draw(
+                .element(of: [
+                    ("APE", Array("MAC ".utf8) + little(3_990, 2)), ("WavPack", Array("wvpk".utf8)),
+                    ("MP3", sound),
+                    ("MP3 with ID3v2", other.bytes + sound),
+                ]), named: "kind")
+            let file = start + (try tc.draw(.bytes(count: 0...200), named: "sound"))
             let hasOlder = try tc.draw(.bool(), named: "has ID3v1")
             let older = ID3v1Tag(
                 title: [97], artist: [], album: [], year: "1999", track: 0, genre: 17
@@ -99,11 +107,18 @@ struct APEProperties {
             let expected = MusicTags(values)
             let onlyOlder = MusicTags(title: "a", year: 1999, genre: "Rock")
             #expect(
-                MusicTags.read(sound + tag.bytes + (hasOlder ? older : []))
+                MusicTags.read(file + tag.bytes + (hasOlder ? older : []))
                     == .success(expected == MusicTags() && hasOlder ? onlyOlder : expected))
-            #expect(MusicTags.read(sound + older) == .success(onlyOlder))
+            #expect(MusicTags.read(file + older) == .success(onlyOlder))
 
-            try tc.event(marker == "wvpk" ? "WavPack" : "APE")
+            // A size that is too large, 20 bytes before the end. The older tag still counts.
+            var damaged = tag.bytes
+            damaged[damaged.count - 18] = 0x7F
+            #expect(MusicTags.read(file + damaged) == .failure(.damaged))
+            #expect(MusicTags.read(file + damaged + older) == .success(onlyOlder))
+
+            try tc.event("damaged")
+            try tc.event(kind)
             if hasOlder { try tc.event(expected == MusicTags() ? "only ID3v1" : "ID3v1 after it") }
         }
     }

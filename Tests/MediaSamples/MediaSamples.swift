@@ -15,6 +15,8 @@ package enum MediaSamples {
         case exiftool
         /// Files with tags that were added for the tests
         case tagged
+        /// Exact copies of TagLib's own test files, many of them damaged
+        case taglib
         /// The headers of raw files from raw.pixls.us
         case pixls
     }

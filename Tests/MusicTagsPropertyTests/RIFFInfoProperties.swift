@@ -21,16 +21,14 @@ struct RIFFInfoProperties {
         try property(reaching: ["Latin-1", "UTF-8", "sound without a length"]) { tc in
             let isLatin1 = try tc.draw(.bool(), named: "is Latin-1")
             let values = try tc.draw(Value.list, named: "values").filter { value in
-                let isWritable =
-                    !isLatin1 || value.written.unicodeScalars.allSatisfy { $0.value < 256 }
+                let isWritable = !isLatin1 || value.written.oneByteCharacters != nil
                 return Self.names[value.field] != nil && isWritable
             }
             let info = values.flatMap { value in
                 ChunkFile.chunk(
                     Self.names[value.field] ?? "",
-                    (isLatin1
-                        ? value.written.unicodeScalars.map { UInt8($0.value) }
-                        : Array(value.written.utf8)) + [0])
+                    (isLatin1 ? value.written.oneByteCharacters : nil)
+                        ?? Array(value.written.utf8) + [0])
             }
             let chunks = [
                 ("fmt ", [1]), ("LIST", Array("adtl".utf8) + ChunkFile.chunk("labl", [1, 2, 3])),

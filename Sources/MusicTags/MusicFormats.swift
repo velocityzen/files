@@ -7,7 +7,8 @@ extension TagFormat<MusicTags> {
     /// FLAC files.
     static let flac = TagFormat(
         types: [.flac],
-        read: withID3(FLAC.tags))
+        // Some old programs write an ID3v1 tag at the end
+        read: withID3 { file in FLAC.tags(in: file).orIfEmpty { ID3v1.tags(in: file) } })
 
     /// Ogg files with Vorbis audio.
     static let vorbis = TagFormat(
@@ -24,6 +25,11 @@ extension TagFormat<MusicTags> {
         types: [.oga],
         read: withID3 { file in Ogg.tags(in: file, .flac) })
 
+    /// Ogg files that start with another stream, such as a video. They can contain audio too.
+    static let ogx = TagFormat(
+        types: [.ogx, .ogv, .ogm],
+        readIfSupported: Ogg.tagsOfFirstAudio)
+
     /// WAV files. An ID3 tag comes before the values of the `INFO` list.
     static let wav = TagFormat(
         types: [.wav],
@@ -35,13 +41,15 @@ extension TagFormat<MusicTags> {
                 }
         })
 
-    /// AIFF files, which store an ID3 tag in a chunk.
+    /// AIFF files. An ID3 tag in a chunk comes before the chunks with text.
     static let aiff = TagFormat(
         types: [.aif],
         read: withID3 { file in
             file.form()
                 .flatMap { form in form.chunks(layout: .iff) }
-                .flatMap(id3Tags)
+                .flatMap { chunks in
+                    id3Tags(in: chunks).orIfEmpty { AIFFTexts.tags(in: chunks) }
+                }
         })
 
     /// MP4 files that contain only audio.
@@ -49,10 +57,10 @@ extension TagFormat<MusicTags> {
         types: Movie.types,
         read: withID3(M4A.tags))
 
-    /// Monkey's Audio and WavPack files. An APE tag comes before an ID3v1 tag.
+    /// Monkey's Audio and WavPack files.
     static let ape = TagFormat(
         types: [.ape, .wv],
-        read: withID3 { file in APE.tags(in: file).orIfEmpty { ID3v1.tags(in: file) } })
+        read: withID3(tagsAtEnd))
 
     /// Windows Media files. Music and videos have the same tags.
     ///
@@ -64,7 +72,7 @@ extension TagFormat<MusicTags> {
 
     /// MP3 files, and other MPEG audio without a container.
     ///
-    /// Such a file has no header of its own. All its tags are ID3 tags.
+    /// Such a file has no header of its own. Its tags are ID3 tags, or an APE tag at the end.
     static let mp3 = TagFormat(
         types: [.mp3, .mp2, .mp1, .aac],
         read: { file in id3Tags(of: file) { _ in .success(MusicTags()) } })
@@ -85,7 +93,7 @@ extension TagFormat<MusicTags> {
         }
     }
 
-    /// Reads the ID3 tags around the content of a file.
+    /// Reads the tags of the content of a file, and those before and after it.
     ///
     /// - Parameters:
     ///   - file: The file.
@@ -98,15 +106,10 @@ extension TagFormat<MusicTags> {
                 { content, tags in
                     read(content)
                         .orIfEmpty { .success(tags) }
-                        .orIfEmpty { ID3v1.tags(in: file) }
+                        .orIfEmpty { tagsAtEnd(of: file) }
                 },
-                { error in
-                    // Damage at the start does not change the tag at the end
-                    guard error == .damaged else {
-                        return .failure(error)
-                    }
-                    return ID3v1.tags(in: file).orIfEmpty { .failure(error) }
-                })
+                // Damage at the start does not change the tags at the end
+                { error in after(error) { tagsAtEnd(of: file) } })
     }
 
     /// Reads the ID3v2 tags at the start of a file. Some programs add a second tag.
@@ -135,6 +138,27 @@ extension TagFormat<MusicTags> {
     /// Returns `true` if a file starts with an ID3v2 tag.
     private static func startsWithID3(_ file: ByteSection) -> Result<Bool, ByteReaderError> {
         file.decode(at: 0, upTo: ID3v2.marker.count) { $0.starts(with: ID3v2.marker) }
+    }
+
+    /// Reads the tags at the end of a file. An APE tag comes before an ID3v1 tag.
+    ///
+    /// Monkey's Audio and WavPack files have an APE tag, and some programs also write one to MP3
+    /// files.
+    private static func tagsAtEnd(of file: ByteSection) -> Result<MusicTags, ByteReaderError> {
+        APE.tags(in: file).match(
+            { tags in Result.success(tags).orIfEmpty { ID3v1.tags(in: file) } },
+            { error in after(error) { ID3v1.tags(in: file) } })
+    }
+
+    /// Reads the tags from another place in the file if the first place is damaged.
+    ///
+    /// - Parameters:
+    ///   - error: The error of the first place. It is the result if the other place has no tags.
+    ///   - other: Reads the tags from the other place.
+    private static func after(
+        _ error: ByteReaderError, _ other: () -> Result<MusicTags, ByteReaderError>
+    ) -> Result<MusicTags, ByteReaderError> {
+        error == .damaged ? other().orIfEmpty { .failure(error) } : .failure(error)
     }
 
     /// Reads the tags in the first chunk that contains an ID3 tag.

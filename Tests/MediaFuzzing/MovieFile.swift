@@ -49,6 +49,16 @@ package struct MovieFile: Sendable {
         box("udta", before + metadata(items: items) + (hasVersion ? [] : [0, 0, 0, 0]))
     }
 
+    /// The list of QuickTime: names in one box, and items with their numbers in another
+    package func keyed(_ values: [(name: String, value: [UInt8])]) -> [UInt8] {
+        let names = values.flatMap { box("mdta", Array($0.name.utf8)) }
+        return metadata(
+            before: box("keys", [0, 0, 0, 0] + big(values.count, 4) + names),
+            items: values.enumerated().map {
+                Self.item(big($0.offset + 1, 4), $0.element.value)
+            })
+    }
+
     /// An item with one value. The type says how to read it, and 1 is text.
     package static func item(_ name: [UInt8], type: Int = 1, _ value: [UInt8]) -> [UInt8] {
         let content = box("data", big(type, 4) + [0, 0, 0, 0] + value)

@@ -1,4 +1,5 @@
 import Bytes
+import FP
 import FPBracket
 import FileType
 import Foundation
@@ -12,9 +13,10 @@ package struct TagFormat<Tags: Sendable>: Sendable {
     /// The types of the files that have this format.
     @usableFromInline
     package let types: Set<FileTypeExtension>
-    /// Reads the tags of a file that has this format.
+    /// Reads the tags of a file that has this format, or returns `nil` if the library cannot read
+    /// what the file contains.
     @usableFromInline
-    package let read: @Sendable (ByteSection) -> Result<Tags, ByteReaderError>
+    package let read: @Sendable (ByteSection) -> Result<Tags?, ByteReaderError>
 
     /// Creates a format.
     ///
@@ -24,6 +26,19 @@ package struct TagFormat<Tags: Sendable>: Sendable {
     package init(
         types: Set<FileTypeExtension>,
         read: @escaping @Sendable (ByteSection) -> Result<Tags, ByteReaderError>
+    ) {
+        self.init(types: types, readIfSupported: { file in read(file).map(Optional.some) })
+    }
+
+    /// Creates a format that can also contain what the library cannot read.
+    ///
+    /// - Parameters:
+    ///   - types: The types of the files that have this format.
+    ///   - read: Reads the tags of a file that has this format, or returns `nil` if the library
+    ///     cannot read what the file contains.
+    package init(
+        types: Set<FileTypeExtension>,
+        readIfSupported read: @escaping @Sendable (ByteSection) -> Result<Tags?, ByteReaderError>
     ) {
         self.types = types
         self.read = read
@@ -102,5 +117,7 @@ package func readTags<Tags>(
     guard let type, let format = formats.first(where: { $0.types.contains(type) }) else {
         return .failure(.unsupportedFormat)
     }
-    return format.read(ByteSection(reader)).mapError(MediaTagsError.init)
+    return format.read(ByteSection(reader))
+        .mapError(MediaTagsError.init)
+        .flatMap { tags in .fromOptional(tags, error: .unsupportedFormat) }
 }

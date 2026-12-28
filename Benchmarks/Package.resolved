@@ -20,6 +20,15 @@
       }
     },
     {
+      "identity" : "filetype",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/velocityzen/FileType",
+      "state" : {
+        "revision" : "37d5e732a973ef2c34b3b7a28f2adfca13375f51",
+        "version" : "3.1.0"
+      }
+    },
+    {
       "identity" : "fp-swift",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/velocityzen/fp-swift",

@@ -58,6 +58,44 @@ struct M4AProperties {
         }
     }
 
+    /// The long names that FFmpeg and programs from Apple write in a box of their own read back.
+    /// The short names of iTunes come before them.
+    @Test(.hegel(testCases: 1_000))
+    func longNamesReadBack() throws {
+        let names: [Value.Field: [String]] = [
+            .title: ["title"], .artist: ["artist"], .album: ["album"],
+            .albumArtist: ["album_artist", "albumartist"], .track: ["track"], .disc: ["disc"],
+            .year: ["date", "year", "creationdate"], .genre: ["genre"], .composer: ["composer"],
+        ]
+        try property(reaching: ["as FFmpeg", "as Apple", "in the user data", "both"]) { tc in
+            let file = try tc.draw(MovieFile.any, named: "file")
+            let values = try tc.draw(Value.list, named: "values")
+            let hasPrefix = try tc.draw(.bool(), named: "has a prefix")
+            let written = try values.map { value in
+                let name = try tc.draw(.element(of: names[value.field] ?? []), named: "name")
+                return (
+                    name: (hasPrefix ? "com.apple.quicktime." : "") + name,
+                    value: Array(value.written.utf8)
+                )
+            }
+            let other = [(name: "session_id", value: [UInt8]("TITLE".utf8))]
+            let list = file.keyed(other + written)
+            let isInUserData = try tc.draw(.bool(), named: "is in the user data")
+            let hasTitle = try !isInUserData && tc.draw(.bool(), named: "has a title of iTunes")
+            let items = file.userData(items: [MovieFile.item("©nam", [97])])
+
+            var expected = MusicTags(values)
+            if hasTitle { expected.title = "a" }
+            let bytes = file.bytes(
+                brand: "M4A ",
+                isInUserData ? box("udta", list) : list + (hasTitle ? items : []))
+            #expect(MusicTags.read(bytes) == .success(expected))
+            try tc.event(hasPrefix ? "as Apple" : "as FFmpeg")
+            if isInUserData { try tc.event("in the user data") }
+            if hasTitle { try tc.event("both") }
+        }
+    }
+
     /// The genres of ID3v1 have numbers, which start at one here. A name goes before a number.
     @Test(.hegel(testCases: 300))
     func genreNumbers() throws {

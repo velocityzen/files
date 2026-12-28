@@ -50,13 +50,14 @@ struct ID3Properties {
     /// it: nothing, a zero, or a second text
     private static func encoded(_ text: String, _ tc: TestCase) throws -> [UInt8] {
         let units = { (order: (Int, Int) -> [UInt8]) in text.utf16.flatMap { order(Int($0), 2) } }
-        let latin1 = text.unicodeScalars.compactMap { UInt8(exactly: $0.value) }
-        let isLatin1 = latin1.count == text.unicodeScalars.count
+        // Some programs leave out the mark. The other order is only found by a Latin letter.
+        let startsLatin = text.utf16.first.map { $0 < 0x100 } ?? true
         let encodings: [[UInt8]] =
             [
                 [1, 0xFF, 0xFE] + units(little), [1, 0xFE, 0xFF] + units(big), [2] + units(big),
-                [3] + Array(text.utf8),
-            ] + (isLatin1 ? [[0] + latin1] : [])
+                [3] + Array(text.utf8), [1] + units(little),
+            ] + (startsLatin ? [[1] + units(big)] : [])
+            + (text.oneByteCharacters.map { [[0] + $0] } ?? [])
         let bytes = try tc.draw(.element(of: encodings), named: "encoded")
         let zero = [UInt8](repeating: 0, count: bytes[0] == 1 || bytes[0] == 2 ? 2 : 1)
         return bytes
@@ -77,17 +78,25 @@ struct ID3Properties {
         // Sizes in two ways are told apart by what follows a frame. A picture could look like
         // that, but text can't.
         let picture = hasPlainSizes ? .just([UInt8](repeating: 120, count: 300)) : anyBytes
+        // A name that is not valid, before a frame with a valid one. It can't hide a size that is
+        // written in the wrong way.
+        let badNames = version == 2 ? ["tt2", "T 2", "é1"] : ["tit2", "\u{1}IT2", "é23", "TI 2"]
         let frames = try values.flatMap { value in
+            let hasBadName = try tc.draw(.bool(probability: 0.15), named: "has a bad name")
+            let bad = try hasBadName ? [tc.draw(.element(of: badNames), named: "bad name")] : []
+            if hasBadName, !hasPlainSizes { try tc.event("bad name") }
             let hasPicture = try tc.draw(.bool(probability: 0.3), named: "has a picture")
             let before = try hasPicture ? [tc.draw(picture, named: "picture")] : []
             let pictureName = isOld ? "PIC" + end : version == 2 ? "PIC" : "APIC"
-            return before.map { ID3Tag.Frame(name: pictureName, content: $0) } + [
-                ID3Tag.Frame(
-                    name: name(value.field),
-                    content: try encoded(value.written, tc),
-                    isGrouped: try tc.draw(.bool(probability: 0.2), named: "is grouped"),
-                    hasLength: try tc.draw(.bool(probability: 0.2), named: "has length"))
-            ]
+            let ignored = hasPlainSizes ? [] : bad
+            return ignored.map { ID3Tag.Frame(name: $0, content: [0, 120]) }
+                + before.map { ID3Tag.Frame(name: pictureName, content: $0) } + [
+                    ID3Tag.Frame(
+                        name: name(value.field),
+                        content: try encoded(value.written, tc),
+                        isGrouped: try tc.draw(.bool(probability: 0.2), named: "is grouped"),
+                        hasLength: try tc.draw(.bool(probability: 0.2), named: "has length"))
+                ]
         }
         let isUnsynchronized = try tc.draw(.bool(), named: "is unsynchronized")
         return ID3Tag(
@@ -127,6 +136,7 @@ struct ID3Properties {
             reaching: [
                 "version 2", "version 3", "version 4", "plain sizes", "unsynchronized", "mp3",
                 "flac", "ogg", "ape", "wav", "aiff", "short names",
+                "bad name",
             ]
         ) { tc in
             // A genre in digits is a number, which has examples of its own
@@ -186,13 +196,13 @@ struct ID3Properties {
             reaching: ["none", "empty", "title", "damaged", "damaged, and nothing at the end"]
         ) { tc in
             // Of 30 bytes at most, so a longer one is cut
-            let text = Gen<String>.string(of: .characters("aé 7"), count: 0...40)
+            let text = Gen<String>.string(of: .characters("aé ’7"), count: 0...40)
             let title = try tc.draw(text, named: "title")
             let artist = try tc.draw(text, named: "artist")
             let album = try tc.draw(text, named: "album")
             let year = try tc.draw(.optional(.int(in: 0...9999)), named: "year")
             let noYear = try tc.draw(.element(of: ["", "x"]), named: "no year")
-            let latin1 = { (text: String) in text.unicodeScalars.map { UInt8($0.value) } }
+            let latin1 = { (text: String) in text.oneByteCharacters ?? [] }
             let end = ID3v1Tag(
                 title: latin1(title), artist: latin1(artist), album: latin1(album),
                 year: year.map { String(format: "%04d", $0) } ?? noYear,

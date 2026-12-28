@@ -43,11 +43,17 @@ enum ID3v1 {
             (1...255).contains($0) ? Int($0) : nil
         }
         return MusicTags(
-            title: bytes.text(at: 3, count: 30, encoding: .isoLatin1),
-            artist: bytes.text(at: 33, count: 30, encoding: .isoLatin1),
-            album: bytes.text(at: 63, count: 30, encoding: .isoLatin1), track: track,
-            year: bytes.text(at: 93, count: 4, encoding: .isoLatin1)
-                .flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil },
+            title: text(in: bytes, at: 3, count: 30),
+            artist: text(in: bytes, at: 33, count: 30),
+            album: text(in: bytes, at: 63, count: 30), track: track,
+            year: text(in: bytes, at: 93, count: 4).flatMap { Int($0) }.flatMap {
+                $0 > 0 ? $0 : nil
+            },
             genre: bytes.byte(at: 127).flatMap { ID3Genre.name(at: Int($0)) })
+    }
+
+    /// Decodes one field of a tag.
+    private static func text(in tag: RawSpan, at offset: Int, count: Int) -> String? {
+        tag.extracting(droppingFirst: offset).extracting(first: count).latin1OrWindowsText
     }
 }

@@ -2,7 +2,7 @@ import Bytes
 import BytesReader
 import FP
 
-/// Reads the APE tag at the end of Monkey's Audio and WavPack files.
+/// Reads the APE tag at the end of Monkey's Audio, WavPack and some MP3 files.
 ///
 /// The tag is a list of names and values. A footer after the list says how long it is.
 enum APE {

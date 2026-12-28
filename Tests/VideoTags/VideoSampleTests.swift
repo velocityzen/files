@@ -37,6 +37,21 @@ struct VideoSampleTests {
         #expect(try VideoTags.read(from: sample.path).get() == expected)
     }
 
+    @Test(
+        "The tags of the samples from TagLib are the ones that ExifTool reads",
+        arguments: [
+            ("blank_video.m4v", nil, "2014:01:11 15:37:08"),
+            ("no-tags.webm", nil, nil),
+            ("optimized.mkv", "handbrake", "2023:09:22 15:58:25Z"),
+            // The list of tags comes before the index of the file
+            ("tags-before-cues.mkv", "handbrake", "2023:09:22 15:58:25Z"),
+        ] as [(String, String?, String?)])
+    func matchExifToolOnTagLibSamples(name: String, title: String?, date: String?) {
+        let expected = VideoTags(title: title, captureDate: date.flatMap(CaptureDate.init))
+        #expect(
+            VideoTags.read(from: MediaSamples.path(name, .video, .taglib)) == .success(expected))
+    }
+
     @Test("The extensions are those of the formats, and each has a sample")
     func extensions() throws {
         let usual: Set = ["mp4", "m4v", "mov", "mkv", "webm", "avi"]
