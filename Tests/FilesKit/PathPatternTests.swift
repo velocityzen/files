@@ -134,6 +134,7 @@ struct PathPatternTests {
         #expect(MediaKind(fileName: "notes.txt") == nil)
         // The same container can have music or a video
         #expect(MediaKind(fileName: "song.m4a") == .music)
+        #expect(MediaKind(fileName: "song.m4p") == .music)
         #expect(MediaKind(fileName: "film.mp4") == .video)
     }
 
