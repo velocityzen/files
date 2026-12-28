@@ -32,6 +32,40 @@ struct CueDamagedAudioTests {
         #expect(results.files.count == 3)
     }
 
+    /// The length in the header of the audio is always the same here, so such a file once gave a
+    /// last track that was too short, without an error.
+    @Test(
+        "A WAV file over 4 GB that ends before its audio does is refused",
+        arguments: ["RF64", "BW64"], [0.6, 0.999])
+    func shortLargeFile(name: String, part: Double) async throws {
+        let results = try await cut("wav") { data in
+            let large = try Self.large(data, name: name)
+            return large.prefix(Int(Double(large.count) * part))
+        }
+        #expect(results.errors == Array(repeating: .damagedAudio(results.source), count: 3))
+        #expect(results.files.isEmpty)
+    }
+
+    @Test("One sample that is missing in a WAV file over 4 GB is enough to refuse it")
+    func oneSampleShort() async throws {
+        let results = try await cut("wav") { data in
+            try Self.large(data, name: "RF64").dropLast(4)
+        }
+        #expect(results.errors == Array(repeating: .damagedAudio(results.source), count: 3))
+    }
+
+    @Test(
+        "A complete WAV file over 4 GB is cut, also if its length is not known",
+        arguments: ["RF64", "BW64"], [nil, UInt64.max])
+    func completeLargeFile(name: String, length: UInt64?) async throws {
+        let results = try await cut("wav") { data in
+            try Self.large(data, name: name, length: length)
+                + Data("LIST".utf8) + Data([4, 0, 0, 0]) + Data("INFO".utf8)
+        }
+        #expect(results.errors.isEmpty)
+        #expect(results.files.count == 3)
+    }
+
     @Test("Bytes after the audio of a WAV file are not a problem")
     func bytesAfterAudio() async throws {
         let results = try await cut("wav") { data in
@@ -136,6 +170,21 @@ struct CueDamagedAudioTests {
             data[index] ^= UInt8.random(in: 1...255, using: &random)
         }
         return data
+    }
+
+    /// The bytes of a WAV file in a format for files over 4 GB. The file itself stays small.
+    ///
+    /// The length of the audio is in the chunk `ds64`, and its own header has only `0xFFFFFFFF`
+    private static func large(_ data: Data, name: String, length: UInt64? = nil) throws -> Data {
+        let audio = try #require(data.firstRange(of: Data("data".utf8)))
+        let bytes = { (value: UInt64) in withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        // The lengths of the file and of the audio, the number of samples, and an empty table
+        let audioLength = length ?? UInt64(data.count - audio.upperBound - 4)
+        let lengths =
+            bytes(UInt64(data.count + 28)) + bytes(audioLength) + bytes(0) + Data(count: 4)
+        return Data(name.utf8) + Data(repeating: 0xFF, count: 4) + Data("WAVEds64".utf8)
+            + Data([28, 0, 0, 0]) + lengths
+            + (try settingAudioLength(of: data, to: .max)).dropFirst(12)
     }
 
     /// The bytes of a WAV file with another length in the header of its audio

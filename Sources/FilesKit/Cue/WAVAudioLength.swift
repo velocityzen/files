@@ -24,22 +24,39 @@ func hasAllWAVAudio(_ path: String) -> Result<Bool, FileSystemError> {
 private func hasAllAudio(inWAV path: String) -> Result<Bool, FileSystemError> {
     let withFile = ByteReader.file(at: path)
     return withFile { reader in
-        audio(in: ByteSection(reader)).map { audio in
-            guard let audio, let length = audio.statedSize, length < unknownLength else {
-                return true
-            }
-            return length <= audio.content.size
-        }
+        ByteSection(reader).form()
+            .flatMap { form in form.chunks(layout: .riff) { $0.name == "data" } }
+            .flatMap(hasAllAudio(in:))
     }
     .mapError { FileSystemError($0, path: path) }
 }
 
-/// Finds the audio of a WAV file. The result is `nil` if there is none, because Core Audio reports
-/// that error.
-private func audio(in file: ByteSection) -> Result<Chunk?, ByteReaderError> {
-    file.form()
-        .flatMap { form in form.chunks(layout: .riff) { $0.name == "data" } }
-        .map { chunks in chunks.last { $0.name == "data" } }
+/// Finds out whether the last chunk of a list has all the audio that the header describes.
+///
+/// - Parameter chunks: The chunks of a WAV file up to its audio. A list without audio passes, because
+///   Core Audio reports that error.
+private func hasAllAudio(in chunks: [Chunk]) -> Result<Bool, ByteReaderError> {
+    guard let audio = chunks.last, audio.name == "data" else {
+        return .success(true)
+    }
+    return statedLength(of: audio, in: chunks).map { length in
+        length.map { $0 <= audio.content.size } ?? true
+    }
+}
+
+/// Returns the length of the audio in bytes, or `nil` if the header does not give it.
+///
+/// The length of more than 4 GB does not fit in the header of the audio. The formats RF64 and BW64
+/// therefore have the chunk `ds64`, with the length of the file and then the length of the audio.
+private func statedLength(of audio: Chunk, in chunks: [Chunk]) -> Result<Int?, ByteReaderError> {
+    if let length = audio.statedSize, length < unknownLength {
+        return .success(length)
+    }
+    guard let lengths = chunks.first(where: { $0.name == "ds64" })?.content else {
+        return .success(nil)
+    }
+    // A program that does not know the length can write the largest number, which is not an `Int`
+    return lengths.integer(UInt64.self, at: 8, order: .littleEndian).map(Int.init(exactly:))
 }
 
 extension FileSystemError {
