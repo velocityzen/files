@@ -27,7 +27,7 @@ package struct TagFormat<Tags: Sendable>: Sendable {
         types: Set<FileTypeExtension>,
         read: @escaping @Sendable (ByteSection) -> Result<Tags, ByteReaderError>
     ) {
-        self.init(types: types, readIfSupported: { file in read(file).map(Optional.some) })
+        self.init(types: types, readIfSupported: { file in read(file).map { tags in tags } })
     }
 
     /// Creates a format that can also contain what the library cannot read.

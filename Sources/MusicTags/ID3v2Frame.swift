@@ -17,29 +17,29 @@ struct ID3v2Frame {
     static func all(in frames: ByteSection, _ layout: ID3v2Layout) -> Result<
         [ID3v2Frame], ByteReaderError
     > {
-        unfold(from: 0) { offset in
-            guard frames.size - offset > layout.headerLength else {
-                return .success(nil)
-            }
-            return frame(in: frames, at: offset, layout)
-        }
-        .map { $0.compact() }
+        unfold(from: 0) { offset in frame(in: frames, from: offset, layout) }
     }
 
-    /// Reads the header of the frame at `offset`.
+    /// Reads the header of the first frame with a valid name, starting at `offset`.
     ///
-    /// - Returns: The frame, or `nil` if its name is not valid, with the offset of the next frame.
-    ///   The result is `nil` if the list ends here.
-    private static func frame(in frames: ByteSection, at offset: Int, _ layout: ID3v2Layout)
-        -> Result<(value: ID3v2Frame?, next: Int)?, ByteReaderError>
+    /// - Returns: The frame with the offset of the next one, or `nil` if the list ends here.
+    private static func frame(in frames: ByteSection, from offset: Int, _ layout: ID3v2Layout)
+        -> Result<(value: ID3v2Frame, next: Int)?, ByteReaderError>
     {
-        frames.decode(at: offset, upTo: layout.headerLength) { ID3v2FrameHeader($0, layout) }
+        guard frames.size - offset > layout.headerLength else {
+            return .success(nil)
+        }
+        return frames.decode(at: offset, upTo: layout.headerLength) { ID3v2FrameHeader($0, layout) }
             .flatMapFound { header in
                 let start = offset + layout.headerLength
                 return size(of: header, in: frames, from: start, layout).flatMap { size in
                     guard let name = header.name else {
+                        // The next name is valid, so this calls itself only once
                         return startsFrame(at: start + size, in: frames, layout)
-                            .map { $0 ? (nil, start + size) : nil }
+                            .flatMap { isFrame in
+                                isFrame
+                                    ? frame(in: frames, from: start + size, layout) : .success(nil)
+                            }
                     }
                     return frames.section(at: start, count: size).map { content in
                         let frame = ID3v2Frame(

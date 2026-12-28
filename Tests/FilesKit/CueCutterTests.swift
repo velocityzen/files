@@ -158,7 +158,9 @@ struct CueCutterTests {
             + (1...count).map {
                 "TRACK \($0) AUDIO\nINDEX 01 \(CueTime(frames: ($0 - 1) * 5))\n"
             }.joined()
-        // If the computer is busy, the cut can end before the reader stops. Then try again
+        // Other tests can use all threads of Swift, so the reader has its own. The cut can still end
+        // before the reader stops. Then try again
+        let executor = QueueExecutor()
         for _ in 0..<20 {
             let album = try makeAlbum(
                 source: AudioFixture(fileExtension: "wav", bits: 16, sampleRate: 44_100), cue: cue)
@@ -169,7 +171,7 @@ struct CueCutterTests {
                     .count { !$0.hasPrefix(".") }
             }
 
-            let atStop = try await Task {
+            let atStop = try await Task(executorPreference: executor) {
                 var isStopped = false
                 for await _ in cutTracks(album.tracks, to: album.output) where !isStopped {
                     isStopped = true
@@ -546,6 +548,16 @@ func readSamples(_ path: String) throws -> [Int32] {
             count: Int(buffer.frameLength) * channels)
     }
     return samples
+}
+
+/// Runs a task on a thread of a dispatch queue, also while other tests use all threads of Swift
+private final class QueueExecutor: TaskExecutor {
+    private let queue = DispatchQueue(label: "reader")
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        queue.async { job.runSynchronously(on: self.asUnownedTaskExecutor()) }
+    }
 }
 
 /// The number of sample frames in a file

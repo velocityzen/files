@@ -91,6 +91,9 @@ extension Result where Success == MusicTags {
     ///
     /// - Parameter other: Reads the tags from the other place. It runs only if necessary.
     func orIfEmpty(_ other: () -> Self) -> Self {
-        flatMap { $0 == MusicTags() ? other() : self }
+        switch self {
+            case .success(let tags) where tags == MusicTags(): other()
+            default: self
+        }
     }
 }
