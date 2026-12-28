@@ -439,6 +439,31 @@ enum Trees {
         }
     }
 
+    /// Two trees as in ``pair(clashes:)``, in which many files are on both sides with different
+    /// contents
+    static let conflicts: Gen<Pair> = Gen { tc in
+        var pair = try tc.draw(Self.pair(clashes: false))
+        for (path, content) in pair.left.sorted(by: { $0.key < $1.key })
+        where try tc.draw(.bool(probability: 0.7)) {
+            pair.right[path] = content + "3"
+            pair.rightFolders = pair.rightFolders.filter { !clash($0, path) }
+        }
+        return pair
+    }
+
+    /// Two trees as in ``pair(clashes:)``, in which the right has a file of its own in a folder
+    /// that holds a file of the left
+    static let rightOnlyFiles: Gen<Pair> = Gen { tc in
+        var pair = try tc.draw(Self.pair(clashes: false))
+        let folders = Set(pair.left.keys.map(\.parentPath)).filter { !$0.isEmpty }.sorted()
+        if !folders.isEmpty {
+            let path = "\(try tc.draw(.element(of: folders)))/own"
+            pair.right[path] = try tc.draw(content)
+            pair.rightFolders = pair.rightFolders.filter { !clash($0, path) }
+        }
+        return pair
+    }
+
     /// Writes the tree into a new temporary directory, with these empty folders and
     /// modification dates
     static func write(_ tree: Tree, folders: Set<String> = [], modified: [String: Date] = [:])

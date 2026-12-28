@@ -1501,7 +1501,9 @@ struct DirectorySyncProperties {
             ],
             reaching: ["changed at the same time", "skipped by the rule"]
         ) { tc in
-            let trees = try tc.draw(Trees.pair(clashes: false), named: "trees")
+            let trees = try tc.draw(
+                .oneOf(Trees.pair(clashes: false), Trees.conflicts, Trees.conflicts), named: "trees"
+            )
             // Only these two modes skip a file
             let mode = try tc.draw(
                 .oneOf(
@@ -1509,7 +1511,11 @@ struct DirectorySyncProperties {
                 named: "mode")
             let recursive = try tc.draw(.bool(probability: 0.8), named: "recursive")
             let ignore = Ignore(patterns: try tc.draw(Trees.ignorePatterns, named: "ignore"))
-            let setup = try Self.setUp(trees, tc)
+            let leftDates = try tc.draw(Self.modified(trees.left), named: "leftDates")
+            // Often the dates of the left, so that both files changed at the same time
+            let rightDates = try tc.draw(
+                .oneOf(Self.modified(trees.right), .just(leftDates)), named: "rightDates")
+            let setup = try Self.write(trees, leftDates: leftDates, rightDates: rightDates)
             defer { setup.remove() }
 
             let (expected, reason): (Set<String>, String) =
@@ -1557,7 +1563,9 @@ struct DirectorySyncProperties {
             ],
             reaching: ["showed more of the right"]
         ) { tc in
-            let trees = try tc.draw(Trees.pair(clashes: false), named: "trees")
+            let trees = try tc.draw(
+                .oneOf(Trees.pair(clashes: false), Trees.rightOnlyFiles, Trees.rightOnlyFiles),
+                named: "trees")
             // Only one-way sync without deletions shows more of the right
             let mode = try tc.draw(
                 .oneOf(.element(of: [Mode.oneWay(deletions: false)]), Self.mode), named: "mode")
@@ -2515,10 +2523,8 @@ struct DirectorySyncProperties {
                 ["sizes": [chunk], "update": [false], "twoWay": false, "cloning": false],
                 ["sizes": [2 * chunk], "update": [true], "twoWay": false, "cloning": true],
             ],
-            reaching: ["updated"],
-            // Each needs a large file and one of the two ways to copy it, so a short run can miss
-            // it. The examples have both.
-            reachingAfter: ["reported progress": 40].merging(
+            // A short run can miss each of these. The examples have all of them.
+            reachingAfter: ["updated": 40, "reported progress": 40].merging(
                 TestHelpers.volumeClones ? ["cloned a large file": 40] : [:]
             ) { $1 }
         ) { tc in
@@ -2526,7 +2532,7 @@ struct DirectorySyncProperties {
                 .array(
                     of: .element(of: [0, 1, chunk - 1, chunk, 2 * chunk, 2 * chunk + 1]),
                     count: 1...2), named: "sizes")
-            // Mostly updates, so each short run has one
+            // Mostly updates, as a copy of a new file is the simpler case
             let update = try tc.draw(
                 .array(of: .bool(probability: 0.75), count: sizes.count...sizes.count),
                 named: "update")

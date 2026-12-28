@@ -110,11 +110,14 @@ struct MatroskaProperties {
             let bytes = file.bytes(information: Self.title, tags: Self.show)
             // The header of the file, and that of the segment
             let start = try #require(bytes.firstRange(of: big(0x1853_8067, 4))).upperBound + 8
-            let end = try tc.draw(.int(in: start...bytes.count), named: "end")
-
             let information = try #require(
                 bytes.firstRange(of: element(0x1549_A966, Self.title)))
             let tags = try #require(bytes.firstRange(of: element(0x1254_C367, Self.show)))
+            // Often between the ends of the two, where only one of them is complete
+            let ends = [information.upperBound, tags.upperBound].sorted()
+            let end = try tc.draw(
+                .oneOf(.int(in: start...bytes.count), .int(in: ends[0]...ends[1])), named: "end")
+
             // The second list is the last element
             let hasTags =
                 file.tagsPlace == .inSecondList ? end == bytes.count : tags.upperBound <= end

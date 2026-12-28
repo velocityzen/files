@@ -130,19 +130,24 @@ struct UnreadableFileTests {
             let trees = try tc.draw(
                 .oneOf(
                     Trees.pair(clashes: false), DirectoryDifferenceProperties.similarTrees,
+                    DirectoryDifferenceProperties.renamedTrees,
                     DirectoryDifferenceProperties.renamedTrees),
                 named: "trees")
+            // Mostly a precision that pairs files with two names
             precision = try tc.draw(
-                .oneOf(.just(1), DirectoryDifferenceProperties.matchPrecision), named: "precision")
+                .oneOf(
+                    .just(1), DirectoryDifferenceProperties.matchPrecision,
+                    .element(of: [0, 0.5, 0.8])),
+                named: "precision")
             let setup = try DirectorySyncProperties.setUp(trees, tc)
             sides = Sides(left: setup.left, right: setup.right)
             self.trees = (setup.leftTree, setup.rightTree)
             closed = (
                 try setup.leftTree.keys.sorted().filter {
-                    try tc.draw(.bool(probability: 0.3), named: "left \($0)")
+                    try tc.draw(.bool(probability: 0.5), named: "left \($0)")
                 },
                 try setup.rightTree.keys.sorted().filter {
-                    try tc.draw(.bool(probability: 0.3), named: "right \($0)")
+                    try tc.draw(.bool(probability: 0.5), named: "right \($0)")
                 }
             )
         }

@@ -39,7 +39,7 @@ struct MatroskaFile: Sendable {
         if !file.hasUnknownSizes {
             file.tagsPlace = try tc.draw(.element(of: Place.allCases), named: "tags place")
             file.isInformationAfterVideo = try tc.draw(
-                .bool(probability: 0.3), named: "is information after video")
+                .bool(), named: "is information after video")
         }
         file.hasFilling = try tc.draw(.bool(), named: "has filling")
         file.video = try tc.draw(.bytes(count: 0...50), named: "video")

@@ -2033,12 +2033,16 @@ struct DirectoryDifferenceProperties {
             ],
             reaching: ["exactly at the tolerance", "just beyond", "an empty file"]
         ) { tc in
+            // Many shares of a multiple of 100 are whole numbers, and only those can be exact
+            let tens = Gen.int(in: 0...100).map { $0 * 10 }
             let perThousand = try tc.draw(
-                .oneOf(.int(in: 0...1000), .int(in: 0...100).map { $0 * 10 }), named: "perThousand")
-            // Many shares of a multiple of 100 are whole numbers
+                .oneOf(.int(in: 0...1000), tens, tens), named: "perThousand")
+            let hundreds = Gen.int(in: 0...20).map { $0 * 100 }
             let smaller = try tc.draw(
-                .oneOf(.int(in: 0...20).map { $0 * 100 }, .int(in: 0...2000)), named: "smaller")
-            let beyond = try tc.draw(.oneOf(.int(in: -1...1), .int(in: -50...50)), named: "beyond")
+                .oneOf(.element(of: [0, 1]), .int(in: 0...2000), hundreds, hundreds, hundreds),
+                named: "smaller")
+            let beyond = try tc.draw(
+                .oneOf(.element(of: [0, 1]), .int(in: -1...1), .int(in: -50...50)), named: "beyond")
             let isLeftSmaller = try tc.draw(.bool(), named: "isLeftSmaller")
             let difference = max(0, smaller * perThousand / 1000 + beyond)
             let tolerance = try #require(Double("\(Decimal(perThousand) / 1000)"))

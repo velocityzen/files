@@ -487,10 +487,13 @@ struct FLACMetadataProperties {
             .array(of: Hegel.zip(Self.text, Self.text), count: 0...6), named: "fields"
         )
         .map { (key: $0, value: $1) }
-        // None spare half the time, as an exact fit is the rarest
+        // Mostly an exact fit, or 1 to 3 bytes, which are too few for a padding block
         let spare = try tc.draw(
-            .optional(.oneOf(.just(0), .element(of: [0, 1, 2, 3, 4, 5]))), named: "spare")
-        let padding = try tc.draw(.oneOf(.just(0), .int(in: 0...600)), named: "padding")
+            Gen<Int?>.oneOf(
+                .just(nil), .just(nil), .just(0), .just(0), .element(of: [1, 2, 3]),
+                .element(of: [0, 1, 2, 3, 4, 5])), named: "spare")
+        let padding = try tc.draw(
+            .oneOf(.just(0), .just(0), .int(in: 0...600)), named: "padding")
         let vendor = TagFile(
             blocks: blocks, audio: Data(), fields: fields, directory: URL(filePath: "/"), path: "",
             original: Data()
