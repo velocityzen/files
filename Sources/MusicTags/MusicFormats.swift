@@ -7,31 +7,26 @@ extension TagFormat<MusicTags> {
     /// FLAC files.
     static let flac = TagFormat(
         types: [.flac],
-        fileExtensions: ["flac"],
         read: withID3(FLAC.tags))
 
     /// Ogg files with Vorbis audio.
     static let vorbis = TagFormat(
         types: [.ogg],
-        fileExtensions: ["ogg", "oga"],
         read: withID3 { file in Ogg.tags(in: file, .vorbis) })
 
     /// Ogg files with Opus audio.
     static let opus = TagFormat(
         types: [.opus],
-        fileExtensions: ["opus"],
         read: withID3 { file in Ogg.tags(in: file, .opus) })
 
     /// Ogg files with FLAC audio.
     static let oggFLAC = TagFormat(
         types: [.oga],
-        fileExtensions: ["ogg", "oga"],
         read: withID3 { file in Ogg.tags(in: file, .flac) })
 
     /// WAV files. An ID3 tag comes before the values of the `INFO` list.
     static let wav = TagFormat(
         types: [.wav],
-        fileExtensions: ["wav"],
         read: withID3 { file in
             file.form()
                 .flatMap { form in form.chunks(layout: .riff) }
@@ -43,7 +38,6 @@ extension TagFormat<MusicTags> {
     /// AIFF files, which store an ID3 tag in a chunk.
     static let aiff = TagFormat(
         types: [.aif],
-        fileExtensions: ["aif", "aiff", "aifc"],
         read: withID3 { file in
             file.form()
                 .flatMap { form in form.chunks(layout: .iff) }
@@ -53,19 +47,19 @@ extension TagFormat<MusicTags> {
     /// MP4 files that contain only audio.
     static let m4a = TagFormat(
         types: Movie.types,
-        fileExtensions: ["m4a", "m4b"],
         read: withID3(M4A.tags))
 
     /// Monkey's Audio and WavPack files. An APE tag comes before an ID3v1 tag.
     static let ape = TagFormat(
         types: [.ape, .wv],
-        fileExtensions: ["ape", "wv"],
         read: withID3 { file in APE.tags(in: file).orIfEmpty { ID3v1.tags(in: file) } })
 
-    /// Windows Media Audio files.
+    /// Windows Media files. Music and videos have the same tags.
+    ///
+    /// If FileType does not find audio or video in a file, for example because the file is damaged,
+    /// the type is that of the container, ASF.
     static let wma = TagFormat(
-        types: [.asf],
-        fileExtensions: ["wma"],
+        types: [.wma, .wmv, .asf],
         read: withID3(ASF.tags))
 
     /// MP3 files, and other MPEG audio without a container.
@@ -73,7 +67,6 @@ extension TagFormat<MusicTags> {
     /// Such a file has no header of its own. All its tags are ID3 tags.
     static let mp3 = TagFormat(
         types: [.mp3, .mp2, .mp1, .aac],
-        fileExtensions: ["mp3"],
         read: { file in id3Tags(of: file) { _ in .success(MusicTags()) } })
 
     /// Returns a function that also reads the ID3 tags of a file with an ID3v2 tag at its start.

@@ -323,6 +323,38 @@ struct CueCutterTests {
         #expect(!FileManager.default.fileExists(atPath: output + "/decoded.flac"))
     }
 
+    /// The first two once failed, because the extension decided how to read the file. The last one
+    /// is an AIFF file with the byte order of WAV, which macOS often writes.
+    @Test(
+        "The content decides how to read the audio, not the extension",
+        .enabled(if: findFFmpeg() != nil),
+        arguments: [
+            ("album.wv", ["pcm_s16le", "-f", "wav"], "wav"),
+            ("album.wav", ["wavpack", "-f", "wv"], "flac"),
+            ("album.wav", ["pcm_s16le", "-rf64", "always"], "wav"),
+            ("album.aifc", ["pcm_s16le", "-f", "aiff"], "aifc"),
+        ])
+    func contentDecides(name: String, encoder: [String], output: String) async throws {
+        let directory = try TestHelpers.createTestDirectory(files: [:])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = { (name: String) in
+            directory.appendingPathComponent(name).path(percentEncoded: false)
+        }
+
+        let reference = path("reference.flac")
+        try writeAudio(
+            AudioFixture(fileExtension: "flac", bits: 16, sampleRate: 44_100),
+            to: URL(fileURLWithPath: reference))
+        try runFFmpeg(["-i", reference, "-c:a"] + encoder + [path(name)])
+        let tracks = try CueSheet.parse(Self.cue)
+            .flatMap { $0.plan(cuePath: path("album.cue")) }.get()
+
+        let outputs = try await collect(cutTracks(tracks, to: path("out"))).map { try $0.get() }
+        #expect(outputs.count == 3)
+        #expect(outputs.allSatisfy { $0.path.hasSuffix(".\(output)") })
+        #expect(try outputs.flatMap { try readSamples($0.path) } == (try readSamples(reference)))
+    }
+
     @Test(
         "Audio that a FLAC file cannot keep is refused", .enabled(if: findFFmpeg() != nil),
         arguments: ["s32p", "fltp"])

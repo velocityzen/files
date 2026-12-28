@@ -6,15 +6,12 @@ import Foundation
 /// A file format that a tag library can read.
 ///
 /// The FileType package finds the type of a file from its content, not from its extension. Some
-/// programs export HEIC files with the extension `.jpg`, and those files are read correctly. The
-/// extensions only say which files are of interest to the library.
+/// programs export HEIC files with the extension `.jpg`, and those files are read correctly.
 @usableFromInline
 package struct TagFormat<Tags: Sendable>: Sendable {
     /// The types of the files that have this format.
     @usableFromInline
     package let types: Set<FileTypeExtension>
-    /// The usual extensions of the format, in lowercase and without the dot.
-    package let fileExtensions: Set<String>
     /// Reads the tags of a file that has this format.
     @usableFromInline
     package let read: @Sendable (ByteSection) -> Result<Tags, ByteReaderError>
@@ -23,22 +20,34 @@ package struct TagFormat<Tags: Sendable>: Sendable {
     ///
     /// - Parameters:
     ///   - types: The types of the files that have this format.
-    ///   - fileExtensions: The usual extensions, in lowercase and without the dot.
     ///   - read: Reads the tags of a file that has this format.
     package init(
         types: Set<FileTypeExtension>,
-        fileExtensions: Set<String>,
         read: @escaping @Sendable (ByteSection) -> Result<Tags, ByteReaderError>
     ) {
         self.types = types
-        self.fileExtensions = fileExtensions
         self.read = read
     }
 }
 
-/// Returns the extensions of all the formats.
-package func fileExtensions<Tags>(of formats: [TagFormat<Tags>]) -> Set<String> {
-    formats.reduce(into: []) { $0.formUnion($1.fileExtensions) }
+/// Returns the usual extensions of the files that have one of the formats, in lowercase and without
+/// the dot.
+///
+/// Several types can have the same extension. FileType gives the most usual type first, and only that
+/// one counts. For example, an `asf` file can be music, but the extension does not show it.
+///
+/// - Parameters:
+///   - formats: The formats that the library can read.
+///   - group: The group of the files that are of interest. Music and videos can have the same formats.
+package func fileExtensions<Tags>(
+    of formats: [TagFormat<Tags>], in group: FileTypeMIMEGroup
+) -> Set<String> {
+    let types = formats.reduce(into: Set<FileTypeExtension>()) { $0.formUnion($1.types) }
+    return Set(types.flatMap(\.fileExtensions)).filter { name in
+        FileType.all(forFileExtension: name).first.map {
+            types.contains($0.type) && $0.mimeGroup == group
+        } == true
+    }
 }
 
 /// Reads the tags of the file at a path.

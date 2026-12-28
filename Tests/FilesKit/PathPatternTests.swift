@@ -132,6 +132,16 @@ struct PathPatternTests {
         #expect(MediaKind(fileName: "\u{0D4E}.jpg") == .image)
         #expect(MediaKind(fileName: "jpg") == nil)
         #expect(MediaKind(fileName: "notes.txt") == nil)
+        // The same container can have music or a video
+        #expect(MediaKind(fileName: "song.m4a") == .music)
+        #expect(MediaKind(fileName: "film.mp4") == .video)
+    }
+
+    @Test("Each extension belongs to one kind")
+    func extensionsOfKinds() {
+        let all = MediaKind.allCases.flatMap(\.fileExtensions)
+        #expect(Set(all).count == all.count)
+        #expect(all.allSatisfy { $0 == $0.lowercased() && !$0.contains(".") })
     }
 }
 

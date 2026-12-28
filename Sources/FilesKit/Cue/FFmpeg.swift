@@ -4,7 +4,7 @@ import Foundation
 
 /// Returns `true` for a file that Core Audio cannot read, so that FFmpeg must decode it.
 func needsFFmpeg(_ path: String) -> Bool {
-    ["ape", "wv"].contains((path as NSString).pathExtension.lowercased())
+    [.ape, .wv].contains(AudioSource.type(of: path))
 }
 
 /// Finds the FFmpeg program.

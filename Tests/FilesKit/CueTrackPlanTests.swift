@@ -143,6 +143,32 @@ struct CueTrackPlanTests {
         #expect(byComponent[0].source.hasSuffix("/Image.wv"))
     }
 
+    @Test(
+        "The content of the audio file decides the format of its tracks, not the extension",
+        arguments: [
+            ("a.wv", "RIFF\0\0\0\0WAVE", "wav"), ("a.flac", "RF64\0\0\0\0WAVE", "wav"),
+            ("a.wav", "fLaC", "flac"), ("a.wav", "wvpk", "flac"),
+            ("a.wav", "FORM\0\0\0\0AIFF", "aiff"), ("a.AIFC", "FORM\0\0\0\0AIFC", "aifc"),
+            // Such a file is damaged, which only the cut reports
+            ("a.aif", "Not audio", "aif"),
+        ])
+    func contentDecides(name: String, content: String, output: String) throws {
+        let directory = try TestHelpers.createTestDirectory(files: [name: content])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent(name).path(percentEncoded: false)
+        #expect(try AudioSource.make(path: path).get().outputExtension == output)
+    }
+
+    @Test("Music that a cut cannot keep is refused, also with the extension of another format")
+    func unsupportedContent() throws {
+        let directory = try TestHelpers.createTestDirectory(files: ["a.flac": "OggS"])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("a.flac").path(percentEncoded: false)
+        #expect(throws: CueSheetError.unsupportedFormat(path)) {
+            try AudioSource.make(path: path).get()
+        }
+    }
+
     @Test("Reports missing audio, unsupported formats and bad track order")
     func planErrors() throws {
         let missing = try writeAlbum(
@@ -411,10 +437,15 @@ struct CueTrackPlanProperties {
         )
     }
 
-    /// The extension a cut of this source gets: its own, or FLAC for APE and WavPack
+    /// The extension a cut of this source gets: its own, the usual one for WAV, or FLAC for APE
+    /// and WavPack
     static func outputExtension(_ source: String) -> String {
         let pathExtension = (source as NSString).pathExtension.lowercased()
-        return ["ape", "wv"].contains(pathExtension) ? "flac" : pathExtension
+        return switch pathExtension {
+            case "ape", "wv": "flac"
+            case "wave", "bwf", "rf64": "wav"
+            default: pathExtension
+        }
     }
 
     static func isBlank(_ text: String) -> Bool {

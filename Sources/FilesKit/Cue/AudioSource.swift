@@ -1,10 +1,13 @@
 import FP
+import FileType
 import Foundation
 
 /// An audio file that contains the tracks of a cue sheet.
 struct AudioSource: Sendable, Equatable {
+    /// The types of the supported audio files, in the order in which a search tries them.
+    private static let types: [FileTypeExtension] = [.flac, .wav, .aif, .ape, .wv]
     /// The extensions of the supported audio files, in the order in which a search tries them.
-    static let extensions = ["flac", "wav", "aiff", "aif", "ape", "wv"]
+    static let extensions = types.flatMap(\.fileExtensions)
 
     /// The path of the audio file.
     let path: String
@@ -40,12 +43,25 @@ struct AudioSource: Sendable, Equatable {
             .map { AudioSource(path: path, outputExtension: $0) }
     }
 
+    /// Returns the type of an audio file, or `nil` if it is not known.
+    ///
+    /// The content of the file decides, and not its extension. If the content has no known type, or
+    /// if the system cannot read it, the extension decides. A cut of such a file then fails with the
+    /// exact reason.
+    static func type(of path: String) -> FileTypeExtension? {
+        fileType(at: path).match({ $0 }, { _ in nil })
+            ?? FileType.all(forFileExtension: (path as NSString).pathExtension).first?.type
+    }
+
     /// Returns the extension of the tracks for a source, or `nil` if it is not supported.
     private static func outputExtension(forSource path: String) -> String? {
-        let pathExtension = (path as NSString).pathExtension.lowercased()
-        return switch pathExtension {
-            case "flac", "wav", "aiff", "aif": pathExtension
-            case "ape", "wv": "flac"
+        switch type(of: path) {
+            case .flac, .ape, .wv: "flac"
+            case .wav: "wav"
+            case .aif:
+                // An AIFF file can keep any of its usual extensions
+                [(path as NSString).pathExtension.lowercased()]
+                    .first(where: FileTypeExtension.aif.fileExtensions.contains) ?? "aiff"
             default: nil
         }
     }

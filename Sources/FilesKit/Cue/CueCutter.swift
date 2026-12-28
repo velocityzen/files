@@ -2,6 +2,7 @@
 import AVFoundation
 import FP
 import FPBracket
+import FileType
 import Foundation
 
 /// The number of sample frames to copy at a time.
@@ -209,8 +210,19 @@ private func writeAudio(
     to path: String
 ) -> Result<Void, CueCutError> {
     let withOutput = audioOutput(
-        at: path, settings: source.file.fileFormat.settings, commonFormat: source.clientFormat)
+        at: path, settings: trackSettings(source, path: path), commonFormat: source.clientFormat)
     return withOutput { copyFrames(range, from: source, to: $0) }
+}
+
+/// Returns the settings of the encoder for a track. They keep the encoding of the source.
+///
+/// Some AIFF files store the last byte of each sample first. `AVAudioFile` can read such a file, but
+/// it cannot write one. The tracks therefore get the usual order, which does not change the samples.
+private func trackSettings(_ source: OpenSource, path: String) -> [String: Any] {
+    let isAIFF = FileTypeExtension.aif.fileExtensions.contains(
+        (path as NSString).pathExtension.lowercased())
+    return source.file.fileFormat.settings
+        .merging(isAIFF ? [AVLinearPCMIsBigEndianKey: true] : [:]) { $1 }
 }
 
 /// Copies a range of sample frames from one file to another.

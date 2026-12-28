@@ -1,4 +1,5 @@
 import BytesReader
+import FileType
 import Foundation
 import MediaSamples
 import Testing
@@ -51,16 +52,23 @@ struct MusicSampleTests {
         let tagged = try Self.samples.get().filter {
             $0.values["Artist"] != nil || $0.values["Author"] != nil
         }
-        let extensions = Set(tagged.map { URL(filePath: $0.file).pathExtension })
-        #expect(extensions == MusicTags.fileExtensions.subtracting(["aifc", "oga"]).union(["aif"]))
+        let types = try tagged.compactMap {
+            try FileType.read(from: URL(filePath: $0.path)).get()?.type
+        }
+        #expect(
+            Set(types) == [
+                .flac, .mp3, .ogg, .oga, .opus, .wav, .aif, .m4a, .ape, .wv, .wma,
+            ])
     }
 
     @Test("The extensions are those of the formats")
     func extensions() {
         #expect(
-            MusicTags.fileExtensions == [
+            MusicTags.fileExtensions.isSuperset(of: [
                 "flac", "mp3", "ogg", "oga", "opus", "wav", "aif", "aiff", "aifc", "m4a",
                 "m4b", "ape", "wv", "wma",
-            ])
+            ]))
+        // These files can have the same containers, but they are videos
+        #expect(MusicTags.fileExtensions.isDisjoint(with: ["mp4", "m4v", "mov", "wmv", "asf"]))
     }
 }

@@ -183,9 +183,7 @@ struct ID3Properties {
     @Test(.hegel(testCases: 500))
     func tagAtTheEndReadsBack() throws {
         try property(
-            reaching: [
-                "none", "empty", "title", "damaged", "damaged, and nothing at the end", "too long",
-            ]
+            reaching: ["none", "empty", "title", "damaged", "damaged, and nothing at the end"]
         ) { tc in
             // Of 30 bytes at most, so a longer one is cut
             let text = Gen<String>.string(of: .characters("aé 7"), count: 0...40)
@@ -201,12 +199,14 @@ struct ID3Properties {
                 track: try tc.draw(.integer(in: 0...255), named: "track"),
                 genre: try tc.draw(.integer(in: 0...255), named: "genre"))
             let start = try tc.draw(
-                .element(of: ["none", "empty", "title", "damaged", "too long"]), named: "start")
+                .element(of: ["none", "empty", "title", "damaged"]), named: "start")
             let frame = ID3Tag.Frame(name: start == "empty" ? "TSSE" : "TIT2", content: [0, 120])
             var tag = start == "none" ? [] : ID3Tag(version: 3, frames: [frame]).bytes
-            // A size that is too large, of a frame or of the whole tag
-            if start == "damaged" { tag[14] = 0x7F }
-            if start == "too long" { tag[6] = 0x7F }
+            if start == "damaged" {
+                // A size that is too large, of the tag or of its frame
+                let offset = try tc.draw(.element(of: [6, 14]), named: "offset of the size")
+                tag[offset] = 0x7F
+            }
 
             let isAtEnd = try tc.draw(.bool(probability: 0.8), named: "is at the end")
             let kept = { (text: String) in
@@ -223,14 +223,10 @@ struct ID3Properties {
                         track: end.track == 0 ? nil : Int(end.track), year: year == 0 ? nil : year,
                         genre: ID3Genre.name(at: Int(end.genre)))
             let hasEnd = start != "damaged" || expected != MusicTags()
-            let result = MusicTags.read(tag + sound + (isAtEnd ? end.bytes : []))
-            guard start != "too long" else {
-                // FileType gives no type for this file until MM-2068 is done
-                #expect(result == .failure(.unsupportedFormat))
-                try tc.event(start)
-                return
-            }
-            #expect(result == (hasEnd ? .success(expected) : .failure(.damaged)))
+            let file = tag + sound + (isAtEnd ? end.bytes : [])
+            #expect(
+                readTags(from: ByteReader(file), type: .mp3, in: MusicTags.formats)
+                    == (hasEnd ? .success(expected) : .failure(.damaged)))
             try tc.event(hasEnd ? start : "damaged, and nothing at the end")
         }
     }

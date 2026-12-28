@@ -464,10 +464,12 @@ The old copies stay until you delete them or use `--deletions`.
 
 | Files | Extensions |
 |-------|------------|
-| Images | `jpg`, `jpeg`, `jpe`, `heic`, `heif`, `hif`, `avif`, `tif`, `tiff`, `png`, `webp` |
+| Images | `jpg`, `jpeg`, `jpe`, `heic`, `heif`, `hif`, `avif`, `tif`, `tiff`, `png`, `webp`, `jfif` |
 | Raw images | `dng`, `cr2`, `cr3`, `nef`, `arw`, `pef`, `orf`, `rw2`, `raf` |
-| Music | `flac`, `mp3`, `m4a`, `m4b`, `ogg`, `oga`, `opus`, `wav`, `aif`, `aiff`, `aifc`, `ape`, `wv`, `wma` |
-| Videos | `mp4`, `m4v`, `mov`, `mkv`, `webm`, `avi` |
+| Music | `flac`, `mp3`, `mp2`, `aac`, `m4a`, `m4b`, `ogg`, `oga`, `opus`, `wav`, `aif`, `aiff`, `aifc`, `ape`, `wv`, `wma` |
+| Videos | `mp4`, `m4v`, `mov`, `mkv`, `webm`, `avi`, `3gp`, `3g2` |
+
+Less usual extensions of these formats also work, such as `apng` and `wave`.
 
 ## Split an album into tracks
 
@@ -494,6 +496,7 @@ Then cut the album into a new folder:
 files cut Album.cue --output tracks
 ```
 
+- The content of the audio file decides its format, not the extension.
 - FLAC, WAV and AIFF keep their format and quality.
 - APE and WavPack become FLAC. They need [ffmpeg](https://ffmpeg.org) (`brew install ffmpeg`).
 - FLAC tracks get their tags from the cue sheet. WAV and AIFF tracks get no tags.

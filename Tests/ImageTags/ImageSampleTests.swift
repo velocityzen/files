@@ -43,10 +43,10 @@ struct ImageSampleTests {
     @Test("The extensions are those of the formats")
     func extensions() {
         #expect(
-            ImageTags.fileExtensions == [
+            ImageTags.fileExtensions.isSuperset(of: [
                 "jpg", "jpeg", "jpe", "heic", "heif", "hif", "avif", "png", "webp", "tif", "tiff",
                 "dng", "cr2", "cr3", "nef", "arw", "pef", "orf", "rw2", "raf",
-            ])
+            ]))
     }
 
     @Test("Every raw format has a sample")

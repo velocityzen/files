@@ -10,21 +10,29 @@ import FileType
 struct TagFormatTests {
     /// Formats whose tags are their own name and the size of the file
     private static let formats = [
-        format("JPEG", [.jpg], ["jpg", "jpeg"]),
-        format("HEIC", [.heic], ["heic"]),
+        format("JPEG", [.jpg]), format("HEIC", [.heic]),
     ]
 
     private static func format(
-        _ name: String, _ types: Set<FileTypeExtension>, _ extensions: Set<String>
+        _ name: String, _ types: Set<FileTypeExtension>
     ) -> TagFormat<String> {
         TagFormat(
-            types: types, fileExtensions: extensions,
+            types: types,
             read: { file -> Result<String, ByteReaderError> in .success("\(name) \(file.size)") })
     }
 
-    @Test("The extensions are those of all formats")
+    @Test("An extension counts if its most usual type is in the formats and in the group")
     func extensions() {
-        #expect(fileExtensions(of: Self.formats) == ["jpg", "jpeg", "heic"])
+        #expect(
+            fileExtensions(of: Self.formats, in: .image) == [
+                "jpg", "jpeg", "jpe", "jfif", "heic", "heif", "hif", "heics", "heifs",
+            ])
+        #expect(fileExtensions(of: Self.formats, in: .audio).isEmpty)
+
+        // The extension `asf` does not show whether a file is music or a video
+        let both = [Self.format("Movie", [.mp4, .m4a]), Self.format("ASF", [.wma, .asf])]
+        #expect(fileExtensions(of: both, in: .audio) == ["m4a", "m4r", "wma"])
+        #expect(fileExtensions(of: both, in: .video) == ["mp4", "mpg4"])
     }
 
     @Test("The content chooses the format, whatever the name says")
@@ -106,7 +114,7 @@ struct TagFormatTests {
         let path = MediaSamples.path("Canon.jpg", .image)
         let oneRead = [
             TagFormat<Int>(
-                types: [.jpg], fileExtensions: ["jpg"],
+                types: [.jpg],
                 read: { $0.read(at: 0, count: 600).map(\.count) })
         ]
         let cost = 600

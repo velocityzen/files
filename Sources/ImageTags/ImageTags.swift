@@ -56,7 +56,7 @@ public struct ImageTags: Sendable, Equatable {
     ///
     /// Use this set to find the files that are of interest, for example in a folder. The library
     /// itself uses the content of a file to find its format, not the extension.
-    public static let fileExtensions = BytesReader.fileExtensions(of: formats)
+    public static let fileExtensions = BytesReader.fileExtensions(of: formats, in: .image)
 
     /// Reads the tags of an image file.
     ///
