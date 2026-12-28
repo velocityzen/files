@@ -30,7 +30,7 @@ struct TIFFDirectory {
     /// - Parameter header: The first bytes of the structure.
     /// - Returns: The byte order, or `nil` if the bytes are not a TIFF header.
     static func order(of header: RawSpan) -> ByteOrder? {
-        switch [UInt8](header.extracting(first: 4)) {
+        switch [UInt8](copying: header.extracting(first: 4)) {
             case [0x49, 0x49, 42, 0], rw2, orf, orfOfSmallCameras: .littleEndian
             case [0x4D, 0x4D, 0, 42], orfOfOldCameras: .bigEndian
             default: nil

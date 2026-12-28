@@ -1,13 +1,13 @@
 {
-  "originHash" : "28183f6b9890e05df652fbc842f2683febb754a6f41e8c0a314c88af43031125",
+  "originHash" : "f8232c544ca10e087ce17fd8940f845530e5119bdfc74e85721bee07b920ab0d",
   "pins" : [
     {
       "identity" : "bytes",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/velocityzen/Bytes",
       "state" : {
-        "revision" : "fbf735213873312b0b24fcf6b280db362a86241d",
-        "version" : "0.4.0"
+        "revision" : "902050b63fd1208bf67c77782da9f31b1b328389",
+        "version" : "0.5.0"
       }
     },
     {

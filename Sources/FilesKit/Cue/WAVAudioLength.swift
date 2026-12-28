@@ -1,5 +1,5 @@
+import Bytes
 import FP
-import FPBracket
 import Foundation
 
 /// The smallest length that a program writes if it does not know the length of the audio.
@@ -17,48 +17,38 @@ private let unknownLength = 0x7FFF_F000
 /// - Returns: `false` if the file ends before the end of its audio. The result is `true` if the
 ///   header does not give a length.
 func hasAllWAVAudio(_ path: String) -> Result<Bool, FileSystemError> {
-    let withFile = openForReading(path)
-    return withFile { file in
-        audioEnd(in: file).map { end in
-            guard let end, let size = file.size() else {
-                return true
+    let withFile = ByteReader.file(at: path)
+    return withFile { reader in
+        let file = ByteSection(reader)
+        return file.decode(upTo: 12) { $0.name(at: 0) == "RIFF" && $0.name(at: 8) == "WAVE" }
+            .flatMap { isWAV in isWAV ? audio(in: file) : .success(nil) }
+            .map { audio in
+                guard let audio, let length = audio.statedSize, length < unknownLength else {
+                    return true
+                }
+                return length <= audio.content.size
             }
-            return end <= size
-        }
     }
+    .mapError { FileSystemError($0, path: path) }
 }
 
-/// Returns the offset at which the audio of a WAV file ends, or `nil` if the header does not give it.
-private func audioEnd(in file: OpenFile) -> Result<Int?, FileSystemError> {
-    file.readData(count: 12).flatMap { header in
-        guard header.starts(with: Data("RIFF".utf8)), header.dropFirst(8) == Data("WAVE".utf8)
-        else {
-            return .success(nil)
-        }
-        return audioEnd(in: file, afterChunksFrom: header.count)
-    }
+/// Finds the audio of a WAV file. The result is `nil` if there is none, because Core Audio reports
+/// that error.
+private func audio(in file: ByteSection) -> Result<Chunk?, ByteReaderError> {
+    file.form()
+        .flatMap { form in form.chunks(layout: .riff) { $0.name == "data" } }
+        .map { chunks in chunks.last { $0.name == "data" } }
 }
 
-/// Goes from one chunk of a WAV file to the next, until it finds the audio.
-private func audioEnd(in file: OpenFile, afterChunksFrom start: Int) -> Result<
-    Int?, FileSystemError
-> {
-    var offset = start
-    while true {
-        let next = file.seek(to: offset).flatMap { file.readData(count: 8) }
-        guard case .success(let header) = next else {
-            return next.map { _ in nil }
-        }
-        // If there is no audio, Core Audio reports the error
-        guard header.count == 8 else {
-            return .success(nil)
-        }
-        let content = offset + header.count
-        let length = header.suffix(4).reversed().reduce(0) { $0 << 8 | Int($1) }
-        if header.starts(with: Data("data".utf8)) {
-            return .success(length < unknownLength ? content + length : nil)
-        }
-        // A chunk with an odd length has one more byte
-        offset = content + length + length % 2
+extension FileSystemError {
+    /// Creates the error for a file that `ByteReader` cannot read.
+    fileprivate init(_ error: ByteReaderError, path: String) {
+        let reason: Reason =
+            if case .unreadable(_, let code?) = error {
+                Reason(POSIXError(code))
+            } else {
+                .other(error.description)
+            }
+        self.init(operation: .read, path: path, reason: reason)
     }
 }

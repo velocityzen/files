@@ -138,7 +138,7 @@ enum Ogg {
             return nil
         }
         let lengths = header.extracting(droppingFirst: headerLength).extracting(first: count)
-        return lengths.byteCount == count ? (stream, [UInt8](lengths)) : nil
+        return lengths.byteCount == count ? (stream, [UInt8](copying: lengths)) : nil
     }
 
     /// Joins the segments of a page to parts of packets.

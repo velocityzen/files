@@ -1,5 +1,4 @@
 import Bytes
-import BytesReader
 import FP
 
 /// The tags in a Matroska file.
@@ -9,14 +8,14 @@ import FP
 struct MatroskaTags {
     /// The numbers that the format gives to the parts of a tag.
     private enum Identifier {
-        static let tag: UInt32 = 0x7373
-        static let targets: UInt32 = 0x63C0
-        static let level: UInt32 = 0x68CA
+        static let tag = ChunkName(code: 0x7373)
+        static let targets = ChunkName(code: 0x63C0)
+        static let level = ChunkName(code: 0x68CA)
         /// The track, edition, chapter or attachment to which a tag applies.
-        static let others: [UInt32] = [0x63C5, 0x63C9, 0x63C4, 0x63C6]
-        static let value: UInt32 = 0x67C8
-        static let name: UInt32 = 0x45A3
-        static let text: UInt32 = 0x4487
+        static let others = [0x63C5, 0x63C9, 0x63C4, 0x63C6].map(ChunkName.init(code:))
+        static let value = ChunkName(code: 0x67C8)
+        static let name = ChunkName(code: 0x45A3)
+        static let text = ChunkName(code: 0x4487)
     }
 
     /// The levels that the format defines.
@@ -40,9 +39,9 @@ struct MatroskaTags {
     /// Reads all tags of a segment.
     ///
     /// - Parameter elements: The elements that describe the file.
-    static func read(_ elements: [EBMLElement]) -> Result<MatroskaTags, ByteReaderError> {
+    static func read(_ elements: [Chunk]) -> Result<MatroskaTags, ByteReaderError> {
         elements.children(of: Matroska.Identifier.tags)
-            .map { children in children.filter { $0.identifier == Identifier.tag } }
+            .map { children in children.filter { $0.name == Identifier.tag } }
             .flatMap { tags in tags.traverse(values) }
             .map { MatroskaTags(tags: $0.flatMap(\.self)) }
     }
@@ -79,24 +78,24 @@ struct MatroskaTags {
     }
 
     /// Reads the values of one tag. The result is empty if the tag is about a part of the file.
-    private static func values(of tag: EBMLElement) -> Result<[Tag], ByteReaderError> {
+    private static func values(of tag: Chunk) -> Result<[Tag], ByteReaderError> {
         tag.children()
             .bind { children in level(children) }
             .flatMap { children, level in
                 guard let level else {
                     return .success([])
                 }
-                return children.filter { $0.identifier == Identifier.value }
+                return children.filter { $0.name == Identifier.value }
                     .traverse { value(of: $0, level: level) }
                     .map { $0.compact() }
             }
     }
 
     /// Reads the level of a tag, or `nil` if the tag is about a part of the file, such as a track.
-    private static func level(_ children: [EBMLElement]) -> Result<Int?, ByteReaderError> {
+    private static func level(_ children: [Chunk]) -> Result<Int?, ByteReaderError> {
         children.children(of: Identifier.targets)
             .bind { targets in
-                targets.filter { Identifier.others.contains($0.identifier) }
+                targets.filter { Identifier.others.contains($0.name) }
                     .traverse { part in part.content.decode { $0.isZero } }
             }
             .bind { targets, _ in targets.number(Identifier.level) }
@@ -108,7 +107,7 @@ struct MatroskaTags {
     }
 
     /// Reads one value, or `nil` if it has no name or no text.
-    private static func value(of tag: EBMLElement, level: Int) -> Result<Tag?, ByteReaderError> {
+    private static func value(of tag: Chunk, level: Int) -> Result<Tag?, ByteReaderError> {
         tag.children()
             .bind { parts in parts.text(Identifier.name) }
             .bind { parts, _ in parts.text(Identifier.text) }

@@ -32,7 +32,7 @@ package struct MovieValue: Sendable, Equatable {
                     bytes.integer(UInt32.self, at: 0, order: .bigEndian).map { type in
                         MovieValue(
                             name: name, kind: .type(type),
-                            bytes: [UInt8](bytes.extracting(droppingFirst: 8)))
+                            bytes: [UInt8](copying: bytes.extracting(droppingFirst: 8)))
                     }
                 }
             }
@@ -48,7 +48,7 @@ package struct MovieValue: Sendable, Equatable {
             bytes.integer(UInt16.self, at: 0, order: .bigEndian).map { length in
                 let text = bytes.extracting(droppingFirst: 4).extracting(first: Int(length))
                 return MovieValue(
-                    name: entry.name.text, kind: .oldText, bytes: [UInt8](text))
+                    name: entry.name.text, kind: .oldText, bytes: [UInt8](copying: text))
             }
         }
     }

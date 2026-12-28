@@ -40,7 +40,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
         // Before version 1.0.0, a new minor version of Bytes can change its API
-        .package(url: "https://github.com/velocityzen/Bytes", .upToNextMinor(from: "0.4.0")),
+        .package(url: "https://github.com/velocityzen/Bytes", .upToNextMinor(from: "0.5.0")),
         .package(url: "https://github.com/velocityzen/fp-swift", from: "4.9.0"),
         .package(url: "https://github.com/velocityzen/fp-swift-bracket", from: "3.0.3"),
         .package(url: "https://github.com/velocityzen/ProgramStatus", from: "0.4.1"),
@@ -54,6 +54,7 @@ let package = Package(
                 "ImageTags",
                 "MusicTags",
                 "VideoTags",
+                .product(name: "Bytes", package: "Bytes"),
                 .product(name: "FP", package: "fp-swift"),
                 .product(name: "FPBracket", package: "fp-swift-bracket"),
             ],

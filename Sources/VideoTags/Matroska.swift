@@ -12,34 +12,32 @@ enum Matroska {
 
     /// The numbers that the format gives to its elements.
     enum Identifier {
-        static let segment: UInt32 = 0x1853_8067
-        static let cluster: UInt32 = 0x1F43_B675
+        static let segment = ChunkName(code: 0x1853_8067)
+        static let cluster = ChunkName(code: 0x1F43_B675)
 
-        static let seekHead: UInt32 = 0x114D_9B74
-        static let seek: UInt32 = 0x4DBB
-        static let seekIdentifier: UInt32 = 0x53AB
-        static let seekPosition: UInt32 = 0x53AC
+        static let seekHead = ChunkName(code: 0x114D_9B74)
+        static let seek = ChunkName(code: 0x4DBB)
+        static let seekIdentifier = ChunkName(code: 0x53AB)
+        static let seekPosition = ChunkName(code: 0x53AC)
 
-        static let information: UInt32 = 0x1549_A966
-        static let title: UInt32 = 0x7BA9
-        static let date: UInt32 = 0x4461
+        static let information = ChunkName(code: 0x1549_A966)
+        static let title = ChunkName(code: 0x7BA9)
+        static let date = ChunkName(code: 0x4461)
 
-        static let tags: UInt32 = 0x1254_C367
+        static let tags = ChunkName(code: 0x1254_C367)
     }
 
     /// Reads the tags of a file. Each tag is `nil` if nothing describes the file.
     static func tags(in file: ByteSection) -> Result<VideoTags, ByteReaderError> {
-        file.elements { $0.identifier == Identifier.segment }
-            .map { elements in
-                elements.last { $0.identifier == Identifier.segment }
+        file.chunks(layout: .ebml, canEndEarly: true) { $0.name == Identifier.segment }
+            .flatMap { elements in
+                // Without a segment, the most important part of the file is missing
+                .fromOptional(elements.last { $0.name == Identifier.segment }, error: .damaged)
             }
-            .mapFound { segment in
-                descriptions(in: segment)
-                    .bind { elements in information(in: elements) }
-                    .bind { elements, _ in MatroskaTags.read(elements) }
-                    .map { _, information, tags in videoTags(information, tags) }
-            }
-            .map { $0 ?? VideoTags() }
+            .flatMap(descriptions)
+            .bind { elements in information(in: elements) }
+            .bind { elements, _ in MatroskaTags.read(elements) }
+            .map { _, information, tags in videoTags(information, tags) }
     }
 
     /// Combines the general information and the tags. The title in the information comes first.
@@ -59,14 +57,15 @@ enum Matroska {
     /// this looks for them in the seek list, which says where each element of the segment is.
     ///
     /// If the file ends early, this finds the elements that are complete.
-    private static func descriptions(in segment: EBMLElement) -> Result<
-        [EBMLElement], ByteReaderError
+    private static func descriptions(in segment: Chunk) -> Result<
+        [Chunk], ByteReaderError
     > {
         segment.content
-            .elements(canEndEarly: segment.isOpen) { $0.identifier == Identifier.cluster }
+            .chunks(layout: .ebml, canEndEarly: true) { $0.name == Identifier.cluster }
+            .flatMap { elements in complete(elements, in: segment) }
             .flatMap { first in
                 let wanted = [Identifier.information, Identifier.tags].filter { identifier in
-                    !first.contains { $0.identifier == identifier }
+                    !first.contains { $0.name == identifier }
                 }
                 return wanted.isEmpty
                     ? .success(first)
@@ -77,9 +76,21 @@ enum Matroska {
             }
     }
 
+    /// Returns the elements of a segment that are complete.
+    ///
+    /// An element is too long if the file ends early. In a segment that is complete, this is damage,
+    /// and only a cluster can be too long there.
+    private static func complete(
+        _ elements: [Chunk], in segment: Chunk
+    ) -> Result<[Chunk], ByteReaderError> {
+        let isDamaged =
+            !segment.isOpen && elements.contains { $0.isOpen && $0.name != Identifier.cluster }
+        return isDamaged ? .failure(.damaged) : .success(elements.filter { !$0.isOpen })
+    }
+
     /// An entry in a seek list, which says where one element is.
     fileprivate struct Place: Hashable {
-        let identifier: UInt32
+        let identifier: ChunkName
         /// The offset of the element, from the start of the segment.
         let position: Int
     }
@@ -96,9 +107,9 @@ enum Matroska {
     ///   - elements: The elements before the first cluster.
     ///   - segment: The segment.
     private static func places(
-        in elements: [EBMLElement], of segment: EBMLElement
+        in elements: [Chunk], of segment: Chunk
     ) -> Result<[Place], ByteReaderError> {
-        elements.filter { $0.identifier == Identifier.seekHead }
+        elements.filter { $0.name == Identifier.seekHead }
             .traverse(places)
             .map { $0.flatMap(\.self).unique }
             .bind { places in
@@ -110,15 +121,15 @@ enum Matroska {
     }
 
     /// Reads the places in one seek list.
-    private static func places(in list: EBMLElement) -> Result<[Place], ByteReaderError> {
+    private static func places(in list: Chunk) -> Result<[Place], ByteReaderError> {
         list.children()
-            .map { children in children.filter { $0.identifier == Identifier.seek } }
+            .map { children in children.filter { $0.name == Identifier.seek } }
             .flatMap { entries in entries.traverse(place) }
             .map { $0.compact() }
     }
 
     /// Reads one entry of a seek list, or `nil` if a part of the entry is missing.
-    private static func place(_ entry: EBMLElement) -> Result<Place?, ByteReaderError> {
+    private static func place(_ entry: Chunk) -> Result<Place?, ByteReaderError> {
         entry.children()
             .bind { parts in parts.number(Identifier.seekIdentifier) }
             .bind { parts, _ in parts.number(Identifier.seekPosition) }
@@ -127,23 +138,25 @@ enum Matroska {
                     return nil
                 }
                 return Place(
-                    identifier: UInt32(truncatingIfNeeded: identifier), position: position)
+                    identifier: ChunkName(code: UInt32(truncatingIfNeeded: identifier)),
+                    position: position)
             }
     }
 
     /// Reads the element at a place.
     ///
     /// The result is `nil` if the element is not there. This occurs if a program moved the element
-    /// and did not update the seek list, or if the file ends early.
+    /// and did not update the seek list, or if the file ends early. The bytes at the place can then
+    /// be anything, so damage there is not damage to the file.
     private static func element(
-        at place: Place, in segment: EBMLElement
-    ) -> Result<EBMLElement?, ByteReaderError> {
-        segment.content.identifier(at: place.position).flatMap { identifier in
-            identifier == place.identifier
-                ? segment.content.element(at: place.position, canEndEarly: segment.isOpen)
-                    .map { $0?.value }
-                : .success(nil)
-        }
+        at place: Place, in segment: Chunk
+    ) -> Result<Chunk?, ByteReaderError> {
+        segment.content
+            .chunks(layout: .ebml, from: place.position, canEndEarly: true) { _ in true }
+            .map { elements in elements.filter { $0.name == place.identifier } }
+            .flatMapError { error in error == .damaged ? .success([]) : .failure(error) }
+            .flatMap { elements in complete(elements, in: segment) }
+            .map(\.first)
     }
 
     // MARK: - Information
@@ -155,7 +168,7 @@ enum Matroska {
     }
 
     /// Reads the general information of a segment.
-    private static func information(in elements: [EBMLElement]) -> Result<
+    private static func information(in elements: [Chunk]) -> Result<
         Information, ByteReaderError
     > {
         elements.children(of: Identifier.information)

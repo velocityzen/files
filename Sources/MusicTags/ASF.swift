@@ -68,7 +68,7 @@ enum ASF {
         section.decode(at: offset, upTo: Object.headerLength) { header in
             // The length includes the start of the object
             header.integer(at: 16, count: 8, order: .littleEndian).map { length in
-                (identifier: [UInt8](header.extracting(first: 16)), length: length)
+                (identifier: [UInt8](copying: header.extracting(first: 16)), length: length)
             }
         }
         .flatMap { .fromOptional($0, error: .damaged) }
