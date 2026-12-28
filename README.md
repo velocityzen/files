@@ -1,6 +1,6 @@
 # Files
 
-Files is a command-line tool for macOS. Use it to:
+Files is a command-line tool for macOS and Linux. Use it to:
 
 - Compare two folders
 - Copy new and changed files to a backup
@@ -11,6 +11,10 @@ Files is a command-line tool for macOS. Use it to:
 ## Contents
 
 - [Install](#install)
+  - [macOS](#macos)
+  - [Linux](#linux)
+  - [Make sure where the archive comes from](#make-sure-where-the-archive-comes-from)
+  - [Build Files yourself](#build-files-yourself)
 - [Quick start](#quick-start)
 - [Compare two folders](#compare-two-folders)
 - [Copy new and changed files](#copy-new-and-changed-files)
@@ -44,9 +48,17 @@ Files is a command-line tool for macOS. Use it to:
 
 ## Install
 
-Files needs macOS 27 or later.
+Files needs macOS 27 or later, or Linux. The [latest release](https://github.com/velocityzen/Files/releases/latest) has an archive for each system:
 
-Download `files.tar.gz` and `files.tar.gz.sha256` from the [latest release](https://github.com/velocityzen/Files/releases/latest). Then run these commands in the folder of the download:
+| System | Archive |
+|--------|---------|
+| macOS on Apple silicon | `files.tar.gz` |
+| Linux on x86_64 | `files-linux-x86_64.tar.gz` |
+| Linux on arm64 | `files-linux-aarch64.tar.gz` |
+
+### macOS
+
+Download `files.tar.gz` and `files.tar.gz.sha256`. Then run these commands in the folder of the download:
 
 ```bash
 # Compare the archive with its checksum. The output must be "files.tar.gz: OK"
@@ -59,13 +71,32 @@ sudo mv files /usr/local/bin/
 
 Extract the archive with `tar`, as above. If you open it in Finder, macOS can block the program with the message that Apple cannot check it. In that case, delete the program and extract the archive with `tar`.
 
-If you have the [GitHub CLI](https://cli.github.com), you can also make sure that the release workflow of this repository built the archive:
+### Linux
+
+The program contains all libraries that it needs, so it runs on each distribution. The command `cut` works only on macOS.
+
+Download the archive for your processor and its `.sha256` file. Then run these commands in the folder of the download. On arm64, write `aarch64` in place of `x86_64`:
+
+```bash
+# Compare the archive with its checksum. The output must be "files-linux-x86_64.tar.gz: OK"
+sha256sum -c files-linux-x86_64.tar.gz.sha256
+
+tar -xzf files-linux-x86_64.tar.gz
+sudo mkdir -p /usr/local/bin
+sudo mv files /usr/local/bin/
+```
+
+### Make sure where the archive comes from
+
+If you have the [GitHub CLI](https://cli.github.com), you can also make sure that the release workflow of this repository built the archive. Use the name of your archive:
 
 ```bash
 gh attestation verify files.tar.gz --repo velocityzen/Files
 ```
 
-To build Files yourself, you need Swift 6.4 or later (Xcode 27.1 or later):
+### Build Files yourself
+
+You need Swift 6.4 or later. On macOS, this is Xcode 27.1 or later:
 
 ```bash
 git clone https://github.com/velocityzen/Files.git
@@ -473,7 +504,7 @@ Less usual extensions of these formats also work, such as `apng` and `wave`.
 
 ## Split an album into tracks
 
-Some albums are one large audio file with a cue sheet, a text file that lists the tracks. Preview the tracks first:
+Some albums are one large audio file with a cue sheet, a text file that lists the tracks. Files can split them only on macOS. Preview the tracks first:
 
 ```bash
 files cut Album.cue --dry-run --verbose

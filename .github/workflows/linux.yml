@@ -1,0 +1,88 @@
+name: Linux
+
+# Builds static programs for Linux. They contain all libraries that they need, so
+# they run on each distribution. release.yml starts this workflow. You can also
+# start it by hand, to make sure that the programs build before you make a release.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Each program is built on its own architecture, so the job can also start it
+  build:
+    name: Build for ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    # The SDK works only with exactly this version of Swift, so change both together
+    container:
+      image: swift:6.4.2
+    # The default shell in a container is sh, which does not stop at an error in a pipe
+    defaults:
+      run:
+        shell: bash
+    env:
+      ARCH: ${{ matrix.arch }}
+      SDK_URL: https://download.swift.org/swift-6.4.2-release/static-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_static-linux-0.1.0.artifactbundle.tar.gz
+      SDK_SHA256: 3786b179936d9cc9e266dd506bd1654176358d7b25288e243359f4d17cc4dc5a
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Static Linux SDK
+        uses: velocityzen/actions/swift-sdk@2c9692c9cc281d73291483a8af2f604a2e28e5f3 # v1.5.0
+        with:
+          url: ${{ env.SDK_URL }}
+          sha256: ${{ env.SDK_SHA256 }}
+
+      # The linker removes the symbols (-s)
+      - name: Build
+        run: |
+          options=(-c release --swift-sdk "$ARCH-swift-linux-musl" --product files -Xlinker -s)
+          swift build "${options[@]}"
+          mkdir bin
+          cp "$(swift build "${options[@]}" --show-bin-path)/files" bin/files
+
+      # The tests of the package run with a different C library, so this uses the
+      # program itself: it copies real files, compares them and reads their tags
+      - name: Try the program
+        run: |
+          if readelf -l bin/files | grep "program interpreter"; then
+            echo "::error::The program for $ARCH is not static"
+            exit 1
+          fi
+          version=$(sed -n 's/^ *version: "\([^"]*\)",$/\1/p' Sources/files/files.swift)
+          test "$(bin/files --version)" = "$version"
+
+          samples=Tests/MediaSamples/tagged
+          copy=$(mktemp -d)
+          bin/files sync "$samples" "$copy"
+          diff -r "$samples" "$copy"
+          bin/files compare "$samples" "$copy"
+          bin/files tags "$samples/music/FLAC.flac" | grep "artist: The Artist"
+
+      - name: Pack the program
+        run: |
+          mkdir dist
+          tar --owner=0 --group=0 --numeric-owner -czf "dist/files-linux-$ARCH.tar.gz" -C bin files
+
+      - name: Keep the archive for the release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/files-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 1

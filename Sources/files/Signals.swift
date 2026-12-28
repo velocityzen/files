@@ -56,6 +56,9 @@ enum Signals {
         sigaction(number, nil, &action)
         #if canImport(Darwin)
         let handler = action.__sigaction_u.__sa_handler
+        #elseif canImport(Musl)
+        // The C library of the static programs for Linux
+        let handler = action.__sa_handler.sa_handler
         #else
         let handler = action.__sigaction_handler.sa_handler
         #endif

@@ -8,6 +8,7 @@ This release corrects bugs that can delete or lose files. If you use version 1.6
 
 ## New
 
+- Files now has programs for Linux, on x86_64 and arm64. The command `cut` works only on macOS.
 - `files cut` splits an album with a cue sheet into tracks, without a loss of quality.
 - `files tags` shows the tags of images, music and videos.
 - `files check` finds mistakes in a `.files`.

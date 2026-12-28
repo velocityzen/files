@@ -4,6 +4,9 @@ name: Release
 # in this repository makes such a tag. The release stops before the build if the
 # tag is not the version in the code, or if a test fails.
 #
+# A release has three programs: files.tar.gz for macOS on Apple silicon, and
+# files-linux-x86_64.tar.gz and files-linux-aarch64.tar.gz for Linux.
+#
 # macOS blocks a program from a browser that Apple did not notarize. The job `sign`
 # signs and notarizes the program if the repository has these five secrets:
 #
@@ -118,6 +121,14 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Static programs for x86_64 and arm64
+  linux:
+    name: Linux
+    needs: tests
+    permissions:
+      contents: read
+    uses: $/.github/workflows/linux.yml
+
   # Only this job gets the secrets, and it runs no code of the repository
   sign:
     name: Sign and notarize
@@ -170,9 +181,9 @@ jobs:
   # Only this job can write to the repository, and it runs no code of the repository
   publish:
     name: Publish
-    needs: [build, sign]
+    needs: [build, linux, sign]
     # Without the secrets, there is no signed program, and the release goes on
-    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.linux.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -208,14 +219,24 @@ jobs:
           chmod +x bin/files
           tar --owner=0 --group=0 --numeric-owner -czf files.tar.gz -C bin files
 
-      # Puts files.tar.gz.sha256 beside the archive and attests the archive's build
-      # provenance. A release made by hand first, with its own notes, gets the files
+      - name: Fetch the Linux archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: linux-*
+          path: linux
+          merge-multiple: true
+
+      # Puts a .sha256 file beside each archive and attests the build provenance of
+      # the archives. A release made by hand first, with its own notes, gets the files
       # added to it.
       - name: Release
         uses: velocityzen/actions/github-release@2c9692c9cc281d73291483a8af2f604a2e28e5f3 # v1.5.0
         with:
           tag: ${{ github.ref_name }}
-          files: files.tar.gz
+          files: |
+            files.tar.gz
+            linux/files-linux-x86_64.tar.gz
+            linux/files-linux-aarch64.tar.gz
           notes-file: ${{ steps.notes.outputs.found == 'true' && 'release.md' || '' }}
           remove-notes: "true"
           existing: upload
