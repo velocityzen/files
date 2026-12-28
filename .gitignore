@@ -12,3 +12,4 @@ DerivedData/
 
 # Hegel property-test failures, replayed first on the next run
 .hegel/
+*.secrets
