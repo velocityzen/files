@@ -16,7 +16,7 @@ extension VideoTags {
     static func read(
         _ file: [UInt8], limit: Int = ByteReader.defaultLimit
     ) -> Result<VideoTags, MediaTagsError> {
-        readTags(from: ByteReader(file, limit: limit), in: formats)
+        readTags(in: Data(file), formats: formats, limit: limit)
     }
 }
 

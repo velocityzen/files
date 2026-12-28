@@ -19,6 +19,9 @@ struct EXIFBlock: Sendable {
     var image: [Text]
     var details: [Text]?
     var areDetailsFirst: Bool
+    /// Bytes between the header and the first directory, which then comes before everything else.
+    /// Without them the values come first.
+    var afterHeader: [UInt8]?
     /// Entries with other tags, whose offsets point anywhere
     var others: [[UInt8]]
 
@@ -27,6 +30,10 @@ struct EXIFBlock: Sendable {
     }
 
     var bytes: [UInt8] {
+        let imageSize = 2 + 12 * (others.count + image.count + (details == nil ? 0 : 1)) + 4
+        let detailsSize = details.map { 2 + 12 * $0.count + 4 } ?? 0
+        let directoriesStart = 8 + (afterHeader?.count ?? 0)
+        let heapStart = afterHeader == nil ? 8 : directoriesStart + imageSize + detailsSize
         var heap: [UInt8] = []
         let entry = { (text: Text) -> [UInt8] in
             let head = number(text.tag, 2) + number(2, 2) + number(text.bytes.count, 4)
@@ -35,14 +42,13 @@ struct EXIFBlock: Sendable {
             }
             heap += [UInt8](repeating: 0xEE, count: text.gap)
             defer { heap += text.bytes }
-            return head + number(8 + heap.count, 4)
+            return head + number(heapStart + heap.count, 4)
         }
         var imageEntries = others.map { number(0xC000, 2) + $0 } + image.map(entry)
         let detailEntries = details.map { $0.map(entry) }
 
-        let imageSize = 2 + 12 * (imageEntries.count + (details == nil ? 0 : 1)) + 4
-        let detailsSize = detailEntries.map { 2 + 12 * $0.count + 4 } ?? 0
-        let start = 8 + heap.count
+        let start = afterHeader == nil ? 8 + heap.count : directoriesStart
+        let areDetailsFirst = areDetailsFirst && afterHeader == nil
         let imageStart = areDetailsFirst ? start + detailsSize : start
         let detailsStart = areDetailsFirst ? start : start + imageSize
         if details != nil {
@@ -55,8 +61,10 @@ struct EXIFBlock: Sendable {
         }
         let imageBytes = directory(imageEntries)
         let detailBytes = detailEntries.map(directory) ?? []
-        return (isBigEndian ? [0x4D, 0x4D, 0, 42] : [0x49, 0x49, 42, 0]) + number(imageStart, 4)
-            + heap + (areDetailsFirst ? detailBytes + imageBytes : imageBytes + detailBytes)
+        let header =
+            (isBigEndian ? [0x4D, 0x4D, 0, 42] : [0x49, 0x49, 42, 0]) + number(imageStart, 4)
+        let directories = areDetailsFirst ? detailBytes + imageBytes : imageBytes + detailBytes
+        return afterHeader.map { header + $0 + directories + heap } ?? header + heap + directories
     }
 }
 
@@ -64,6 +72,19 @@ struct EXIFBlock: Sendable {
 enum ImageBuilder {
     /// A TIFF file with an empty directory
     private static let noBlock: [UInt8] = [0x49, 0x49, 42, 0, 8, 0, 0, 0, 0, 0]
+
+    /// What cameras write between the header and the first directory of a file of their own
+    private static func afterHeader(_ format: Format) -> [UInt8]? {
+        switch format {
+            case .orf: []
+            case .rw2:
+                [
+                    0x88, 0xE7, 0x74, 0xD8, 0xF8, 0x25, 0x1D, 0x4D, 0x94, 0x7A, 0x6E, 0x77, 0x82,
+                    0x2B, 0x5D, 0x6A,
+                ]
+            default: nil
+        }
+    }
 
     /// The first four bytes of a file that is a TIFF structure
     private static func signature(_ format: Format, _ exif: EXIFBlock?) -> [UInt8] {
@@ -130,8 +151,15 @@ enum ImageBuilder {
         let isLabeled = try tc.draw(.bool(), named: "is labeled")
         let labeled = block.map { isLabeled ? label + $0 : $0 }
         switch format {
-            case .tiff, .orf, .rw2:
+            case .tiff:
                 return signature(format, exif) + (block ?? noBlock).dropFirst(4)
+            case .orf, .rw2:
+                var exif =
+                    exif
+                    ?? EXIFBlock(
+                        isBigEndian: false, image: [], areDetailsFirst: false, others: [])
+                exif.afterHeader = afterHeader(format)
+                return signature(format, exif) + exif.bytes.dropFirst(4)
             case .jpeg:
                 return try jpeg(block, before: before, tc)
             case .raf:
@@ -145,7 +173,8 @@ enum ImageBuilder {
                     big(content.count, 4) + Array(name.utf8) + content + [9, 9, 9, 9]
                 }
                 return [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
-                    + before.flatMap { chunk("IDAT", $0) }
+                    + chunk("IHDR", big(1, 4) + big(1, 4) + [8, 2, 0, 0, 0])
+                    + (before + [[]]).flatMap { chunk("IDAT", $0) }
                     + (labeled.map { chunk("eXIf", $0) } ?? []) + chunk("IEND", [])
             case .webP:
                 let chunk = { (name: String, content: [UInt8]) in

@@ -77,9 +77,9 @@ public struct MusicTags: Sendable, Equatable {
         self.composer = composer
     }
 
-    /// The formats that the library reads. The first one that recognizes a file reads it.
+    /// The formats that the library reads.
     static let formats: [TagFormat<MusicTags>] = [
-        .flac, .m4a, .ogg, .wav, .aiff, .ape, .wma, .mp3,
+        .flac, .m4a, .vorbis, .opus, .oggFLAC, .wav, .aiff, .ape, .wma, .mp3,
     ]
 
     /// The usual extensions of the supported files, in lowercase and without the dot.

@@ -24,6 +24,8 @@ func readFile(
         }
     } setup: {
         try MediaFixture.write(contents(), to: path)
+        // An error is fast, so the numbers of a file that nobody can read look very good
+        _ = try ImageTags.read(from: path).get()
     } teardown: {
         MediaFixture.remove(path)
     }
@@ -63,6 +65,7 @@ let benchmarks: @Sendable () -> Void = {
         }
     } setup: {
         try MediaFixture.write(MediaFixture.largePhoto(), to: large)
+        _ = try ImageTags.read(from: large).get()
     } teardown: {
         MediaFixture.remove(large)
     }

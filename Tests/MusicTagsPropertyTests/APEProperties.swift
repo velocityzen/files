@@ -87,7 +87,10 @@ struct APEProperties {
                 try tc.event("as long as ID3v1")
             }
             let marker = try tc.draw(.element(of: ["MAC ", "wvpk"]), named: "marker")
-            let sound = Array(marker.utf8) + (try tc.draw(.bytes(count: 0...200), named: "sound"))
+            // The version 3.99 comes after the marker of Monkey's Audio
+            let sound =
+                Array(marker.utf8) + little(3_990, 2)
+                + (try tc.draw(.bytes(count: 0...200), named: "sound"))
             let hasOlder = try tc.draw(.bool(), named: "has ID3v1")
             let older = ID3v1Tag(
                 title: [97], artist: [], album: [], year: "1999", track: 0, genre: 17

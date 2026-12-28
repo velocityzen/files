@@ -92,7 +92,7 @@ struct ID3v1Tag: Sendable {
     }
 }
 
-/// The start of MP3 sound
-let sound: [UInt8] = [0xFF, 0xFB, 0x90, 0x64, 0, 1, 2, 3]
+/// One frame of MP3 sound, with 128 kbit/s at 44.1 kHz
+let sound: [UInt8] = [0xFF, 0xFB, 0x90, 0x64] + [UInt8](repeating: 0, count: 413)
 
 #endif

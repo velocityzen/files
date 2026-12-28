@@ -9,54 +9,37 @@ import FP
 /// contains the tags.
 enum Ogg {
     /// The first four bytes of each page.
-    static let marker = Array("OggS".utf8)
+    private static let marker = Array("OggS".utf8)
     /// The length of the header of a page before the list of its segments, in bytes.
     private static let headerLength = 27
     /// The maximum number of segments in one page.
     private static let maximumSegments = 255
 
     /// The encoding of the audio.
-    private enum Codec {
+    enum Codec {
         case vorbis, opus, flac
-
-        private static let vorbisMarker = [1] + Array("vorbis".utf8)
-        private static let opusMarker = Array("OpusHead".utf8)
-        private static let flacMarker = [0x7F] + Array("FLAC".utf8)
-
-        /// Finds out which encoding the first bytes of the first packet name. The result is `nil`
-        /// for an encoding that is not known.
-        init?(_ start: RawSpan) {
-            if start.starts(with: Self.vorbisMarker) {
-                self = .vorbis
-            } else if start.starts(with: Self.opusMarker) {
-                self = .opus
-            } else if start.starts(with: Self.flacMarker) {
-                self = .flac
-            } else {
-                return nil
-            }
-        }
     }
 
     /// Reads the tags of a file.
-    static func tags(in file: ByteSection) -> Result<MusicTags, MediaTagsError> {
+    ///
+    /// - Parameters:
+    ///   - file: The file.
+    ///   - codec: The encoding of the audio, which the type of the file gives.
+    static func tags(
+        in file: ByteSection, _ codec: Codec
+    ) -> Result<MusicTags, ByteReaderError> {
         firstPages(in: file)
             .flatMap(packets)
             .flatMap { packets in
-                .fromOptional(packets.count >= 2 ? (packets[0], packets[1]) : nil, error: .damaged)
+                .fromOptional(packets.count >= 2 ? packets[1] : nil, error: .damaged)
             }
-            .bind { sound, _ in sound.decode(at: 0, upTo: 8) { Codec($0) } }
-            .flatMap { _, comments, codec in
-                Result.success(codec).mapFound { codec in tags(in: comments, codec) }
-            }
-            .mapError(MediaTagsError.init)
-            .flatMap { tags in .fromOptional(tags, error: .unsupportedFormat) }
+            .flatMap { comments in tags(inComments: comments, codec) }
     }
 
     /// Reads the tags in the second packet.
-    private static func tags(in comments: ByteSection, _ codec: Codec) -> Result<
-        MusicTags, ByteReaderError
-    > {
+    private static func tags(
+        inComments comments: ByteSection, _ codec: Codec
+    ) -> Result<MusicTags, ByteReaderError> {
         switch codec {
             // The packet starts with a 3 and "vorbis"
             case .vorbis: comments.section(from: 7).flatMap(VorbisComments.tags(in:))

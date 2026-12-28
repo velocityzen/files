@@ -28,6 +28,8 @@ func readFile(
         }
     } setup: {
         try MediaFixture.write(contents(), to: path)
+        // An error is fast, so the numbers of a file that nobody can read look very good
+        _ = try MusicTags.read(from: path).get()
     } teardown: {
         MediaFixture.remove(path)
     }

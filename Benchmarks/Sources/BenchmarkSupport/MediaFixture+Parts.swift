@@ -133,7 +133,8 @@ extension MediaFixture {
         let segment =
             element([0x12, 0x54, 0xC3, 0x67], tags)
             + element([0x1F, 0x43, 0xB6, 0x75], Data(count: 1_000))
-        return element([0x1A, 0x45, 0xDF, 0xA3], Data())
+        let documentType = element([0x42, 0x82], Data("matroska".utf8))
+        return element([0x1A, 0x45, 0xDF, 0xA3], documentType)
             + element([0x18, 0x53, 0x80, 0x67], segment)
     }
 

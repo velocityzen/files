@@ -14,7 +14,7 @@ import Testing
 @Suite("Image tags properties", .hegel)
 struct ImageTagsProperties {
     static func read(_ bytes: [UInt8]) -> Result<ImageTags, MediaTagsError> {
-        readTags(from: ByteReader(bytes), in: ImageTags.formats)
+        readTags(in: Data(bytes), formats: ImageTags.formats)
     }
 
     /// Words with spaces around them, short enough to fit in an entry or too long for one
@@ -158,7 +158,7 @@ struct ImageTagsProperties {
             bytes.append(repeating: 0, count: bytes.freeCapacity)
             return .success(())
         }
-        #expect(readTags(from: reader, in: ImageTags.formats) == .failure(.damaged))
+        #expect(readTags(from: reader, type: .heic, in: ImageTags.formats) == .failure(.damaged))
     }
 }
 

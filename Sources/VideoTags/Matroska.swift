@@ -7,9 +7,6 @@ import FP
 /// One element, the segment, contains all other elements: general information, tags, and clusters
 /// with the audio and video. This parser never reads the clusters.
 enum Matroska {
-    /// The first four bytes of each MKV or WebM file.
-    static let marker: [UInt8] = [0x1A, 0x45, 0xDF, 0xA3]
-
     /// The numbers that the format gives to its elements.
     enum Identifier {
         static let segment = ChunkName(code: 0x1853_8067)

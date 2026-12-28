@@ -1,5 +1,6 @@
 import Bytes
 import BytesReader
+import FileType
 import Foundation
 import MediaSamples
 import Testing
@@ -19,11 +20,6 @@ struct ImageSampleTests {
         "The tags are the ones that ExifTool reads",
         arguments: try MediaSamples.expected(.image) + MediaSamples.expected(.raw))
     func matchExifTool(sample: MediaSamples.Expected) throws {
-        // This newer form of AVIF has no boxes to look in
-        guard sample.file != "exiftool/image/Mini.avif" else {
-            #expect(ImageTags.read(from: sample.path) == .failure(.unsupportedFormat))
-            return
-        }
         let tags = try ImageTags.read(from: sample.path).get()
         #expect(tags.cameraMake == sample.values["Make"])
         #expect(tags.cameraModel == sample.values["Model"])
@@ -72,6 +68,8 @@ struct ImageSampleTests {
         let start = try Data(contentsOf: URL(filePath: MediaSamples.path(name, kind)))
         let photo = start + Data(count: 20_000_000)
         let reader = ByteReader(photo, limit: 20_000)
-        #expect(try readTags(from: reader, in: ImageTags.formats).get().captureDate != nil)
+        let type = FileType.detect(in: photo)?.type
+        let tags = readTags(from: reader, type: type, in: ImageTags.formats)
+        #expect(try tags.get().captureDate != nil)
     }
 }

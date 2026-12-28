@@ -8,10 +8,6 @@ import FP
 /// object contains the title and the artist, and another contains all other values with their
 /// names.
 enum ASF {
-    /// The identifier of the header, which is at the start of each file.
-    static let marker: [UInt8] = [
-        0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0xA6, 0xD9, 0, 0xAA, 0, 0x62, 0xCE, 0x6C,
-    ]
     /// The identifier of the object with the title and the artist.
     private static let description: [UInt8] = [
         0x33, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0xA6, 0xD9, 0, 0xAA, 0, 0x62, 0xCE, 0x6C,

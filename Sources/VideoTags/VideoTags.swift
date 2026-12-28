@@ -59,7 +59,7 @@ public struct VideoTags: Sendable, Equatable {
         self.cameraModel = cameraModel
     }
 
-    /// The formats that the library reads. The first one that recognizes a file reads it.
+    /// The formats that the library reads.
     static let formats: [TagFormat<VideoTags>] = [.mp4, .matroska, .avi]
 
     /// The usual extensions of the supported files, in lowercase and without the dot.

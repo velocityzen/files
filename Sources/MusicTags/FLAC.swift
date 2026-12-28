@@ -6,8 +6,8 @@ import FP
 ///
 /// A FLAC file has a list of metadata blocks before the audio. One of the blocks contains the tags.
 enum FLAC {
-    /// The first four bytes of each FLAC file.
-    static let marker = Array("fLaC".utf8)
+    /// The length of the marker at the start of a FLAC file, in bytes.
+    private static let markerLength = 4
     /// The type of the block that contains the tags.
     private static let comments = ChunkName(code: 4)
 
@@ -17,7 +17,7 @@ enum FLAC {
     ///
     /// - Parameter file: The file, from its marker.
     static func tags(in file: ByteSection) -> Result<MusicTags, ByteReaderError> {
-        tags(inBlocks: file, from: marker.count)
+        tags(inBlocks: file, from: markerLength)
     }
 
     /// Reads the tags in metadata blocks.

@@ -30,7 +30,7 @@ package enum Fuzzing {
 
         let readsPerByte = 4
         let limit = ByteReader.minimumCost * (file.count + 1_000) * readsPerByte
-        switch readTags(from: ByteReader(file, limit: limit), in: formats) {
+        switch readTags(in: file, formats: formats, limit: limit) {
             case .success(let tags): try tc.event(tags == empty ? "no tags" : "tags")
             case .failure(.damaged): try tc.event("damaged")
             case .failure(.unsupportedFormat): try tc.event("wrong kind")

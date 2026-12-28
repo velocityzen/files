@@ -35,7 +35,7 @@ struct OggFile: Sendable {
 
     var codec: Codec
     var comments: [UInt8]
-    /// How many segments each page takes, over and over
+    /// How many segments each page takes after the first page, over and over
     var segmentsPerPage: [Int]
     /// Whether a page of another stream follows each page
     var hasOtherStream = false
@@ -68,13 +68,15 @@ struct OggFile: Sendable {
     }
 
     var bytes: [UInt8] {
+        // The first packet has a page of its own
+        var file = Self.page(1, packets.prefix(1))
+        if hasOtherStream { file += Self.page(2, [[1, 2, 3]]) }
         // Each packet in segments of 255 bytes, and a shorter one that ends it
-        var segments = packets.flatMap { packet in
+        var segments = packets.dropFirst().flatMap { packet in
             stride(from: 0, through: packet.count, by: 255).map {
                 Array(packet[$0..<min($0 + 255, packet.count)])
             }
         }[...]
-        var file: [UInt8] = []
         var index = 0
         while !segments.isEmpty {
             let count = segmentsPerPage[index % segmentsPerPage.count]

@@ -44,6 +44,8 @@ let benchmarks: @Sendable () -> Void = {
         }
     } setup: {
         try MediaFixture.write(MediaFixture.largeVideo(), to: large)
+        // An error is fast, so the numbers of a file that nobody can read look very good
+        _ = try VideoTags.read(from: large).get()
     } teardown: {
         MediaFixture.remove(large)
     }
@@ -56,6 +58,7 @@ let benchmarks: @Sendable () -> Void = {
         }
     } setup: {
         try MediaFixture.write(MediaFixture.mp4(indexedTracks: 2), to: indexed)
+        _ = try VideoTags.read(from: indexed).get()
     } teardown: {
         MediaFixture.remove(indexed)
     }
@@ -70,6 +73,7 @@ let benchmarks: @Sendable () -> Void = {
             }
         } setup: {
             try MediaFixture.write(MediaFixture.mkv(taggedTracks: count), to: path)
+            _ = try VideoTags.read(from: path).get()
         } teardown: {
             MediaFixture.remove(path)
         }

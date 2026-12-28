@@ -1,10 +1,17 @@
 import Bytes
 import FP
+import FileType
 
 /// Reads the values that describe an MP4 or QuickTime file.
 ///
 /// These files keep all descriptions in one box with the name `moov`, for audio and for video.
 package enum Movie {
+    /// The types of the files that have this structure, except images. Music and films can have
+    /// any of them, because many programs do not write the exact type.
+    package static let types: Set<FileTypeExtension> = [
+        .mp4, .mov, .m4v, .m4a, .m4b, .m4p, .f4v, .f4a, .f4b, .f4p, .threegp, .threeg2,
+    ]
+
     /// Finds the `moov` box of a file.
     ///
     /// The box can come after gigabytes of audio and video. Those are skipped, not read.

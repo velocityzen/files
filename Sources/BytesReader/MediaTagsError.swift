@@ -1,4 +1,5 @@
 import Bytes
+import FileType
 import Foundation
 
 /// The reason why the tags of a file cannot be read.
@@ -29,6 +30,12 @@ public enum MediaTagsError: Error, Sendable, Equatable, LocalizedError {
                 case .damaged: .damaged
                 case .readLimitExceeded: .readLimitExceeded
             }
+    }
+
+    /// Creates the error of a tag library from the error of a search for the type of a file.
+    @usableFromInline
+    package init(_ error: FileTypeReadError) {
+        self = .unreadable(error.reason)
     }
 
     /// A description that can follow the path of the file.

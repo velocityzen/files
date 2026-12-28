@@ -16,7 +16,7 @@ extension MusicTags {
     static func read(
         _ file: [UInt8], limit: Int = ByteReader.defaultLimit
     ) -> Result<MusicTags, MediaTagsError> {
-        readTags(from: ByteReader(file, limit: limit), in: formats)
+        readTags(in: Data(file), formats: formats, limit: limit)
     }
 }
 
@@ -58,7 +58,7 @@ struct MusicTagsProperties {
                                     MovieFile.item("©nam", [97]),
                                 ]))
                         case "APE":
-                            Array("MAC ".utf8)
+                            Array("MAC ".utf8) + little(3_990, 2)
                                 + APETag(items: [
                                     .init(name: "Cover Art (Front)", flags: 0b010, value: cover),
                                     .init(name: "Title", value: [97]),

@@ -17,17 +17,19 @@ private let unknownLength = 0x7FFF_F000
 /// - Returns: `false` if the file ends before the end of its audio. The result is `true` if the
 ///   header does not give a length.
 func hasAllWAVAudio(_ path: String) -> Result<Bool, FileSystemError> {
+    fileType(at: path).flatMap { type in type == .wav ? hasAllAudio(inWAV: path) : .success(true) }
+}
+
+/// Finds out whether a file that is certainly a WAV file has all its audio.
+private func hasAllAudio(inWAV path: String) -> Result<Bool, FileSystemError> {
     let withFile = ByteReader.file(at: path)
     return withFile { reader in
-        let file = ByteSection(reader)
-        return file.decode(upTo: 12) { $0.name(at: 0) == "RIFF" && $0.name(at: 8) == "WAVE" }
-            .flatMap { isWAV in isWAV ? audio(in: file) : .success(nil) }
-            .map { audio in
-                guard let audio, let length = audio.statedSize, length < unknownLength else {
-                    return true
-                }
-                return length <= audio.content.size
+        audio(in: ByteSection(reader)).map { audio in
+            guard let audio, let length = audio.statedSize, length < unknownLength else {
+                return true
             }
+            return length <= audio.content.size
+        }
     }
     .mapError { FileSystemError($0, path: path) }
 }

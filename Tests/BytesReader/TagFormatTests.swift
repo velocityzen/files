@@ -3,22 +3,22 @@ import MediaSamples
 import Testing
 
 import Bytes
+import FileType
 @testable import BytesReader
 
 @Suite("Tag formats")
 struct TagFormatTests {
     /// Formats whose tags are their own name and the size of the file
     private static let formats = [
-        format("JPEG", ["jpg", "jpeg"], [0xFF, 0xD8], at: 0),
-        format("HEIC", ["heic"], Array("ftyp".utf8), at: 4),
+        format("JPEG", [.jpg], ["jpg", "jpeg"]),
+        format("HEIC", [.heic], ["heic"]),
     ]
 
     private static func format(
-        _ name: String, _ extensions: Set<String>, _ signature: [UInt8], at offset: Int
+        _ name: String, _ types: Set<FileTypeExtension>, _ extensions: Set<String>
     ) -> TagFormat<String> {
         TagFormat(
-            fileExtensions: extensions,
-            recognizes: { $0.extracting(droppingFirst: offset).starts(with: signature) },
+            types: types, fileExtensions: extensions,
             read: { file -> Result<String, ByteReaderError> in .success("\(name) \(file.size)") })
     }
 
@@ -27,7 +27,7 @@ struct TagFormatTests {
         #expect(fileExtensions(of: Self.formats) == ["jpg", "jpeg", "heic"])
     }
 
-    @Test("The first bytes choose the format, whatever the name says")
+    @Test("The content chooses the format, whatever the name says")
     func choosing() throws {
         let canon = MediaSamples.path("Canon.jpg", .image)
         #expect(readTags(at: canon, in: Self.formats) == .success("JPEG 2697"))
@@ -41,7 +41,7 @@ struct TagFormatTests {
         }
     }
 
-    @Test("Content in no format fails, also where the file is shorter than a signature")
+    @Test("Content without a known type fails, also where the file is very short")
     func unrecognized() throws {
         try withTemporaryDirectory { directory in
             for content in ["", "\u{1}", "plain text"] {
@@ -54,25 +54,63 @@ struct TagFormatTests {
         }
     }
 
-    @Test("A format can fail because it does not support what it found in the file")
+    @Test("A known type that is in none of the formats fails")
     func unsupported() {
-        let format = TagFormat<String>(
-            fileExtensions: ["jpg"], recognizes: { _ in true },
-            read: { _ -> Result<String, MediaTagsError> in .failure(.unsupportedFormat) })
         let canon = MediaSamples.path("Canon.jpg", .image)
-        #expect(readTags(at: canon, in: [format]) == .failure(.unsupportedFormat))
+        let formats = [Self.formats[1]]
+        #expect(readTags(at: canon, in: formats) == .failure(.unsupportedFormat))
     }
 
-    @Test("The limit covers the signature and the format's own reads together")
+    @Test("A file in memory gives the same result as a file on the disk")
+    func inMemory() throws {
+        let file = try Data(contentsOf: URL(filePath: MediaSamples.path("Canon.jpg", .image)))
+        #expect(readTags(in: file, formats: Self.formats) == .success("JPEG 2697"))
+        #expect(readTags(in: Data(), formats: Self.formats) == .failure(.unsupportedFormat))
+    }
+
+    @Test("A path that cannot be read gives the reason")
+    func unreadable() throws {
+        try withTemporaryDirectory { directory in
+            let path = directory.path(percentEncoded: false)
+            #expect(
+                readTags(at: path + "none.jpg", in: Self.formats)
+                    == .failure(.unreadable("no such file or directory")))
+            #expect(
+                readTags(at: path + "a.jpg\0b", in: Self.formats)
+                    == .failure(.unreadable("its path contains a NUL character")))
+
+            // The user root can read a file without permissions
+            let locked = path + "locked.jpg"
+            try Data("a".utf8).write(to: URL(filePath: locked))
+            chmod(locked, 0)
+            if geteuid() != 0 {
+                #expect(
+                    readTags(at: locked, in: Self.formats)
+                        == .failure(.unreadable("permission denied")))
+            }
+
+            // Opening a pipe must not wait for a program that writes to it
+            let pipe = path + "pipe.jpg"
+            #expect(mkfifo(pipe, 0o600) == 0)
+            #expect(throws: MediaTagsError.self) {
+                try readTags(at: pipe, in: Self.formats).get()
+            }
+            #expect(throws: MediaTagsError.self) {
+                try readTags(at: path, in: Self.formats).get()
+            }
+        }
+    }
+
+    @Test("The limit covers only the format's own reads")
     func limit() {
         let path = MediaSamples.path("Canon.jpg", .image)
-        let twoReads = [
+        let oneRead = [
             TagFormat<Int>(
-                fileExtensions: ["jpg"], recognizes: { _ in true },
+                types: [.jpg], fileExtensions: ["jpg"],
                 read: { $0.read(at: 0, count: 600).map(\.count) })
         ]
-        let cost = ByteReader.minimumCost + 600
-        #expect(readTags(at: path, in: twoReads, limit: cost) == .success(600))
-        #expect(readTags(at: path, in: twoReads, limit: cost - 1) == .failure(.readLimitExceeded))
+        let cost = 600
+        #expect(readTags(at: path, in: oneRead, limit: cost) == .success(600))
+        #expect(readTags(at: path, in: oneRead, limit: cost - 1) == .failure(.readLimitExceeded))
     }
 }

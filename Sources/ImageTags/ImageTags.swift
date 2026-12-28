@@ -47,7 +47,7 @@ public struct ImageTags: Sendable, Equatable {
         self.lens = lens
     }
 
-    /// The formats that the library reads. The first one that recognizes a file reads it.
+    /// The formats that the library reads.
     static let formats: [TagFormat<ImageTags>] = [
         .jpeg, .heif, .png, .webP, .tiff, .cr3, .raf,
     ]
