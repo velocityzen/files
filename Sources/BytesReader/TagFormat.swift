@@ -70,22 +70,19 @@ package func fileExtensions<Tags>(
 /// - Parameters:
 ///   - path: The path of the file.
 ///   - formats: The formats that the library can read.
-///   - limit: The total cost of the reads of the tags, in bytes. See `ByteReader`. The reads that
-///     find the type of the file do not count.
+///   - limit: The total cost of the reads, in bytes. See `ByteReader`. The few reads that find the
+///     type of the file also count.
 /// - Returns: The tags, or ``MediaTagsError/unsupportedFormat`` if the file has none of the formats.
 @inlinable
 package func readTags<Tags>(
     at path: String, in formats: [TagFormat<Tags>], limit: Int = ByteReader.defaultLimit
 ) -> Result<Tags, MediaTagsError> {
-    let withFile = openFile(at: path)
-    return withFile { file in
-        FileType.read(from: file)
+    let withFile = ByteReader.file(at: path, limit: limit).mapError(MediaTagsError.init)
+    return withFile { reader in
+        FileType.read(from: reader)
             .mapError(MediaTagsError.init)
-            .flatMap { type in
-                ByteReader.file(descriptor: file.fileDescriptor, limit: limit)
-                    .mapError(MediaTagsError.init)
-                    .flatMap { reader in readTags(from: reader, type: type?.type, in: formats) }
-            }
+            // The reader still has the start of the file in memory
+            .flatMap { type in readTags(from: reader, type: type?.type, in: formats) }
     }
 }
 

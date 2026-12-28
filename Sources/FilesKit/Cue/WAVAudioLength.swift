@@ -1,6 +1,6 @@
 import Bytes
 import FP
-import Foundation
+import FileType
 
 /// The smallest length that a program writes if it does not know the length of the audio.
 ///
@@ -17,18 +17,20 @@ private let unknownLength = 0x7FFF_F000
 /// - Returns: `false` if the file ends before the end of its audio. The result is `true` if the
 ///   header does not give a length.
 func hasAllWAVAudio(_ path: String) -> Result<Bool, FileSystemError> {
-    fileType(at: path).flatMap { type in type == .wav ? hasAllAudio(inWAV: path) : .success(true) }
+    let withFile = ByteReader.file(at: path)
+    return withFile { reader in
+        FileType.read(from: reader).flatMap { type in
+            type?.type == .wav ? hasAllAudio(inWAV: reader) : .success(true)
+        }
+    }
+    .mapError { FileSystemError($0, path: path) }
 }
 
 /// Finds out whether a file that is certainly a WAV file has all its audio.
-private func hasAllAudio(inWAV path: String) -> Result<Bool, FileSystemError> {
-    let withFile = ByteReader.file(at: path)
-    return withFile { reader in
-        ByteSection(reader).form()
-            .flatMap { form in form.chunks(layout: .riff) { $0.name == "data" } }
-            .flatMap(hasAllAudio(in:))
-    }
-    .mapError { FileSystemError($0, path: path) }
+private func hasAllAudio(inWAV reader: ByteReader) -> Result<Bool, ByteReaderError> {
+    ByteSection(reader).form()
+        .flatMap { form in form.chunks(layout: .riff) { $0.name == "data" } }
+        .flatMap(hasAllAudio(in:))
 }
 
 /// Finds out whether the last chunk of a list has all the audio that the header describes.
@@ -57,17 +59,4 @@ private func statedLength(of audio: Chunk, in chunks: [Chunk]) -> Result<Int?, B
     }
     // A program that does not know the length can write the largest number, which is not an `Int`
     return lengths.integer(UInt64.self, at: 8, order: .littleEndian).map(Int.init(exactly:))
-}
-
-extension FileSystemError {
-    /// Creates the error for a file that `ByteReader` cannot read.
-    fileprivate init(_ error: ByteReaderError, path: String) {
-        let reason: Reason =
-            if case .unreadable(_, let code?) = error {
-                Reason(POSIXError(code))
-            } else {
-                .other(error.description)
-            }
-        self.init(operation: .read, path: path, reason: reason)
-    }
 }

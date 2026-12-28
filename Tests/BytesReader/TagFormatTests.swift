@@ -109,7 +109,7 @@ struct TagFormatTests {
         }
     }
 
-    @Test("The limit covers only the format's own reads")
+    @Test("The limit covers the reads of the format and the search for the type")
     func limit() {
         let path = MediaSamples.path("Canon.jpg", .image)
         let oneRead = [
@@ -117,8 +117,7 @@ struct TagFormatTests {
                 types: [.jpg],
                 read: { $0.read(at: 0, count: 600).map(\.count) })
         ]
-        let cost = 600
-        #expect(readTags(at: path, in: oneRead, limit: cost) == .success(600))
-        #expect(readTags(at: path, in: oneRead, limit: cost - 1) == .failure(.readLimitExceeded))
+        #expect(readTags(at: path, in: oneRead, limit: 10_000) == .success(600))
+        #expect(readTags(at: path, in: oneRead, limit: 600) == .failure(.readLimitExceeded))
     }
 }
