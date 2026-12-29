@@ -19,7 +19,8 @@ struct Files: AsyncParsableCommand {
             - Checks of settings and patterns before a copy
             - Dry-run mode for previewing changes
             """,
-        version: "1.6.0",
+        // The release workflow writes the version from the tag here
+        version: "dev",
         subcommands: [
             CompareCommand.self,
             CompareSnapshotCommand.self,

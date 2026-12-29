@@ -48,6 +48,11 @@ jobs:
           url: ${{ env.SDK_URL }}
           sha256: ${{ env.SDK_SHA256 }}
 
+      # Without a tag, the version stays "dev"
+      - name: Write the version from the tag
+        if: github.ref_type == 'tag'
+        run: .github/scripts/stamp-version.sh "$GITHUB_REF_NAME"
+
       # The linker removes the symbols (-s)
       - name: Build
         run: |

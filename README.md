@@ -52,24 +52,24 @@ Files needs macOS 27 or later, or Linux. The [latest release](https://github.com
 
 | System | Archive |
 |--------|---------|
-| macOS on Apple silicon | `files.tar.gz` |
+| macOS on Apple silicon | `files-macos-arm64.tar.gz` |
 | Linux on x86_64 | `files-linux-x86_64.tar.gz` |
 | Linux on arm64 | `files-linux-aarch64.tar.gz` |
 
 ### macOS
 
-Download `files.tar.gz` and `files.tar.gz.sha256`. Then run these commands in the folder of the download:
+Download `files-macos-arm64.tar.gz` and `files-macos-arm64.tar.gz.sha256`. Then run these commands in the folder of the download:
 
 ```bash
-# Compare the archive with its checksum. The output must be "files.tar.gz: OK"
-shasum -a 256 -c files.tar.gz.sha256
+# Compare the archive with its checksum. The output must be "files-macos-arm64.tar.gz: OK"
+shasum -a 256 -c files-macos-arm64.tar.gz.sha256
 
-tar -xzf files.tar.gz
+tar -xzf files-macos-arm64.tar.gz
 sudo mkdir -p /usr/local/bin
 sudo mv files /usr/local/bin/
 ```
 
-Extract the archive with `tar`, as above. If you open it in Finder, macOS can block the program with the message that Apple cannot check it. In that case, delete the program and extract the archive with `tar`.
+The program is signed and notarized (Apple examined it for malware). macOS lets it run, also after a download with a browser.
 
 ### Linux
 
@@ -91,7 +91,7 @@ sudo mv files /usr/local/bin/
 If you have the [GitHub CLI](https://cli.github.com), you can also make sure that the release workflow of this repository built the archive. Use the name of your archive:
 
 ```bash
-gh attestation verify files.tar.gz --repo velocityzen/Files
+gh attestation verify files-macos-arm64.tar.gz --repo velocityzen/Files
 ```
 
 ### Build Files yourself
@@ -785,6 +785,22 @@ swift test
 ```
 
 See [Benchmarks](Benchmarks/README.md) for the performance tests.
+
+### Make a release
+
+Write the notes of the release in `release.md` and commit the file. Then tag that commit and push the branch and the tag:
+
+```bash
+git tag 1.7.0
+```
+
+```bash
+git push origin main 1.7.0
+```
+
+The [release workflow](.github/workflows/release.yml) tests the commit, builds the programs with the version from the tag, signs and notarizes the program for macOS, and publishes the release. Then it removes `release.md` from `main`, so pull before you write the next notes.
+
+If `release.md` is missing or empty, the tag releases nothing. A tag with a suffix, such as `1.7.0-beta.1`, makes a pre-release. A build without the workflow has the version `dev`.
 
 ## License
 
