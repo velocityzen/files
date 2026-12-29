@@ -1,14 +1,4 @@
 extension AsyncStream where Element == OperationResult {
-    /// Creates a stream that reports one failed operation and then ends.
-    static func fastFail(on operation: FileOperation, with error: Error)
-        -> AsyncStream<OperationResult>
-    {
-        return AsyncStream<OperationResult> { continuation in
-            continuation.failure(operation: operation, error: error)
-            continuation.finish()
-        }
-    }
-
     /// Creates a stream that reports each operation as successful, for a preview without changes.
     ///
     /// - Parameters:

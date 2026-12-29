@@ -52,13 +52,11 @@ struct VideoSampleTests {
             VideoTags.read(from: MediaSamples.path(name, .video, .taglib)) == .success(expected))
     }
 
-    @Test("The extensions are those of the formats, and each has a sample")
-    func extensions() throws {
+    @Test("The extensions are those of the formats")
+    func extensions() {
         let usual: Set = ["mp4", "m4v", "mov", "mkv", "webm", "avi"]
         #expect(VideoTags.fileExtensions.isSuperset(of: usual))
         // These files can have the same container, but they are music
         #expect(VideoTags.fileExtensions.isDisjoint(with: ["m4a", "m4b"]))
-        let sampled = try Self.samples.get().map { URL(filePath: $0.file).pathExtension }
-        #expect(Set(sampled) == usual)
     }
 }

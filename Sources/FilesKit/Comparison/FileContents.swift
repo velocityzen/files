@@ -13,37 +13,6 @@ struct FileSizes: Sendable {
     var right: [String: Int64] = [:]
 }
 
-/// Compares the files that have the same path on both sides.
-///
-/// - Parameters:
-///   - files: The relative paths of files that exist on both sides.
-///   - leftPath: The path of the left directory.
-///   - rightPath: The path of the right directory.
-///   - sizes: The known sizes of the files.
-///   - concurrentReads: The maximum number of files to compare at the same time.
-@concurrent
-func compareFiles(
-    _ files: Set<String>,
-    leftPath: String,
-    rightPath: String,
-    sizes: FileSizes,
-    concurrentReads: Int
-) async -> ComparedFiles {
-    let leftBase = absolutePath(leftPath)
-    let rightBase = absolutePath(rightPath)
-    let paths = Array(files)
-    let statuses = await paths.traverseAsync(concurrency: concurrentReads) {
-        relativePath -> FileStatus in
-        FileStatus(
-            isDifferent: filesAreDifferent(
-                joinPath(leftBase, relativePath), joinPath(rightBase, relativePath),
-                sizes: (sizes.left[relativePath], sizes.right[relativePath])
-            ))
-    }
-    .get()
-    return ComparedFiles(zip(paths, statuses).lazy.map { ($0, $1, nil) })
-}
-
 /// Returns `true` if two files have different content.
 ///
 /// This compares the sizes first and reads the files only if the sizes are equal. It blocks the
@@ -54,7 +23,7 @@ func compareFiles(
 ///   - path2: The path of the second file.
 ///   - sizes: The sizes of the files, if they are known.
 func filesAreDifferent(
-    _ path1: String, _ path2: String, sizes: (Int64?, Int64?) = (nil, nil)
+    _ path1: String, _ path2: String, sizes: (Int64?, Int64?)
 ) -> Result<Bool, FileSystemError> {
     flatten(fileSize(at: path1, known: sizes.0), fileSize(at: path2, known: sizes.1))
         .flatMap { left, right in
@@ -79,7 +48,7 @@ func filesAreSimilarSize(
     _ left: String,
     _ right: String,
     tolerance: Double,
-    sizes: (Int64?, Int64?) = (nil, nil)
+    sizes: (Int64?, Int64?)
 ) -> Result<Bool, FileSystemError> {
     flatten(fileSize(at: left, known: sizes.0), fileSize(at: right, known: sizes.1))
         .map { left, right in

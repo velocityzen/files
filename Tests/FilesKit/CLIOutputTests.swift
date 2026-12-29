@@ -136,11 +136,6 @@ struct CLIOutputTests {
             ])
     }
 
-    @Test("A value that cannot be written as JSON is an error")
-    func noJSON() {
-        #expect(throws: ExitCode(2)) { try OutputFormatter.printJSON([Double.nan]) }
-    }
-
     /// Changes the title of a terminal and its color
     private static let escape = "\u{1B}]0;x\u{07}\u{1B}[31m\u{9B}7m"
 

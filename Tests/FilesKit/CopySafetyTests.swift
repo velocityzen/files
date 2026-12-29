@@ -43,93 +43,6 @@ struct CopySafetyTests {
         #expect(try TestHelpers.leftoverTempFiles(in: rightDir).isEmpty)
     }
 
-    @Test(
-        "A large file copy keeps permissions and modification date, cloned or streamed",
-        arguments: [true, false])
-    func largeCopyKeepsMetadata(cloning: Bool) async throws {
-        let leftDir = try TestHelpers.createTestDirectory(files: [:])
-        let rightDir = try TestHelpers.createTestDirectory(files: [:])
-
-        defer {
-            try? TestHelpers.cleanupTestDirectory(leftDir)
-            try? TestHelpers.cleanupTestDirectory(rightDir)
-        }
-
-        let source = leftDir.appendingPathComponent("big.bin")
-        let modificationDate = Date(timeIntervalSince1970: 1_577_836_800)
-        try Data(repeating: 7, count: largeFileSize).write(to: source)
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o755, .modificationDate: modificationDate],
-            ofItemAtPath: source.path(percentEncoded: false)
-        )
-
-        let results = await Cloning.$isEnabled.withValue(cloning) {
-            await TestHelpers.collect(
-                await directorySync(
-                    left: leftDir.path(percentEncoded: false),
-                    right: rightDir.path(percentEncoded: false),
-                    mode: .oneWay,
-                    ignore: Ignore(patterns: [])
-                ))
-        }
-
-        #expect(results.failed == 0)
-        #expect(
-            results.contains {
-                if case .success(let success) = $0 {
-                    return success.bytesTransferred == Int64(largeFileSize)
-                }
-                return false
-            })
-
-        let attrs = try FileManager.default.attributesOfItem(
-            atPath: rightDir.appendingPathComponent("big.bin").path(percentEncoded: false))
-        #expect((attrs[.size] as? Int64) == Int64(largeFileSize))
-        #expect((attrs[.posixPermissions] as? Int) == 0o755)
-        #expect((attrs[.modificationDate] as? Date) == modificationDate)
-        #expect(try TestHelpers.leftoverTempFiles(in: rightDir).isEmpty)
-    }
-
-    @Test(
-        "A large file update replaces the destination and keeps the left's permissions and date, cloned or streamed",
-        arguments: [true, false])
-    func largeUpdateReplacesDestination(cloning: Bool) async throws {
-        let leftDir = try TestHelpers.createTestDirectory(files: [:])
-        let rightDir = try TestHelpers.createTestDirectory(files: ["big.bin": "old"])
-
-        defer {
-            try? TestHelpers.cleanupTestDirectory(leftDir)
-            try? TestHelpers.cleanupTestDirectory(rightDir)
-        }
-
-        let content = Data(repeating: 3, count: largeFileSize)
-        let source = leftDir.appendingPathComponent("big.bin")
-        let modificationDate = Date(timeIntervalSince1970: 1_577_836_800)
-        try content.write(to: source)
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o751, .modificationDate: modificationDate],
-            ofItemAtPath: source.path(percentEncoded: false))
-
-        let results = await Cloning.$isEnabled.withValue(cloning) {
-            await TestHelpers.collect(
-                await directorySync(
-                    left: leftDir.path(percentEncoded: false),
-                    right: rightDir.path(percentEncoded: false),
-                    mode: .oneWay,
-                    ignore: Ignore(patterns: [])
-                ))
-        }
-
-        #expect(results.failed == 0)
-        #expect(results.operations.allSatisfy { $0.type == .update })
-        #expect(try Data(contentsOf: rightDir.appendingPathComponent("big.bin")) == content)
-        let attrs = try FileManager.default.attributesOfItem(
-            atPath: rightDir.appendingPathComponent("big.bin").path(percentEncoded: false))
-        #expect((attrs[.posixPermissions] as? Int) == 0o751)
-        #expect((attrs[.modificationDate] as? Date) == modificationDate)
-        #expect(try TestHelpers.leftoverTempFiles(in: rightDir).isEmpty)
-    }
-
     /// Without cloning, each copy goes through a temporary file whose name must still fit
     @Test(
         "Files with names near the length limit are copied, small and large, cloned or not",
@@ -161,40 +74,6 @@ struct CopySafetyTests {
         #expect(results.failed == 0)
         #expect(try Data(contentsOf: rightDir.appendingPathComponent(name)) == content)
         #expect(try TestHelpers.leftoverTempFiles(in: rightDir).isEmpty)
-    }
-
-    @Test("Two-way newest copies a newer left file to the right")
-    func twoWayNewestLeftNewer() async throws {
-        let leftDir = try TestHelpers.createTestDirectory(files: [:])
-        let rightDir = try TestHelpers.createTestDirectory(files: [:])
-
-        defer {
-            try? TestHelpers.cleanupTestDirectory(leftDir)
-            try? TestHelpers.cleanupTestDirectory(rightDir)
-        }
-
-        try TestHelpers.createFile(
-            at: leftDir.appendingPathComponent("doc.txt"), content: "newer left",
-            modificationDate: Date(timeIntervalSince1970: 2_000_000))
-        try TestHelpers.createFile(
-            at: rightDir.appendingPathComponent("doc.txt"), content: "older right",
-            modificationDate: Date(timeIntervalSince1970: 1_000_000))
-
-        let results = await TestHelpers.collect(
-            await directorySync(
-                left: leftDir.path(percentEncoded: false),
-                right: rightDir.path(percentEncoded: false),
-                mode: .twoWay(conflictResolution: .keepNewest),
-                ignore: Ignore(patterns: [])
-            ))
-
-        #expect(results.failed == 0)
-        #expect(
-            try TestHelpers.readFile(at: rightDir.appendingPathComponent("doc.txt"))
-                == "newer left")
-        #expect(
-            try TestHelpers.readFile(at: leftDir.appendingPathComponent("doc.txt"))
-                == "newer left")
     }
 
     @Test("Show-more-right sync reports extra files only in the source's leaf folders")

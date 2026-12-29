@@ -63,7 +63,7 @@ struct TIFFDirectory {
             .bind { count in block.section(at: offset + 2, count: count * entrySize) }
             .flatMap { count, list in
                 list.decode { bytes in
-                    let entries = (0..<count).compactMap { entry(in: bytes, at: $0, order) }
+                    let entries = (0..<count).map { entry(in: bytes, at: $0 * entrySize, order) }
                     return TIFFDirectory(
                         block: block, order: order,
                         entries: Dictionary(entries, uniquingKeysWith: { first, _ in first }))
@@ -74,20 +74,15 @@ struct TIFFDirectory {
     /// The size of one entry in the file, in bytes.
     private static let entrySize = 12
 
-    /// Decodes the entry at an index and returns it with its number.
-    private static func entry(in bytes: RawSpan, at index: Int, _ order: ByteOrder)
-        -> (UInt16, Entry)?
+    /// Decodes the entry at an offset and returns it with its number.
+    private static func entry(in bytes: RawSpan, at start: Int, _ order: ByteOrder)
+        -> (UInt16, Entry)
     {
-        let start = index * entrySize
-        guard let tag = bytes.integer(UInt16.self, at: start, order: order),
-            let type = bytes.integer(UInt16.self, at: start + 2, order: order),
-            let count = bytes.integer(UInt32.self, at: start + 4, order: order),
-            start + entrySize <= bytes.byteCount
-        else {
-            return nil
-        }
-        let value = bytes.load(fromByteOffset: start + 8, as: InlineArray<4, UInt8>.self)
-        return (tag, Entry(type: type, count: Int(count), value: value))
+        let entry = Entry(
+            type: bytes.load(fromByteOffset: start + 2, as: UInt16.self, order),
+            count: Int(bytes.load(fromByteOffset: start + 4, as: UInt32.self, order)),
+            value: bytes.load(fromByteOffset: start + 8, as: InlineArray<4, UInt8>.self))
+        return (bytes.load(fromByteOffset: start, as: UInt16.self, order), entry)
     }
 
     /// Reads the directory to which a value points.

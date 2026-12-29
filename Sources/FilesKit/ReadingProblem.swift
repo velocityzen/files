@@ -35,10 +35,7 @@ func settingsText(at path: String) async -> Result<String?, SettingError> {
     func unreadable(_ reason: String) -> SettingError {
         SettingError(problem: .unreadable(reason), source: .file(path, line: nil), text: "")
     }
-    var isDirectory: ObjCBool = false
-    if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
-        isDirectory.boolValue
-    {
+    if directoryExists(at: path) {
         return .success(nil)
     }
     switch Result(catching: { try Data(contentsOf: URL(filePath: path)) }) {

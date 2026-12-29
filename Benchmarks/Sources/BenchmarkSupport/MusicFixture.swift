@@ -27,9 +27,6 @@ public struct MusicFixture: Sendable {
             return sample + Data(count: max(0, 65_536 - sample.count))
         }
         for (index, path) in paths.enumerated() {
-            try FileManager.default.createDirectory(
-                atPath: (path as NSString).deletingLastPathComponent,
-                withIntermediateDirectories: true)
             try MediaFixture.write(contents[index % contents.count], to: path)
         }
     }

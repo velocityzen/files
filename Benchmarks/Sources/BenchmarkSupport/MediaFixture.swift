@@ -16,9 +16,12 @@ public enum MediaFixture {
         NSTemporaryDirectory() + "files-benchmark-\(UUID().uuidString)-\(name)"
     }
 
-    /// Writes bytes to a file.
+    /// Writes bytes to a file, and creates its folder if necessary.
     public static func write(_ bytes: Data, to path: String) throws {
-        try bytes.write(to: URL(filePath: path))
+        let file = URL(filePath: path)
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try bytes.write(to: file)
     }
 
     /// Deletes a file.

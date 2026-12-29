@@ -4,16 +4,9 @@ import FilesKit
 /// Reports the status of a sync or a copy to the terminal.
 struct TransferStatus {
     /// The command that runs. It decides the words in the messages.
-    enum Action {
+    enum Action: String {
         case sync
         case copy
-
-        var verb: String {
-            switch self {
-                case .sync: "sync"
-                case .copy: "copy"
-            }
-        }
 
         var running: String {
             switch self {
@@ -51,12 +44,14 @@ struct TransferStatus {
     ///
     /// The function does nothing for a dry run, because a dry run changes no files.
     func fileReporter(dryRun: Bool) -> (OperationResult) -> Void {
-        guard !dryRun else {
-            return { _ in }
-        }
-        let working = Status.workingOnChange()
+        var last: String?
         return { result in
-            Self.message(for: result.match(\.operation, \.operation)).map(working)
+            let message = Self.message(for: result.match(\.operation, \.operation))
+            guard !dryRun, let message, message != last else {
+                return
+            }
+            last = message
+            Status.working(message)
         }
     }
 
@@ -75,9 +70,9 @@ struct TransferStatus {
             Status.failed(
                 "\(failures.count) of \(operations) failed \(action.running.lowercased()) \(route)")
         } else if results.isEmpty {
-            Status.done("Nothing to \(action.verb): \(route)")
+            Status.done("Nothing to \(action.rawValue): \(route)")
         } else if dryRun {
-            Status.done("Dry run: \(operations) to \(action.verb) \(route)")
+            Status.done("Dry run: \(operations) to \(action.rawValue) \(route)")
         } else {
             Status.done("\(action.finished) \(route): \(operations)")
         }

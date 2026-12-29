@@ -46,9 +46,9 @@ enum HEIF {
     > {
         exifNumber(in: boxes.names)
             .mapFound { item in
-                boxes.locations.readAll().flatMap { ItemExtents.find(item, in: $0) }
+                boxes.locations.readAll().flatMap { ItemLocations.find(item, in: $0) }
             }
-            .mapFound { extents in content(extents, file: file, data: boxes.data) }
+            .mapFound { location in content(location, file: file, data: boxes.data) }
     }
 
     /// Finds the number of the item that contains the EXIF block.
@@ -82,25 +82,27 @@ enum HEIF {
     /// Returns the content of an item as one section. This reads nothing from the file.
     ///
     /// - Parameters:
-    ///   - extents: The places of the item.
+    ///   - location: The places of the item.
     ///   - file: The whole file.
     ///   - data: The content of the `idat` box, if the file has one.
     private static func content(
-        _ extents: ItemExtents, file: ByteSection, data: ByteSection?
+        _ location: ItemLocations.Location, file: ByteSection, data: ByteSection?
     ) -> Result<ByteSection, ByteReaderError> {
         let source: ByteSection? =
-            switch extents.source {
-                case .file: file
-                case .data: data
+            switch (location.otherFile, location.method & 0xF) {
+                case (0, 0): file
+                case (0, 1): data
+                // No program writes an EXIF block in another file or in another item
+                default: nil
             }
-        guard let source, let first = extents.pieces.first else {
+        guard let source, let first = location.pieces.first else {
             return .failure(.damaged)
         }
         // If there is only one piece, a length of zero means that it continues to the end
-        guard extents.pieces.count > 1 || first.length > 0 else {
+        guard location.pieces.count > 1 || first.length > 0 else {
             return source.section(from: first.offset)
         }
-        return extents.pieces
+        return location.pieces
             .traverse { source.section(at: $0.offset, count: $0.length) }
             .flatMap(ByteSection.joined)
     }

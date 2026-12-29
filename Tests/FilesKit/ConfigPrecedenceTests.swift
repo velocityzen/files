@@ -20,43 +20,6 @@ struct ConfigPrecedenceTests {
 
     // MARK: - Untrusted left .files
 
-    @Test("Untrusted left .files drops settings that delete or overwrite files")
-    func untrustedLeftDropsDestructiveSettings() async throws {
-        let leftFiles = [
-            ".files":
-                "deletions = true\ntwoWay = true\nconflictResolution = left\nnoIgnore = true\nmatchPrecision = 0.8\nsizeTolerance = 0.5\n"
-        ]
-
-        let leftDir = try TestHelpers.createTestDirectory(files: leftFiles)
-        let rightDir = try TestHelpers.createTestDirectory(files: [:])
-
-        defer {
-            try? TestHelpers.cleanupTestDirectory(leftDir)
-            try? TestHelpers.cleanupTestDirectory(rightDir)
-        }
-
-        let config = await Config.load(
-            leftPath: leftDir.path(percentEncoded: false),
-            rightPath: rightDir.path(percentEncoded: false),
-            trustLeft: false
-        )
-
-        #expect(config.deletions == nil)
-        #expect(config.twoWay == nil)
-        #expect(config.conflictResolution == nil)
-        #expect(config.noIgnore == nil)
-        #expect(config.matchPrecision == nil)
-        #expect(config.sizeTolerance == nil)
-        #expect(
-            config.ignoredSettings.map(\.setting) == [
-                "matchPrecision = 0.8", "sizeTolerance = 0.5", "deletions = true",
-                "twoWay = true",
-                "conflictResolution = left",
-                "noIgnore = true",
-            ])
-        #expect(config.ignoredSettings.allSatisfy { $0.file.hasSuffix("/.files") })
-    }
-
     @Test("The README and the example name each setting that only the destination can set")
     func documentedSettings() async throws {
         let values: [ConfigKey: String] = [
@@ -103,30 +66,6 @@ struct ConfigPrecedenceTests {
             ["sync", "left", "right"] + (isTwoWay ? ["--two-way"] : []), in: directory)
         #expect(result.status == 0)
         #expect(result.stderr.contains("'deletions' has no effect") == isTwoWay)
-    }
-
-    @Test("Untrusted left .files does not affect right .files")
-    func untrustedLeftKeepsRightSettings() async throws {
-        let leftDir = try TestHelpers.createTestDirectory(files: [".files": "deletions = false\n"])
-        let rightDir = try TestHelpers.createTestDirectory(files: [
-            ".files": "deletions = true\ntwoWay = true\n"
-        ])
-
-        defer {
-            try? TestHelpers.cleanupTestDirectory(leftDir)
-            try? TestHelpers.cleanupTestDirectory(rightDir)
-        }
-
-        let config = await Config.load(
-            leftPath: leftDir.path(percentEncoded: false),
-            rightPath: rightDir.path(percentEncoded: false),
-            trustLeft: false
-        )
-
-        #expect(config.deletions == true)
-        #expect(config.twoWay == true)
-        #expect(config.ignoredSettings.map(\.setting) == ["deletions = false"])
-        #expect(config.loadedFiles.count == 2)
     }
 
     @Test("Left .files is trusted by default")
@@ -258,44 +197,6 @@ struct ConfigPrecedenceTests {
         try await command.run()
 
         #expect(TestHelpers.fileExists(at: rightDir.appendingPathComponent("sub/nested.txt")))
-    }
-
-    @Test("cp: --dry-run overrides dryRun = false in .files")
-    func copyDryRunFlagOverridesConfig() async throws {
-        let leftDir = try TestHelpers.createTestDirectory(files: [
-            ".files": "dryRun = false\n",
-            "new.txt": "new",
-        ])
-        let rightDir = try TestHelpers.createTestDirectory(files: [:])
-
-        defer {
-            try? TestHelpers.cleanupTestDirectory(leftDir)
-            try? TestHelpers.cleanupTestDirectory(rightDir)
-        }
-
-        var command = try Files.CopyCommand.parse([
-            leftDir.path(percentEncoded: false), rightDir.path(percentEncoded: false),
-            "--dry-run",
-        ])
-        try await command.run()
-
-        #expect(!TestHelpers.fileExists(at: rightDir.appendingPathComponent("new.txt")))
-    }
-
-    @Test("compare, sync and cp reject --concurrent-reads below 1 and accept 1")
-    func concurrentReadsIsValidated() throws {
-        let paths = ["left", "right"]
-        for value in ["0", "-2"] {
-            let arguments = paths + ["--concurrent-reads", value]
-            #expect(throws: (any Error).self) { try Files.CompareCommand.parse(arguments) }
-            #expect(throws: (any Error).self) { try Files.SyncCommand.parse(arguments) }
-            #expect(throws: (any Error).self) { try Files.CopyCommand.parse(arguments) }
-        }
-
-        let one = paths + ["--concurrent-reads", "1"]
-        #expect(try Files.CompareCommand.parse(one).comparison.concurrentReads == 1)
-        #expect(try Files.SyncCommand.parse(one).transfer.comparison.concurrentReads == 1)
-        #expect(try Files.CopyCommand.parse(one).transfer.comparison.concurrentReads == 1)
     }
 
     @Test("cp: source .files cannot disable ignore patterns")

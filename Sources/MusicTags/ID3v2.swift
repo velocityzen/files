@@ -110,7 +110,7 @@ struct ID3v2Header {
         }
         let hasSecondFlag = flags & 0x40 != 0
         // In version 2.2 this flag means compression, but no compression was ever defined
-        self.layout = version == 2 && hasSecondFlag ? nil : ID3v2Layout(version: version)
+        self.layout = version == 2 && hasSecondFlag ? nil : ID3v2Layout(rawValue: version)
         self.isUnsynchronized = flags & 0x80 != 0
         self.hasExtendedHeader = version > 2 && hasSecondFlag
         self.contentSize = size
@@ -119,19 +119,11 @@ struct ID3v2Header {
     }
 }
 
-/// The way in which a version of ID3v2 writes its frames.
-enum ID3v2Layout {
-    case v22, v23, v24
-
-    /// Creates the layout of a version, such as 3 for version 2.3.
-    init?(version: UInt8) {
-        switch version {
-            case 2: self = .v22
-            case 3: self = .v23
-            case 4: self = .v24
-            default: return nil
-        }
-    }
+/// The way in which a version of ID3v2 writes its frames. The raw value is the version, such as 3
+/// for version 2.3.
+enum ID3v2Layout: UInt8 {
+    case v22 = 2
+    case v23, v24
 
     /// The length of the name of a frame, in bytes.
     var nameLength: Int { self == .v22 ? 3 : 4 }

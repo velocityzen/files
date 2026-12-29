@@ -96,7 +96,7 @@ struct EmptySourceTests {
         "A copy and a two-way sync delete nothing, so they do not stop", arguments: [false, true])
     func otherModes(twoWay: Bool) async throws {
         try await Sides.with(left: [:], right: Self.full) { sides in
-            let results = await Sides.collect(
+            let results = await TestHelpers.collect(
                 await directorySync(
                     left: sides.leftPath, right: sides.rightPath,
                     mode: twoWay ? .twoWay(conflictResolution: .keepNewest) : .oneWay,

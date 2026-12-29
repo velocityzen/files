@@ -3,18 +3,10 @@ extension Array where Element == OperationResult {
     ///
     /// The copy of a large file reports its progress as several successful results before the last
     /// one. All properties here use only the last result of each operation.
-    public var succeeded: Int {
-        finalResults.filter {
-            if case .success = $0 { return true }; return false
-        }.count
-    }
+    public var succeeded: Int { finalResults.count - failed }
 
     /// The number of operations that failed.
-    public var failed: Int {
-        finalResults.filter {
-            if case .failure = $0 { return true }; return false
-        }.count
-    }
+    public var failed: Int { failedOperations.count }
 
     /// The last result of each operation, in the order of the results.
     var finalResults: [OperationResult] {
@@ -33,14 +25,7 @@ extension Array where Element == OperationResult {
     }
 
     /// All operations, in the order of their last results.
-    public var operations: [FileOperation] {
-        finalResults.map { result in
-            switch result {
-                case .success(let success): return success.operation
-                case .failure(let failure): return failure.operation
-            }
-        }
-    }
+    public var operations: [FileOperation] { finalResults.map(\.operation) }
 }
 
 extension OperationResult {

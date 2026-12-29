@@ -199,7 +199,11 @@ private func writeTrack(
     return withTemporaryFile { temporary in
         writeAudio(range, from: source, to: temporary)
             .flatMap { _ in tag(temporary, with: tags) }
-            .flatMap { _ in moveIntoPlace(temporary, destination, overwrite: overwrite) }
+            .flatMap { _ in
+                // Without `overwrite`, this fails if another program made a file there
+                (overwrite ? moveReplacingItem : moveItem)(temporary, destination)
+                    .mapError(CueCutError.fileSystem)
+            }
     }
 }
 
@@ -259,16 +263,6 @@ private func tag(_ path: String, with tags: AudioTags) -> Result<Void, CueCutErr
         return .success(())
     }
     return FLACTags.write(tags.vorbisComments, to: path).mapError(CueCutError.tags)
-}
-
-/// Moves a complete track from its temporary path to its destination.
-///
-/// Without `overwrite`, this fails if another program made a file there during the cut.
-private func moveIntoPlace(_ temporary: String, _ destination: String, overwrite: Bool) -> Result<
-    Void, CueCutError
-> {
-    let move = overwrite ? moveReplacingItem : moveItem
-    return move(temporary, destination).mapError(CueCutError.fileSystem)
 }
 
 /// Returns the identity of the item at the path. This follows symbolic links.

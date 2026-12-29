@@ -38,28 +38,24 @@ public struct DirectoryFixture: Sendable {
             .appendingPathComponent("files-benchmark-\(UUID().uuidString)")
     }
 
-    /// The relative paths of all left files.
-    public var leftPaths: [String] {
-        (0..<count).map(Self.leftPath)
-    }
-
     /// Writes all files.
     public func create() throws {
         for index in 0..<count {
             let contents = Data(repeating: UInt8(index % 251), count: 4096)
-            try write(contents, to: left + "/" + Self.leftPath(index))
+            try MediaFixture.write(contents, to: left + "/" + Self.leftPath(index))
             if everyNameDiffers {
                 let path = index.isMultiple(of: 2) ? Self.renamedPath(index) : Self.otherPath(index)
-                try write(contents, to: right + "/" + path)
+                try MediaFixture.write(contents, to: right + "/" + path)
                 continue
             }
             switch index % 10 {
                 case 8:
-                    try write(contents.dropLast() + [255], to: right + "/" + Self.leftPath(index))
+                    try MediaFixture.write(
+                        contents.dropLast() + [255], to: right + "/" + Self.leftPath(index))
                 case 9:
-                    try write(contents, to: right + "/" + Self.renamedPath(index))
+                    try MediaFixture.write(contents, to: right + "/" + Self.renamedPath(index))
                 default:
-                    try write(contents, to: right + "/" + Self.leftPath(index))
+                    try MediaFixture.write(contents, to: right + "/" + Self.leftPath(index))
             }
         }
     }
@@ -83,12 +79,5 @@ public struct DirectoryFixture: Sendable {
     /// Returns a path with a name that is not similar to a left name, such as `scan 49.png`.
     private static func otherPath(_ index: Int) -> String {
         "album \(index / 10)/scan \(index).png"
-    }
-
-    private func write(_ data: Data, to path: String) throws {
-        try FileManager.default.createDirectory(
-            atPath: (path as NSString).deletingLastPathComponent,
-            withIntermediateDirectories: true)
-        try data.write(to: URL(fileURLWithPath: path))
     }
 }

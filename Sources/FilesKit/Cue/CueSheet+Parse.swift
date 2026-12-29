@@ -75,8 +75,7 @@ extension CueSheet {
         guard !tracks.isEmpty else {
             return .failure(.indexOutsideTrack(line: line))
         }
-        let position = Position(file: files.count - 1, time: time)
-        updateLastTrack { $0.indexes[number] = position }
+        tracks[tracks.count - 1].indexes[number] = Position(file: files.count - 1, time: time)
         return .success(())
     }
 
@@ -98,14 +97,8 @@ extension CueSheet {
 
     /// Sets a value of the last track. This ignores a value before the first `TRACK` line.
     private mutating func setTrack(_ field: WritableKeyPath<Track, String?>, to value: String) {
-        updateLastTrack { $0[keyPath: field] = value }
-    }
-
-    /// Changes the last track in place, if there is one.
-    private mutating func updateLastTrack(_ update: (inout Track) -> Void) {
-        guard !tracks.isEmpty else {
-            return
+        if !tracks.isEmpty {
+            tracks[tracks.count - 1][keyPath: field] = value
         }
-        update(&tracks[tracks.count - 1])
     }
 }

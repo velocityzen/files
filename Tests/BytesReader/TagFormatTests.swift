@@ -39,6 +39,7 @@ struct TagFormatTests {
     func choosing() throws {
         let canon = MediaSamples.path("Canon.jpg", .image)
         #expect(readTags(at: canon, in: Self.formats) == .success("JPEG 2697"))
+        #expect(readTags(at: canon, in: [Self.formats[1]]) == .failure(.unsupportedFormat))
 
         try withTemporaryDirectory { directory in
             let misnamed = directory.appending(path: "IMG_0001.jpg")
@@ -60,20 +61,6 @@ struct TagFormatTests {
                         == .failure(.unsupportedFormat))
             }
         }
-    }
-
-    @Test("A known type that is in none of the formats fails")
-    func unsupported() {
-        let canon = MediaSamples.path("Canon.jpg", .image)
-        let formats = [Self.formats[1]]
-        #expect(readTags(at: canon, in: formats) == .failure(.unsupportedFormat))
-    }
-
-    @Test("A file in memory gives the same result as a file on the disk")
-    func inMemory() throws {
-        let file = try Data(contentsOf: URL(filePath: MediaSamples.path("Canon.jpg", .image)))
-        #expect(readTags(in: file, formats: Self.formats) == .success("JPEG 2697"))
-        #expect(readTags(in: Data(), formats: Self.formats) == .failure(.unsupportedFormat))
     }
 
     @Test("A path that cannot be read gives the reason")

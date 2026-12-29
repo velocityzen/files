@@ -19,13 +19,10 @@ struct OpenSource {
 ///
 /// - Parameter path: The path of the audio file.
 func openSource(_ path: String) -> Bracket<OpenSource, CueCutError> {
-    readablePath(of: path)
+    let readablePath = needsFFmpeg(path) ? decodedWithFFmpeg(path) : .of(path)
+    return
+        readablePath
         .flatMap { readable in Bracket.fromAcquire { open(readable, reportingAs: path) } }
-}
-
-/// Returns the path of a file that Core Audio can read: the file itself or a decoded copy.
-private func readablePath(of path: String) -> Bracket<String, CueCutError> {
-    needsFFmpeg(path) ? decodedWithFFmpeg(path) : .of(path)
 }
 
 /// Opens a file in the format that keeps its samples as they are.

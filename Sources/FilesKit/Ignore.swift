@@ -1,3 +1,4 @@
+import FP
 import Foundation
 
 /// The rules that say which files and directories to ignore.
@@ -275,38 +276,22 @@ public struct Ignore: Sendable {
     public static func load(
         leftPath: String, rightPath: String, home: URL = .homeDirectory
     ) async -> Ignore {
-        var filePaths: [String] = []
-
-        filePaths.append(home.appending(path: ".filesignore").path(percentEncoded: false))
-
-        filePaths.append(
-            URL(fileURLWithPath: leftPath)
-                .appendingPathComponent(".filesignore")
-                .path(percentEncoded: false)
-        )
-
-        filePaths.append(
-            URL(fileURLWithPath: rightPath)
-                .appendingPathComponent(".filesignore")
-                .path(percentEncoded: false)
-        )
-
-        // Read all files at the same time
-        let texts = await withTaskGroup(of: (Int, Result<String?, SettingError>).self) { group in
-            for (index, path) in filePaths.enumerated() {
-                group.addTask { (index, await settingsText(at: path)) }
-            }
-            return await group.reduce(into: []) { $0.append($1) }
+        let homePath = home.path(percentEncoded: false)
+        let filePaths = [homePath, absolutePath(leftPath), absolutePath(rightPath)]
+            .map { joinPath($0, ".filesignore") }
+        let texts = await filePaths.traverseAsync(concurrency: filePaths.count) { path in
+            (path, await settingsText(at: path))
         }
+        .get()
 
         var patterns: [String] = []
         var loadedFiles: [String] = []
         var errors: [SettingError] = []
-        for (index, text) in texts.sorted(by: { $0.0 < $1.0 }) {
+        for (path, text) in texts {
             switch text {
                 case .success(let text?):
                     patterns += text.components(separatedBy: .newlines)
-                    loadedFiles.append(filePaths[index])
+                    loadedFiles.append(path)
                 case .success(nil): break
                 case .failure(let error): errors.append(error)
             }

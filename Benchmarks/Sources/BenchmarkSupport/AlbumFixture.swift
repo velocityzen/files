@@ -83,7 +83,7 @@ public struct AlbumFixture: Sendable {
         "\(twoDigits(seconds / 60)):\(twoDigits(seconds % 60)):00"
     }
 
-    private static func twoDigits(_ number: Int) -> String {
+    static func twoDigits(_ number: Int) -> String {
         number < 10 ? "0\(number)" : "\(number)"
     }
 }

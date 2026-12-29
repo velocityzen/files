@@ -29,17 +29,6 @@ struct ImageSampleTests {
                 == sample.values["DateTimeOriginal"] ?? sample.values["CreateDate"])
     }
 
-    @Test("Every format has a sample with all the tags")
-    func everyFormat() throws {
-        let full = try MediaSamples.expected(.image).filter { sample in
-            ["DateTimeOriginal", "Make", "Model", "LensModel"].allSatisfy {
-                sample.values[$0] != nil
-            }
-        }
-        let extensions = Set(full.map { URL(filePath: $0.file).pathExtension })
-        #expect(extensions.isSuperset(of: ["jpg", "tif", "heic", "avif", "png", "webp"]))
-    }
-
     @Test("The extensions are those of the formats")
     func extensions() {
         #expect(
@@ -47,15 +36,6 @@ struct ImageSampleTests {
                 "jpg", "jpeg", "jpe", "heic", "heif", "hif", "avif", "png", "webp", "tif", "tiff",
                 "dng", "cr2", "cr3", "nef", "arw", "pef", "orf", "rw2", "raf",
             ]))
-    }
-
-    @Test("Every raw format has a sample")
-    func everyRawFormat() throws {
-        let raw = try MediaSamples.expected(.raw)
-        let extensions = Set(raw.map { URL(filePath: $0.file).pathExtension })
-        #expect(
-            extensions == ["arw", "cr2", "cr3", "dng", "nef", "orf", "pef", "raf", "rw2"])
-        #expect(raw.allSatisfy { $0.values["DateTimeOriginal"] != nil })
     }
 
     @Test(

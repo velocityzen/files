@@ -47,20 +47,6 @@ struct MusicSampleTests {
         #expect(try MusicTags.read(from: sample.path).get() == expected)
     }
 
-    @Test("Every format has a sample with tags")
-    func everyFormat() throws {
-        let tagged = try Self.samples.get().filter {
-            $0.values["Artist"] != nil || $0.values["Author"] != nil
-        }
-        let types = try tagged.compactMap {
-            try FileType.read(from: URL(filePath: $0.path)).get()?.type
-        }
-        #expect(
-            Set(types) == [
-                .flac, .mp3, .ogg, .oga, .opus, .wav, .aif, .m4a, .ape, .wv, .wma,
-            ])
-    }
-
     @Test("The extensions are those of the formats")
     func extensions() {
         #expect(

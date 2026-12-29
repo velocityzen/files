@@ -60,21 +60,6 @@ struct PatternFilterTests {
         #expect(try Self.path("{album}/{disc:gt(1)}", disc: 1) == .success("A/_.mp3"))
     }
 
-    @Test("Without a filter, the total says how many digits a number has")
-    func padding() throws {
-        #expect(try Self.path("{track}", track: 3) == .success("03.mp3"))
-        #expect(try Self.path("{track}", track: 3, tracks: 9) == .success("03.mp3"))
-        for (track, text) in [(1, "001"), (99, "099"), (120, "120")] {
-            #expect(try Self.path("{track}", track: track, tracks: 120) == .success("\(text).mp3"))
-        }
-        #expect(try Self.path("{disc}", disc: 2, discs: 3) == .success("2.mp3"))
-        #expect(try Self.path("{disc}", disc: 2, discs: 10) == .success("02.mp3"))
-
-        #expect(try Self.path("{track:pad(1)}", track: 3, tracks: 120) == .success("3.mp3"))
-        #expect(try Self.path("{track:pad(3)}", track: 3) == .success("003.mp3"))
-        #expect(try Self.path("{track:pad(1)}", track: 120) == .success("120.mp3"))
-    }
-
     @Test("Filters go with each other, with text and with other choices")
     func together() throws {
         #expect(

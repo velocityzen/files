@@ -40,7 +40,7 @@ public let checkedTolerance = 5.0
 private let seededMetrics: [BenchmarkMetric] = [.retainCount, .releaseCount]
 
 /// Returns the maximum change for each metric. Metrics that are not checked have none.
-func filesThresholds(tolerance: Double, arcTolerance: Double)
+private func filesThresholds(arcTolerance: Double)
     -> [BenchmarkMetric: BenchmarkThresholds]
 {
     Dictionary(
@@ -48,7 +48,9 @@ func filesThresholds(tolerance: Double, arcTolerance: Double)
             let thresholds =
                 checkedMetrics.contains(metric)
                 ? BenchmarkThresholds(
-                    relative: [.p50: seededMetrics.contains(metric) ? arcTolerance : tolerance])
+                    relative: [
+                        .p50: seededMetrics.contains(metric) ? arcTolerance : checkedTolerance
+                    ])
                 : BenchmarkThresholds()
             return (metric, thresholds)
         }
@@ -64,13 +66,11 @@ extension Benchmark.Configuration {
     ///     `benchmark.scaledIterations`. Use `.kilo` for calls that take microseconds or less, so
     ///     that the measurement itself has little effect. Use `.one` for calls that take about a
     ///     millisecond or more, such as most calls that read the disk.
-    ///   - tolerance: The maximum change of the allocation counts, in percent.
     ///   - arcTolerance: The maximum change of the retain and release counts, in percent. Change it
     ///     only if these counts are different in each run of the same code.
     public static func files(
         _ tags: [String: String] = [:],
         scaling: BenchmarkScalingFactor = .one,
-        tolerance: Double = checkedTolerance,
         arcTolerance: Double = checkedTolerance
     ) -> Self {
         .init(
@@ -80,7 +80,7 @@ extension Benchmark.Configuration {
             scalingFactor: scaling,
             maxDuration: .seconds(1),
             maxIterations: 10_000,
-            thresholds: filesThresholds(tolerance: tolerance, arcTolerance: arcTolerance)
+            thresholds: filesThresholds(arcTolerance: arcTolerance)
         )
     }
 }

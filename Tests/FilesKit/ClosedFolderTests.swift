@@ -124,7 +124,7 @@ struct ClosedFolderTests {
     func twoWay() async throws {
         try await Sides.with(left: Self.tree, right: Self.tree.merging(Self.old) { $1 }) { sides in
             let results = try await Closed.with([sides.left.appending(path: "sub")]) {
-                await Sides.collect(
+                await TestHelpers.collect(
                     await directorySync(
                         left: sides.leftPath, right: sides.rightPath,
                         mode: .twoWay(conflictResolution: .keepNewest),
@@ -197,7 +197,7 @@ struct ClosedFolderTests {
         try await Sides.with(left: Self.tree, right: right) { sides in
             let file = sides.right.appending(path: ".filesignore")
             let results = try await Closed.with([file]) {
-                await Sides.collect(
+                await TestHelpers.collect(
                     await directorySync(
                         left: sides.leftPath, right: sides.rightPath, mode: .oneWay, deletions: true
                     ))

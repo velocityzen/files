@@ -1,4 +1,3 @@
-import ArgumentParser
 import FP
 import FilesKit
 import Foundation
@@ -6,18 +5,10 @@ import Foundation
 extension OutputFormatter {
     /// Prints a value as JSON to the standard output. The keys are sorted, so that the same result
     /// always gives the same text.
-    ///
-    /// - Throws: The exit code 2 if the value cannot be written as JSON.
     static func printJSON(_ value: some Encodable) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        do {
-            print(String(decoding: try encoder.encode(value), as: UTF8.self))
-        } catch {
-            printDiagnostic(
-                "Error: the result cannot be written as JSON: \(error.localizedDescription)")
-            throw ExitCode(2)
-        }
+        print(String(decoding: try encoder.encode(value), as: UTF8.self))
     }
 }
 

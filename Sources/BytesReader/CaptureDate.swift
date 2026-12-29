@@ -76,22 +76,17 @@ public struct CaptureDate: Sendable, Equatable, Hashable {
         }
         let secondsPerDay = 86_400
         let time = seconds % secondsPerDay
-        guard let day = Self.day(seconds / secondsPerDay) else {
-            return nil
-        }
+        let day = Self.day(seconds / secondsPerDay)
         self.init(
             year: day.year, month: day.month, day: day.day, hour: time / 3600,
             minute: time / 60 % 60, second: time % 60)
     }
 
-    /// Converts a number of days since the start of 1970 to a date, or to `nil` after year 9999.
+    /// Converts a number of days since the start of 1970 to a date.
     ///
     /// The calendar repeats every 400 years, which is one era here. Years start in March in this
     /// calculation, so that the leap day is the last day of a year.
-    private static func day(_ days: Int) -> (year: Int, month: Int, day: Int)? {
-        guard days < 2_932_897 else {
-            return nil
-        }
+    private static func day(_ days: Int) -> (year: Int, month: Int, day: Int) {
         // Count from 1 March of the year 0
         let days = days + 719_468
         let era = days / 146_097

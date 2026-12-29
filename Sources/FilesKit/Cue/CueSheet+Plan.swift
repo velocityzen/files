@@ -83,7 +83,11 @@ extension CueSheet {
     private func namedTracks(_ spans: [TrackSpan]) -> [CueTrack] {
         let width = TrackFileName.numberWidth(tracks.map(\.number))
         let names = spans.map { fileName(of: $0, width: width) } |> TrackFileName.deduplicated
-        return zip(spans, names).map(cueTrack)
+        return zip(spans, names).map { span, fileName in
+            CueTrack(
+                number: span.track.number, source: span.source.path, start: span.start,
+                end: span.end, fileName: fileName, tags: tags(for: span.track))
+        }
     }
 
     /// Returns the file name of a track. It contains the artist only if the album has another one.
@@ -95,12 +99,6 @@ extension CueSheet {
             title: span.track.title,
             extension: span.source.outputExtension
         )
-    }
-
-    private func cueTrack(_ span: TrackSpan, fileName: String) -> CueTrack {
-        CueTrack(
-            number: span.track.number, source: span.source.path, start: span.start,
-            end: span.end, fileName: fileName, tags: tags(for: span.track))
     }
 
     /// Returns the tags of a track. Values that the track does not have come from the album.

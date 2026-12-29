@@ -70,14 +70,11 @@ extension Files {
             CueSheet.load(from: cuePath, encoding: encoding.flatMap(Self.stringEncoding(named:)))
                 .tap(noteEncoding)
                 .flatMap { $0.sheet.plan(cuePath: cuePath) }
-                .tapError(reportCueError)
+                .tapError { error in
+                    OutputFormatter.printError(error)
+                    Status.failed(error.localizedDescription)
+                }
                 .mapError { _ in ExitCode(2) }
-        }
-
-        /// Prints an error in the cue sheet.
-        private func reportCueError(_ error: CueSheetError) {
-            OutputFormatter.printError(error)
-            Status.failed(error.localizedDescription)
         }
 
         /// Tells the user which encoding was detected, because the detection can be wrong.

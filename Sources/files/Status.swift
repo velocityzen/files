@@ -41,20 +41,6 @@ enum Status {
         send(.error(StatusText.singleLine(message)))
     }
 
-    /// Returns a function that calls `working` only if the message is different from the last one.
-    ///
-    /// Use it for a stream that can report the same file many times.
-    static func workingOnChange() -> (String) -> Void {
-        var last: String?
-        return { message in
-            guard message != last else {
-                return
-            }
-            last = message
-            working(message)
-        }
-    }
-
     /// Returns the result of a comparison, such as "Compared A and B: 3 differences".
     static func comparison(_ diff: DirectoryDifference, of subject: String) -> String {
         let differences = diff.onlyInLeft.count + diff.onlyInRight.count + diff.modified.count

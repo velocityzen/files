@@ -27,20 +27,15 @@ enum TrackFileName {
     static func make(
         number: Int, width: Int, performer: String?, title: String?, extension pathExtension: String
     ) -> String {
-        let stem = stem(number: number, width: width, performer: performer, title: title)
-        return "\(FileName.sanitized(stem)).\(pathExtension)"
-    }
-
-    /// Makes the file name of a track without its extension. The name can have unsafe characters.
-    static func stem(number: Int, width: Int, performer: String?, title: String?) -> String {
         let paddedNumber =
             String(repeating: "0", count: max(0, width - String(number).count)) + String(number)
-        return [
+        let stem = [
             paddedNumber, performer.flatMap(nonBlank),
             title.flatMap(usableTitle) ?? "Track \(paddedNumber)",
         ]
         .compact()
         .joined(separator: " - ")
+        return "\(FileName.sanitized(stem)).\(pathExtension)"
     }
 
     /// Returns the text, or `nil` if it has only white space.

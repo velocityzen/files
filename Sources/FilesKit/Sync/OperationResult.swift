@@ -19,7 +19,5 @@ public struct OperationError: Error, Sendable {
     public let error: Error
 
     /// A description of the error for the user.
-    public var localizedDescription: String {
-        "\(error.localizedDescription)"
-    }
+    public var localizedDescription: String { error.localizedDescription }
 }

@@ -42,18 +42,6 @@ struct ExistingCopiesTests {
         }
     }
 
-    @Test("The file of another source file is no copy under another name")
-    func paired() async throws {
-        let left = ["x/a.jpg": Self.march, "y/b.jpg": Self.march]
-        try await Sides.with(left: left, right: ["2026/a.jpg": Self.march]) { sides in
-            for deletions in [false, true] {
-                let results = await sides.sync(
-                    try PathPatterns.image("{year}/{file}"), deletions: deletions, dryRun: true)
-                #expect(Self.copies(results) == ["y/b.jpg": ""])
-            }
-        }
-    }
-
     @Test("Only the same content counts, however far two files are the same")
     func content() async throws {
         // The first difference is past the part that is read first

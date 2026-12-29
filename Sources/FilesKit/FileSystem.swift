@@ -4,29 +4,10 @@ import Foundation
 /// The attributes of a file that a copy must keep.
 struct FileAttributes: Sendable, Equatable {
     /// The size of the file, in bytes.
-    var size: Int64
-    var modificationDate: Date?
+    let size: Int64
+    let modificationDate: Date
     /// The permission bits, such as `0o644`.
-    var posixPermissions: Int?
-
-    init(size: Int64, modificationDate: Date? = nil, posixPermissions: Int? = nil) {
-        self.size = size
-        self.modificationDate = modificationDate
-        self.posixPermissions = posixPermissions
-    }
-
-    fileprivate init(_ info: stat) {
-        #if canImport(Darwin)
-        let modified = info.st_mtimespec
-        #else
-        let modified = info.st_mtim
-        #endif
-        self.size = Int64(info.st_size)
-        self.modificationDate = Date(
-            timeIntervalSince1970: TimeInterval(modified.tv_sec) + TimeInterval(modified.tv_nsec)
-                / 1_000_000_000)
-        self.posixPermissions = Int(info.st_mode & 0o7777)
-    }
+    let posixPermissions: Int
 }
 
 /// Creates an error from `errno`, after a call to the system failed.
@@ -71,11 +52,6 @@ func regularFileExists(at path: String) -> Bool {
     var isDirectory: ObjCBool = false
     return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
         && !isDirectory.boolValue
-}
-
-/// Returns `true` if the user can run the file at the path as a program.
-func isExecutableFile(at path: String) -> Bool {
-    FileManager.default.isExecutableFile(atPath: path)
 }
 
 // MARK: - Paths
@@ -288,17 +264,26 @@ func fileAttributes(at path: String) -> Result<FileAttributes, FileSystemError> 
     guard lstat(path, &info) == 0 else {
         return .failure(posixFailure(.readAttributes, path: path))
     }
-    return .success(FileAttributes(info))
+    #if canImport(Darwin)
+    let modified = info.st_mtimespec
+    #else
+    let modified = info.st_mtim
+    #endif
+    return .success(
+        FileAttributes(
+            size: Int64(info.st_size),
+            modificationDate: Date(
+                timeIntervalSince1970: TimeInterval(modified.tv_sec)
+                    + TimeInterval(modified.tv_nsec) / 1_000_000_000),
+            posixPermissions: Int(info.st_mode & 0o7777)))
 }
 
 /// Reads the whole content of a file.
-func fileContents(at path: String, options: Data.ReadingOptions = []) -> Result<
-    Data, FileSystemError
-> {
+func fileContents(at path: String) -> Result<Data, FileSystemError> {
     // `Data(contentsOf:)` gives the reason of an error, but `contents(atPath:)` of FileManager
     // returns only `nil`
     perform(.read, path: path) { _ in
-        try Data(contentsOf: URL(filePath: path, directoryHint: .notDirectory), options: options)
+        try Data(contentsOf: URL(filePath: path, directoryHint: .notDirectory))
     }
 }
 
@@ -440,22 +425,6 @@ func storeOnDisk(_ path: String) -> Result<Void, FileSystemError> {
         }
 }
 
-/// Opens a file to read it. This follows symbolic links.
-func openFileDescriptor(forReadingAt path: String) -> Result<OpenFile, FileSystemError> {
-    let descriptor = open(path, O_RDONLY | O_CLOEXEC)
-    return descriptor >= 0
-        ? .success(OpenFile(descriptor: descriptor, path: path))
-        : .failure(posixFailure(.read, path: path))
-}
-
-/// Closes a file that was open to read it.
-///
-/// This always succeeds. No data can be lost, so an error does not matter.
-func closeFileDescriptor(_ file: OpenFile) -> Result<Void, FileSystemError> {
-    _ = close(file.descriptor)
-    return .success(())
-}
-
 /// Creates an enumerator for the content of a directory and its subdirectories.
 ///
 /// - Parameters:
@@ -516,26 +485,6 @@ struct OutputFile {
     func writeChunk(_ data: Data) -> Result<Void, FileSystemError> {
         data.withUnsafeBytes { writeChunk($0) }
     }
-}
-
-/// Creates a file and opens it to write to it.
-///
-/// This fails if an item already exists at the path. A symbolic link also counts.
-func createFileDescriptor(forWritingAt path: String) -> Result<OutputFile, FileSystemError> {
-    OngoingWork.shared.creating {
-        let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
-        return descriptor >= 0
-            ? .success(OutputFile(descriptor: descriptor, path: path))
-            : .failure(posixFailure(.write, path: path))
-    }
-}
-
-/// Opens an existing file to write to it. The content of the file stays.
-func openFileDescriptor(forUpdatingAt path: String) -> Result<OutputFile, FileSystemError> {
-    let descriptor = open(path, O_WRONLY | O_CLOEXEC)
-    return descriptor >= 0
-        ? .success(OutputFile(descriptor: descriptor, path: path))
-        : .failure(posixFailure(.write, path: path))
 }
 
 /// Closes a file that was open to write to it.
@@ -603,51 +552,31 @@ func copyFileContents(
     return files { input, output in copyContents(from: input, to: output, onChunk: onChunk) }
 }
 
-/// Writes bytes to a file, and creates it if it does not exist.
-func writeFile(_ data: Data, to path: String, options: Data.WritingOptions = []) -> Result<
-    Void, FileSystemError
-> {
-    perform(.write, path: path) { _ in
-        try data.write(to: URL(fileURLWithPath: path), options: options)
-    }
-}
-
 /// Creates a directory and all parent directories that do not exist.
 ///
 /// This succeeds if the directory already exists. It uses POSIX calls, because their errors have a
 /// clear reason on each platform. Foundation on Linux reports only an unknown error if a parent is
 /// a file.
 func createDirectory(at path: String) -> Result<Void, FileSystemError> {
-    if mkdir(path, 0o777) == 0 {
-        return .success(())
-    }
-    switch errno {
-        case EEXIST:
-            return existingDirectory(at: path)
-        case ENOENT:
-            let parent = path.parentPath
-            guard !parent.isEmpty, parent != path else {
-                return .failure(posixFailure(.createDirectory, path: path))
-            }
-            return createDirectory(at: parent).flatMap { _ in
-                if mkdir(path, 0o777) == 0 {
-                    return .success(())
-                }
-                // Another process can create the directory at the same time
-                return errno == EEXIST
-                    ? existingDirectory(at: path)
-                    : .failure(posixFailure(.createDirectory, path: path))
-            }
-        default:
-            return .failure(posixFailure(.createDirectory, path: path))
+    makeDirectory(at: path).flatMapError { error in
+        let parent = path.parentPath
+        guard error.reason == .notFound, !parent.isEmpty else {
+            return .failure(error)
+        }
+        return createDirectory(at: parent).flatMap { _ in makeDirectory(at: path) }
     }
 }
 
-/// Succeeds if the item that already exists at the path is a directory.
-private func existingDirectory(at path: String) -> Result<Void, FileSystemError> {
-    directoryExists(at: path)
-        ? .success(())
-        : .failure(FileSystemError(operation: .createDirectory, path: path, reason: .alreadyExists))
+/// Creates a directory in a folder that exists.
+///
+/// Another process can create the directory at the same time, so this also succeeds if it exists.
+private func makeDirectory(at path: String) -> Result<Void, FileSystemError> {
+    guard mkdir(path, 0o777) != 0 else {
+        return .success(())
+    }
+    let error = posixFailure(.createDirectory, path: path)
+    return error.reason == .alreadyExists && directoryExists(at: path)
+        ? .success(()) : .failure(error)
 }
 
 /// Copies a file with its attributes.

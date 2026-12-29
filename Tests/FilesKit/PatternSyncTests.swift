@@ -36,14 +36,6 @@ struct Sides {
         ).get()
     }
 
-    static func collect(_ stream: AsyncStream<OperationResult>) async -> [OperationResult] {
-        var results: [OperationResult] = []
-        for await result in stream {
-            results.append(result)
-        }
-        return results
-    }
-
     /// The result of each operation, failures too
     func sync(
         _ patterns: PathPatterns, deletions: Bool = false, showMoreRight: Bool = false,
@@ -54,7 +46,7 @@ struct Sides {
             allowEmptySource: true,
             showMoreRight: showMoreRight, dryRun: dryRun, ignore: Ignore(patterns: ignore),
             matchPrecision: matchPrecision, patterns: patterns)
-        return await Self.collect(stream)
+        return await TestHelpers.collect(stream)
     }
 }
 
@@ -269,7 +261,7 @@ struct PatternSyncTests {
             let stream = await directorySync(
                 left: sides.leftPath, right: sides.rightPath,
                 mode: .twoWay(conflictResolution: .keepNewest), patterns: patterns)
-            let results = await Sides.collect(stream)
+            let results = await TestHelpers.collect(stream)
             #expect(results.count == 1)
             #expect(results.failed == 1)
             let contents = try TestHelpers.contents(of: sides.right)

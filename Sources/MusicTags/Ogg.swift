@@ -52,7 +52,7 @@ enum Ogg {
             case .vorbis: comments.section(from: 7).flatMap(VorbisComments.tags(in:))
             // The packet starts with "OpusTags"
             case .opus: comments.section(from: 8).flatMap(VorbisComments.tags(in:))
-            case .flac: FLAC.tags(inBlocks: comments)
+            case .flac: FLAC.tags(in: comments, from: 0)
         }
     }
 

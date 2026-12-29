@@ -43,15 +43,7 @@ func reportCopy(
     with continuation: AsyncStream<OperationResult>.Continuation,
     _ copy: (SourceFile, (Int64) -> Void) -> Result<Void, FileSystemError>
 ) -> Bool {
-    guard let left = operation.left else {
-        continuation.failure(
-            operation: operation,
-            error: DirectorySyncError.operationFailed("No left for copy/update operation")
-        )
-        return false
-    }
-
-    return SourceFile.load(left)
+    SourceFile.load(operation.left ?? "")
         .flatMap { source in
             copy(source) { bytesCopied in
                 continuation.success(operation: operation, bytesTransferred: bytesCopied)
@@ -99,26 +91,13 @@ private func copyIntoPlace(
         removeFolders(at: destination)
     }
     let existing = itemKind(at: destination)
-    switch existing {
-        case nil:
-            break
-        case .file where replacingFile:
-            break
-        case .folder:
-            return .failure(
-                FileSystemError(
-                    operation: .copy, path: source.path, destination: destination,
-                    reason: .isADirectory)
-            )
-        case .file, .other:
-            return .failure(
-                FileSystemError(
-                    operation: .copy, path: source.path, destination: destination,
-                    reason: .alreadyExists))
+    guard existing == nil || replacingFile && existing == .file else {
+        return .failure(
+            FileSystemError(
+                operation: .copy, path: source.path, destination: destination,
+                reason: existing == .folder ? .isADirectory : .alreadyExists))
     }
-    let directory = URL(fileURLWithPath: destination).deletingLastPathComponent()
-        .path(percentEncoded: false)
-    return createDirectory(at: directory).flatMap { _ in
+    return createDirectory(at: destination.parentPath).flatMap { _ in
         if existing == nil, let cloned = cloneItem(at: source.path, to: destination) {
             return cloned
         }
@@ -137,13 +116,15 @@ private func copyIntoPlace(
 
 /// Copies a file with its attributes to a temporary file.
 ///
-/// A large file is cloned, or copied with progress reports. The copy has no lock and no access
-/// control list, because it must move to its destination.
+/// A large file is cloned, or copied with progress reports. The copy fails if the size of the file
+/// changes. The copy has no lock and no access control list, because it must move to its
+/// destination.
 func copyFile(
     _ source: SourceFile,
     to destination: String,
     onProgress: (Int64) -> Void
 ) -> Result<Void, FileSystemError> {
+    var lastReported: Int64 = 0
     let copied =
         if source.attributes.size < minSizeToChunk {
             copyItem(source, to: destination)
@@ -151,44 +132,22 @@ func copyFile(
             // A clone needs almost no time, so it does not report progress
             cloned
         } else {
-            // This copies only the bytes, so copy the attributes afterward
-            copyFileWithProgress(
-                from: source.path, to: destination, expectedFileSize: source.attributes.size,
-                onProgress: onProgress
-            )
-            .flatMap { _ in copyAttributes(of: source, to: destination) }
+            copyFileContents(from: source.path, to: destination) { copied in
+                // The caller reports the final number of bytes
+                if copied - lastReported >= minSizeToChunk {
+                    onProgress(copied)
+                    lastReported = copied
+                }
+            }
+            .flatMap { copied in
+                // The destination is a temporary file, so the error contains only the source
+                copied == source.attributes.size
+                    ? copyAttributes(of: source, to: destination)
+                    : .failure(
+                        FileSystemError(
+                            operation: .copy, path: source.path,
+                            reason: .other("it changed size while being copied")))
+            }
         }
     return copied.flatMap { _ in removeProtection(at: destination) }
-}
-
-/// Copies the bytes of a file and reports the progress at intervals.
-///
-/// - Parameters:
-///   - source: The path of the file.
-///   - destination: The path of the copy, which must not exist.
-///   - expectedFileSize: The size of the file at the start. The copy fails if the size changes.
-///   - onProgress: A function that receives the number of copied bytes.
-func copyFileWithProgress(
-    from source: String,
-    to destination: String,
-    expectedFileSize: Int64,
-    onProgress: (Int64) -> Void
-) -> Result<Void, FileSystemError> {
-    var lastReported: Int64 = 0
-    return copyFileContents(from: source, to: destination) { copied in
-        // The caller reports the final number of bytes
-        if copied - lastReported >= minSizeToChunk {
-            onProgress(copied)
-            lastReported = copied
-        }
-    }
-    .flatMap { copied in
-        // The destination is a temporary file, so the error contains only the source
-        copied == expectedFileSize
-            ? .success(())
-            : .failure(
-                FileSystemError(
-                    operation: .copy, path: source,
-                    reason: .other("it changed size while being copied")))
-    }
 }

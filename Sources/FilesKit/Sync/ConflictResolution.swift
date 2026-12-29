@@ -37,21 +37,14 @@ struct Conflict: Sendable {
 
     /// Returns the step that keeps the file with the later modification date.
     private func keepingNewest() -> SyncStep {
-        fileAttributes(at: left)
-            .flatMap { left in fileAttributes(at: right).map { right in (left, right) } }
+        flatten(fileAttributes(at: left), fileAttributes(at: right))
             .match(
                 { left, right in
-                    guard let leftDate = left.modificationDate,
-                        let rightDate = right.modificationDate
-                    else {
-                        return .operation(
-                            skip("changed on both sides, and a modification time is unknown"))
-                    }
-                    if leftDate == rightDate {
+                    if left.modificationDate == right.modificationDate {
                         return .operation(skip("changed on both sides at the same time"))
                     }
                     return .operation(
-                        leftDate > rightDate
+                        left.modificationDate > right.modificationDate
                             ? update(from: self.left, to: self.right)
                             : update(from: self.right, to: self.left))
                 },

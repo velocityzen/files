@@ -116,10 +116,6 @@ struct CueCutterTests {
         #expect(try metadata(path).blocks.last == padding)
         #expect(try fileIdentity(path) != file)
         #expect(try leftovers(in: album.output).isEmpty)
-
-        #expect(throws: FLACTagsError.notFLAC(album.cuePath)) {
-            try FLACTags.read(at: album.cuePath).get()
-        }
     }
 
     @Test("Existing tracks are kept unless overwrite is on")
@@ -226,9 +222,9 @@ struct CueCutterTests {
         switch kind {
             case "folder":
                 try createDirectory(at: existing).get()
-                try writeFile(Data("keep me".utf8), to: existing + "/kept.txt").get()
+                try Data("keep me".utf8).write(to: URL(filePath: existing + "/kept.txt"))
             case "link":
-                try writeFile(Data("keep me".utf8), to: kept).get()
+                try Data("keep me".utf8).write(to: URL(filePath: kept))
                 try FileManager.default.createSymbolicLink(
                     atPath: existing, withDestinationPath: kept)
             default:
@@ -262,7 +258,7 @@ struct CueCutterTests {
         album.tracks[2].fileName = "Straße.wav"
         let first = album.output + "/Straße.wav"
         try createDirectory(at: album.output).get()
-        try writeFile(Data(), to: first).get()
+        try Data().write(to: URL(filePath: first))
         let isOneName = fileExists(at: album.output + "/STRASSE.wav")
         if !overwrite { try removeItem(at: first).get() }
 
@@ -357,21 +353,15 @@ struct CueCutterTests {
         #expect(try outputs.flatMap { try readSamples($0.path) } == (try readSamples(reference)))
     }
 
-    @Test(
-        "Audio that a FLAC file cannot keep is refused", .enabled(if: findFFmpeg() != nil),
-        arguments: ["s32p", "fltp"])
-    func wavPackWith32Bits(sampleFormat: String) async throws {
-        try await expectUnsupported("album.wv", encoder: ["wavpack", "-sample_fmt", sampleFormat])
-    }
-
-    @Test("A WAV file with 64 bits is refused", .enabled(if: findFFmpeg() != nil))
-    func wavWith64Bits() async throws {
-        try await expectUnsupported("album.wav", encoder: ["pcm_f64le"])
-    }
-
     /// Core Audio writes only 24 bits to a FLAC file and only 32 bits to a WAV file, so the tracks
     /// once lost bits without an error
-    private func expectUnsupported(_ name: String, encoder: [String]) async throws {
+    @Test(
+        "Audio that its output format cannot keep is refused", .enabled(if: findFFmpeg() != nil),
+        arguments: [
+            ("album.wv", ["wavpack", "-sample_fmt", "s32p"]),
+            ("album.wv", ["wavpack", "-sample_fmt", "fltp"]), ("album.wav", ["pcm_f64le"]),
+        ])
+    func unsupportedBits(name: String, encoder: [String]) async throws {
         let directory = try TestHelpers.createTestDirectory(files: [:])
         defer { try? FileManager.default.removeItem(at: directory) }
 

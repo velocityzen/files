@@ -1,21 +1,8 @@
-import Foundation
-
-/// Returns the Levenshtein distance between two strings.
-///
-/// This is the minimum number of edits that change one string to the other. An edit adds, removes
-/// or replaces one character.
-///
-/// - Parameters:
-///   - s1: The first string.
-///   - s2: The second string.
-/// - Returns: The number of edits, which is 0 for equal strings.
-func levenshteinDistance(_ s1: String, _ s2: String) -> Int {
-    levenshteinDistance(Array(s1), Array(s2))
-}
-
 /// Returns the Levenshtein distance between the characters of two strings.
 ///
-/// The usual algorithm fills a matrix of distances. This function keeps only one row of it.
+/// This is the minimum number of edits that change one string to the other. An edit adds, removes
+/// or replaces one character. The usual algorithm fills a matrix of distances. This function keeps
+/// only one row of it.
 func levenshteinDistance(_ s1: [Character], _ s2: [Character]) -> Int {
     if s1.isEmpty { return s2.count }
     if s2.isEmpty { return s1.count }
@@ -39,24 +26,6 @@ func levenshteinDistance(_ s1: [Character], _ s2: [Character]) -> Int {
     }
 
     return row[s2.count]
-}
-
-/// Returns the similarity of two strings.
-///
-/// - Parameters:
-///   - s1: The first string.
-///   - s2: The second string.
-/// - Returns: A value from 0.0 to 1.0. Equal strings have the similarity 1.0. Strings without a
-///   common character have the similarity 0.0.
-func stringSimilarity(_ s1: String, _ s2: String) -> Double {
-    stringSimilarity(Array(s1), Array(s2))
-}
-
-/// Returns the similarity of the characters of two strings, as a value from 0.0 to 1.0.
-func stringSimilarity(_ s1: [Character], _ s2: [Character]) -> Double {
-    let maxLength = max(s1.count, s2.count)
-    return maxLength == 0
-        ? 1.0 : similarity(distance: levenshteinDistance(s1, s2), maxLength: maxLength)
 }
 
 /// Returns the similarity of two strings with a known distance.
@@ -159,29 +128,6 @@ struct CharacterCounts: Sendable {
         let notSmaller = difference & tops
         // This makes 0x7F of each byte whose top bit is set, and 0 of the others
         return difference & (notSmaller &- (notSmaller >> 7))
-    }
-}
-
-/// Returns the Levenshtein distance between two strings, up to a limit.
-///
-/// - Parameters:
-///   - s1: The characters of the first string, each as a number.
-///   - s2: The characters of the second string, each as a number.
-///   - limit: The maximum distance.
-///   - row: Memory for the calculation. Use the same array for many pairs, to save time.
-/// - Returns: The distance, or `nil` if it is larger than the limit.
-func levenshteinDistance(
-    _ s1: ArraySlice<Int32>, _ s2: ArraySlice<Int32>, limit: Int, row: inout [Int]
-) -> Int? {
-    if row.count <= s2.count {
-        row = Array(repeating: 0, count: s2.count + 1)
-    }
-    return s1.withUnsafeBufferPointer { s1 in
-        s2.withUnsafeBufferPointer { s2 in
-            row.withUnsafeMutableBufferPointer { row in
-                levenshteinDistance(s1, s2, limit: limit, row: row)
-            }
-        }
     }
 }
 

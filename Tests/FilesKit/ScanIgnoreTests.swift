@@ -23,7 +23,7 @@ struct ScanIgnoreTests {
             left: leftDir.path(percentEncoded: false),
             right: rightDir.path(percentEncoded: false),
             ignore: Ignore(patterns: ["node_modules/"])
-        ).unwrap()
+        ).get()
 
         #expect(diff.onlyInLeft == ["keep.txt"])
     }
@@ -45,7 +45,7 @@ struct ScanIgnoreTests {
             left: leftDir.path(percentEncoded: false),
             right: rightDir.path(percentEncoded: false),
             ignore: Ignore(patterns: ["build/"])
-        ).unwrap()
+        ).get()
 
         #expect(diff.onlyInLeft == ["build"])
     }
@@ -67,7 +67,7 @@ struct ScanIgnoreTests {
             left: leftDir.path(percentEncoded: false),
             right: rightDir.path(percentEncoded: false),
             ignore: Ignore(patterns: ["logs/", "!logs/keep.txt"])
-        ).unwrap()
+        ).get()
 
         #expect(diff.onlyInLeft.isEmpty)
     }

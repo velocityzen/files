@@ -52,8 +52,8 @@ public func directoryDifference(
     // At least one read must run
     let concurrentReads = max(1, concurrentReads)
 
-    if case .failure(let error) = validateDirectories(leftPath: leftPath, rightPath: rightPath) {
-        return .failure(error)
+    for path in [leftPath, rightPath] where !directoryExists(at: path) {
+        return .failure(.invalidDirectory(path))
     }
 
     let patterns =
@@ -122,9 +122,7 @@ public func directoryDifference(
         let closed = scanned.closed.mapValues {
             SkipReason.closedFolder($0, hasPatterns: !pathPatterns.isEmpty)
         }
-        let whole = closed.isEmpty ? diff : diff.skipping([], closed)
-        return .success(
-            named.newPaths.isEmpty && named.skipped.isEmpty ? whole : whole.merging(named))
+        return .success(diff.skipping([], closed).merging(named))
     } catch let error as DirectoryDifferenceError {
         return .failure(error)
     } catch {
@@ -145,19 +143,6 @@ public enum IncludeOnlyInRight: Sendable {
     ///
     /// These are the folders that have files but no subfolders in the left directory.
     case leafFoldersOnly
-}
-
-/// Makes sure that both paths are directories.
-private func validateDirectories(leftPath: String, rightPath: String) -> Result<
-    Void, DirectoryDifferenceError
-> {
-    guard directoryExists(at: leftPath) else {
-        return .failure(.invalidDirectory(leftPath))
-    }
-    guard directoryExists(at: rightPath) else {
-        return .failure(.invalidDirectory(rightPath))
-    }
-    return .success(())
 }
 
 /// Compares the left files that have a new path from a pattern with the right files at these paths.
@@ -185,7 +170,7 @@ private func namedComparison(
     // Each group has the left files with the same new path, sorted by their own paths
     let groups = Dictionary(grouping: newPaths.paths.keys) { path in
         let newPath = newPaths.paths[path] ?? path
-        return ignoresCase ? newPath.folding(options: .caseInsensitive, locale: nil) : newPath
+        return ignoresCase ? caseFolded(newPath) : newPath
     }
     .values.map { $0.sorted() }
     let owners = Dictionary(
@@ -268,9 +253,10 @@ private func namedComparison(
 
 /// Compares two directories and reports all files that exist only on the right side.
 ///
-/// This lists both directories completely.
+/// This lists both directories completely. Files with equal names always match. If the precision is
+/// less than 1, this looks for similar names among the other files.
 @concurrent
-private func fullComparison(
+func fullComparison(
     leftPath: String,
     rightPath: String,
     left: Scan,
@@ -287,27 +273,34 @@ private func fullComparison(
     let filesRight = right.files.subtracting(named.rightFiles)
         .clear(of: left.skipped, on: leftPath)
 
-    let diff =
-        if matchPrecision >= 1.0 {
-            try await exactComparison(
-                leftPath: leftPath,
-                rightPath: rightPath,
-                filesLeft: filesLeft,
-                filesRight: filesRight,
-                sizes: FileSizes(left: left.sizes, right: right.sizes),
-                concurrentReads: concurrentReads
-            )
-        } else {
-            try await fuzzyComparison(
-                leftPath: leftPath,
-                rightPath: rightPath,
-                filesLeft: filesLeft,
-                filesRight: filesRight,
-                matchPrecision: matchPrecision,
-                sizeTolerance: sizeTolerance,
-                sizes: FileSizes(left: left.sizes, right: right.sizes),
-                concurrentReads: concurrentReads
-            )
-        }
-    return diff.skipping(left.skipped.union(right.skipped), right.closedReasons)
+    let onlyInLeft = filesLeft.subtracting(filesRight)
+    let onlyInRight = filesRight.subtracting(filesLeft)
+    let forms = otherForms(of: filesLeft, in: filesRight)
+    let common = filesLeft.filter(filesRight.contains).subtracting(forms.keys)
+    let pairs = namesakes(
+        left: onlyInLeft, right: onlyInRight, leftPath: leftPath, rightPath: rightPath
+    )
+    .merging(forms) { pair, _ in pair }
+    let unmatchedLeft = onlyInLeft.subtracting(pairs.keys)
+    let unmatchedRight = onlyInRight.subtracting(pairs.values)
+    let fuzzyMatches =
+        matchPrecision < 1.0
+        ? await findFuzzyMatches(
+            leftFiles: unmatchedLeft, rightFiles: unmatchedRight, threshold: matchPrecision) : [:]
+
+    let sizes = FileSizes(left: left.sizes, right: right.sizes)
+    let exact = await comparePairs(
+        common.map { (key: $0, value: $0) } + pairs, leftPath: leftPath, rightPath: rightPath,
+        sizes: sizes, concurrentReads: concurrentReads)
+    let fuzzy = await comparePairs(
+        Array(fuzzyMatches), leftPath: leftPath, rightPath: rightPath,
+        sizeTolerance: sizeTolerance, sizes: sizes, concurrentReads: concurrentReads)
+
+    return DirectoryDifference(
+        exact.merging(fuzzy),
+        onlyInLeft: unmatchedLeft.subtracting(fuzzyMatches.keys),
+        onlyInRight: unmatchedRight.subtracting(fuzzyMatches.values),
+        matches: pairs.merging(fuzzyMatches) { pair, _ in pair }
+    )
+    .skipping(left.skipped.union(right.skipped), right.closedReasons)
 }

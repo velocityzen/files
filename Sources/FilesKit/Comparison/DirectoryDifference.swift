@@ -95,7 +95,7 @@ public struct DirectoryDifference: Sendable, Codable {
     }
 
     /// The number of files in each group, which helps people who read the JSON form.
-    private struct Summary: Codable {
+    private struct Summary: Encodable {
         let onlyInLeftCount: Int
         let onlyInRightCount: Int
         let modifiedCount: Int
@@ -109,20 +109,15 @@ public struct DirectoryDifference: Sendable, Codable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
 
-        let leftArray = try container.decode([String].self, forKey: .onlyInLeft)
-        let rightArray = try container.decode([String].self, forKey: .onlyInRight)
-        let commonArray = try container.decode([String].self, forKey: .common)
-        let modifiedArray = try container.decode([String].self, forKey: .modified)
-
-        self.onlyInLeft = Set(leftArray)
-        self.onlyInRight = Set(rightArray)
-        self.common = Set(commonArray)
-        self.modified = Set(modifiedArray)
+        self.onlyInLeft = try container.decode(Set<String>.self, forKey: .onlyInLeft)
+        self.onlyInRight = try container.decode(Set<String>.self, forKey: .onlyInRight)
+        self.common = try container.decode(Set<String>.self, forKey: .common)
+        self.modified = try container.decode(Set<String>.self, forKey: .modified)
 
         // Files from the first versions have no matches
         self.matches =
             try container.decodeIfPresent([String: String].self, forKey: .matches) ?? [:]
-        self.skipped = Set(try container.decodeIfPresent([String].self, forKey: .skipped) ?? [])
+        self.skipped = try container.decodeIfPresent(Set<String>.self, forKey: .skipped) ?? []
 
         // Files from versions without patterns have no reasons and no new paths
         self.skipReasons =
@@ -130,9 +125,6 @@ public struct DirectoryDifference: Sendable, Codable {
             .mapValues(SkipReason.recorded) ?? [:]
         self.newPaths =
             try container.decodeIfPresent([String: String].self, forKey: .newPaths) ?? [:]
-
-        // The summary is only for people who read the file
-        _ = try? container.decodeIfPresent(Summary.self, forKey: .summary)
     }
 
     /// Writes the JSON form of the difference. The paths are sorted, and there is also a summary.

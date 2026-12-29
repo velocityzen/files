@@ -27,23 +27,19 @@ func hasAllWAVAudio(_ path: String) -> Result<Bool, FileSystemError> {
 }
 
 /// Finds out whether a file that is certainly a WAV file has all its audio.
+///
+/// A file without audio passes, because Core Audio reports that error.
 private func hasAllAudio(inWAV reader: ByteReader) -> Result<Bool, ByteReaderError> {
     ByteSection(reader).form()
         .flatMap { form in form.chunks(layout: .riff) { $0.name == "data" } }
-        .flatMap(hasAllAudio(in:))
-}
-
-/// Finds out whether the last chunk of a list has all the audio that the header describes.
-///
-/// - Parameter chunks: The chunks of a WAV file up to its audio. A list without audio passes, because
-///   Core Audio reports that error.
-private func hasAllAudio(in chunks: [Chunk]) -> Result<Bool, ByteReaderError> {
-    guard let audio = chunks.last, audio.name == "data" else {
-        return .success(true)
-    }
-    return statedLength(of: audio, in: chunks).map { length in
-        length.map { $0 <= audio.content.size } ?? true
-    }
+        .flatMap { chunks in
+            guard let audio = chunks.last, audio.name == "data" else {
+                return .success(true)
+            }
+            return statedLength(of: audio, in: chunks).map { length in
+                length.map { $0 <= audio.content.size } ?? true
+            }
+        }
 }
 
 /// Returns the length of the audio in bytes, or `nil` if the header does not give it.

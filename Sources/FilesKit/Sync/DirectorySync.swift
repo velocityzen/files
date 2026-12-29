@@ -81,12 +81,18 @@ public func directorySync(
     patterns: PathPatterns = PathPatterns(),
     onTagsRead: TagsReadHandler? = nil
 ) async -> AsyncStream<OperationResult> {
+    /// Reports an error that prevents the sync.
+    func failed(_ error: any Error, text: String? = nil) -> AsyncStream<OperationResult> {
+        let operation = FileOperation.compareOperation(
+            leftPath: leftPath, rightPath: rightPath, error: text ?? error.localizedDescription)
+        return AsyncStream { continuation in
+            continuation.failure(operation: operation, error: error)
+            continuation.finish()
+        }
+    }
+
     if case .twoWay = mode, !patterns.isEmpty {
-        let error = DirectorySyncError.patternsInTwoWaySync
-        return .fastFail(
-            on: FileOperation.compareOperation(
-                leftPath: leftPath, rightPath: rightPath, error: error.localizedDescription),
-            with: error)
+        return failed(DirectorySyncError.patternsInTwoWaySync)
     }
 
     let rightMode: IncludeOnlyInRight =
@@ -101,10 +107,7 @@ public func directorySync(
     // destination, a sync with deletions deletes the source. If the destination is inside the
     // source, each sync copies the destination into itself.
     if let (inner, outer) = nested(leftPath, rightPath) {
-        return .fastFail(
-            on: FileOperation.compareOperation(
-                leftPath: leftPath, rightPath: rightPath, error: "\(inner) is inside \(outer)"),
-            with: DirectorySyncError.nestedDirectories(inner, outer))
+        return failed(DirectorySyncError.nestedDirectories(inner, outer))
     }
 
     let ignore =
@@ -126,10 +129,7 @@ public func directorySync(
     )
 
     if Task.isCancelled {
-        return .fastFail(
-            on: FileOperation.compareOperation(
-                leftPath: leftPath, rightPath: rightPath, error: "cancelled"),
-            with: CancellationError())
+        return failed(CancellationError(), text: "cancelled")
     }
 
     let diff: DirectoryDifference
@@ -137,27 +137,14 @@ public func directorySync(
         case .success(let result):
             diff = result
         case .failure(let diffError):
-            let error = DirectorySyncError.from(error: diffError)
-            let operation = FileOperation.compareOperation(
-                leftPath: leftPath,
-                rightPath: rightPath,
-                error: error.localizedDescription
-            )
-
-            return .fastFail(
-                on: operation,
-                with: error
-            )
+            return failed(DirectorySyncError.from(error: diffError))
     }
 
     if case .oneWay = mode, deletions, !allowEmptySource, !diff.hasLeftFiles,
         !diff.onlyInRight.isEmpty
     {
-        let error = DirectorySyncError.emptySource(leftPath, deletions: diff.onlyInRight.count)
-        return .fastFail(
-            on: FileOperation.compareOperation(
-                leftPath: leftPath, rightPath: rightPath, error: error.localizedDescription),
-            with: error)
+        return failed(
+            DirectorySyncError.emptySource(leftPath, deletions: diff.onlyInRight.count))
     }
 
     // Operations have absolute paths. Resolve the two directories only once.
@@ -224,12 +211,7 @@ public func directorySync(
                 }
                 return .flush(operations: operations, failures: failures)
             case .failure(let diffError):
-                let error = DirectorySyncError.from(error: diffError)
-                return .fastFail(
-                    on: FileOperation.compareOperation(
-                        leftPath: leftPath, rightPath: rightPath,
-                        error: error.localizedDescription),
-                    with: error)
+                return failed(DirectorySyncError.from(error: diffError))
         }
     }
 
@@ -250,8 +232,6 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
     case invalidDirectory(String)
     /// A directory or a file cannot be read. The text gives the reason.
     case accessDenied(String)
-    /// An operation failed. The text gives the reason.
-    case operationFailed(String)
     /// The sync did not delete the old right file, because the copy of this left file failed.
     case keptWithoutCopy(of: String)
     /// The first directory is inside the second one, so the sync cannot keep their files apart.
@@ -278,7 +258,6 @@ public enum DirectorySyncError: Error, Sendable, LocalizedError {
             case .invalidDirectory(let path): "Invalid directory: \(path)"
             case .accessDenied(let message): "Access denied: \(message)"
             case .keptWithoutCopy(let path): "Kept, because the copy of \(path) failed"
-            case .operationFailed(let message): "Operation failed: \(message)"
         }
     }
 
@@ -301,16 +280,9 @@ private func nested(_ left: String, _ right: String) -> (inner: String, outer: S
     let resolve = { (path: String) in
         URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().pathComponents
     }
-    let (leftComponents, rightComponents) = (resolve(left), resolve(right))
-    if leftComponents.count > rightComponents.count,
-        leftComponents.starts(with: rightComponents)
-    {
-        return (left, right)
+    let directories: [(inner: String, outer: String)] = [(left, right), (right, left)]
+    return directories.first { inner, outer in
+        let (inner, outer) = (resolve(inner), resolve(outer))
+        return inner.count > outer.count && inner.starts(with: outer)
     }
-    if rightComponents.count > leftComponents.count,
-        rightComponents.starts(with: leftComponents)
-    {
-        return (right, left)
-    }
-    return nil
 }

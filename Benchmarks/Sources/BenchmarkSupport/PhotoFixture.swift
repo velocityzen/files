@@ -40,8 +40,8 @@ public struct PhotoFixture: Sendable {
         let sample = try Data(contentsOf: URL(filePath: MediaFixture.sample(Self.photo)))
         for index in 0..<count {
             // Each folder has its own date. The new date has the same number of bytes.
-            let day = Self.twoDigits(index / 10 % 28 + 1)
-            let month = Self.twoDigits(index / 280 % 12 + 1)
+            let day = AlbumFixture.twoDigits(index / 10 % 28 + 1)
+            let month = AlbumFixture.twoDigits(index / 280 % 12 + 1)
             var photo = sample
             while let date = photo.range(of: Data("2003:12:04".utf8)) {
                 photo.replaceSubrange(date, with: Data("2026:\(month):\(day)".utf8))
@@ -51,8 +51,8 @@ public struct PhotoFixture: Sendable {
 
             let name = "photo-\(index).jpg"
             let path = "album \(index / 10)/\(name)"
-            try write(photo, to: "\(left)/\(path)")
-            try write(
+            try MediaFixture.write(photo, to: "\(left)/\(path)")
+            try MediaFixture.write(
                 photo, to: "\(right)/\(isNamedByTags ? "2026/\(month)-\(day)/\(name)" : path)")
         }
     }
@@ -63,15 +63,4 @@ public struct PhotoFixture: Sendable {
     }
 
     private static let photo = "exiftool/image/Canon.jpg"
-
-    private static func twoDigits(_ number: Int) -> String {
-        number < 10 ? "0\(number)" : "\(number)"
-    }
-
-    private func write(_ data: Data, to path: String) throws {
-        try FileManager.default.createDirectory(
-            atPath: (path as NSString).deletingLastPathComponent,
-            withIntermediateDirectories: true)
-        try data.write(to: URL(fileURLWithPath: path))
-    }
 }

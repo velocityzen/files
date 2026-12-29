@@ -16,8 +16,10 @@ func temporaryDirectory(prefix: String) -> Bracket<String, FileSystemError> {
             return OngoingWork.shared.creating { createDirectory(at: path) }.as(path)
         },
         dispose: { path in
-            defer { OngoingWork.shared.remove([path]) }
-            return discardingFailure(removeItemIfPresent)(path)
+            // An error of the cleanup must not replace the result of the work before it
+            _ = removeItem(at: path)
+            OngoingWork.shared.remove([path])
+            return .success(())
         }
     )
 }
@@ -64,10 +66,21 @@ private func temporaryItems(_ paths: [String]) -> Bracket<[String], FileSystemEr
 }
 
 /// Opens a file to read it, and closes it when the body of the bracket returns.
+///
+/// This follows symbolic links.
 func openForReading(_ path: String) -> Bracket<OpenFile, FileSystemError> {
     Bracket(
-        acquire: { openFileDescriptor(forReadingAt: path) },
-        dispose: closeFileDescriptor
+        acquire: {
+            let descriptor = open(path, O_RDONLY | O_CLOEXEC)
+            return descriptor >= 0
+                ? .success(OpenFile(descriptor: descriptor, path: path))
+                : .failure(posixFailure(.read, path: path))
+        },
+        dispose: { file in
+            // No data can be lost, so an error does not matter
+            _ = close(file.descriptor)
+            return .success(())
+        }
     )
 }
 
@@ -77,7 +90,14 @@ func openForReading(_ path: String) -> Bracket<OpenFile, FileSystemError> {
 /// never go to a different file.
 func createForWriting(_ path: String) -> Bracket<OutputFile, FileSystemError> {
     Bracket(
-        acquire: { createFileDescriptor(forWritingAt: path) },
+        acquire: {
+            OngoingWork.shared.creating {
+                let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
+                return descriptor >= 0
+                    ? .success(OutputFile(descriptor: descriptor, path: path))
+                    : .failure(posixFailure(.write, path: path))
+            }
+        },
         dispose: closeFileDescriptor
     )
 }
@@ -87,16 +107,12 @@ func createForWriting(_ path: String) -> Bracket<OutputFile, FileSystemError> {
 /// The file must already exist, and its content stays.
 func openForUpdating(_ path: String) -> Bracket<OutputFile, FileSystemError> {
     Bracket(
-        acquire: { openFileDescriptor(forUpdatingAt: path) },
+        acquire: {
+            let descriptor = open(path, O_WRONLY | O_CLOEXEC)
+            return descriptor >= 0
+                ? .success(OutputFile(descriptor: descriptor, path: path))
+                : .failure(posixFailure(.write, path: path))
+        },
         dispose: closeFileDescriptor
     )
-}
-
-/// Returns a cleanup function that always succeeds.
-///
-/// If a cleanup fails, its error must not replace the result of the work before it.
-private func discardingFailure(
-    _ cleanup: @escaping (String) -> Result<Void, FileSystemError>
-) -> (String) -> Result<Void, FileSystemError> {
-    { path in cleanup(path).orElse { _ in .success(()) } }
 }

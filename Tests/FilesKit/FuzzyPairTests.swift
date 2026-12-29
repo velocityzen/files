@@ -111,7 +111,7 @@ struct FuzzyPairTests {
             right: rightDir.path(percentEncoded: false),
             ignore: Ignore(patterns: []),
             matchPrecision: 0.8
-        ).unwrap()
+        ).get()
 
         #expect(diff.modified == ["report.txt"])
         #expect(diff.matches == ["report.txt": "reprot.txt"])
@@ -165,7 +165,7 @@ struct FuzzyPairTests {
             ))
 
         #expect(results.failed == 0)
-        #expect(results.operations.count == 1)
+        #expect(results.operations.map(\.type) == [.update])
         #expect(
             try TestHelpers.readFile(at: leftDir.appendingPathComponent("notes1.txt"))
                 == "newer right")

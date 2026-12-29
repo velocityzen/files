@@ -75,18 +75,6 @@ enum TestHelpers {
         FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
     }
 
-    /// Gets the modification date of a file
-    /// - Parameter url: URL of the file
-    /// - Returns: Modification date of the file
-    static func getModificationDate(of url: URL) throws -> Date {
-        let attrs = try FileManager.default.attributesOfItem(
-            atPath: url.path(percentEncoded: false))
-        guard let date = attrs[.modificationDate] as? Date else {
-            throw CocoaError(.fileReadUnknown)
-        }
-        return date
-    }
-
     /// Creates a JSON file from a DirectoryDifference
     /// - Parameter diff: The DirectoryDifference to serialize
     /// - Returns: Path to the created JSON file
@@ -103,27 +91,9 @@ enum TestHelpers {
         return jsonFile.path(percentEncoded: false)
     }
 
-    /// Creates two JSON comparison files for testing
-    /// - Parameters:
-    ///   - left: Left DirectoryDifference
-    ///   - right: Right DirectoryDifference
-    /// - Returns: Tuple of (leftFilePath, rightFilePath)
-    static func createJSONComparisonFiles(
-        left: DirectoryDifference,
-        right: DirectoryDifference
-    ) throws -> (String, String) {
-        let leftFile = try createJSONFile(diff: left)
-        let rightFile = try createJSONFile(diff: right)
-        return (leftFile, rightFile)
-    }
-
     /// Collects every result from a sync stream
     static func collect(_ stream: AsyncStream<OperationResult>) async -> [OperationResult] {
-        var results: [OperationResult] = []
-        for await result in stream {
-            results.append(result)
-        }
-        return results
+        await stream.reduce(into: []) { $0.append($1) }
     }
 
     /// Whether the volume that holds the test directories can clone files, so a copy on it

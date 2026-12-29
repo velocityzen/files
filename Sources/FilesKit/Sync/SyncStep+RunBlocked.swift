@@ -14,7 +14,9 @@ func runBlocked(
     let withTemporaryFiles = temporaryFiles(
         in: replacements.map { nearestFolder(of: $0.copy.relativePath, in: directory) })
     _ = withTemporaryFiles { temporaries -> Result<Void, FileSystemError> in
-        let copies = zip(replacements, temporaries).map(BlockedCopy.init)
+        let copies = zip(replacements, temporaries).map {
+            BlockedCopy(replacement: $0, temporary: $1)
+        }
         let complete = withPlace(copies.map { $0.completed() }, in: directory)
         // Between the deletion and the move, only the temporary files have the content
         let placed = OngoingWork.shared.withoutInterruption { place(complete, in: directory) }
@@ -32,11 +34,6 @@ private struct BlockedCopy {
     let temporary: String
     /// The number of bytes in the file, or the reason why there is no new file.
     var result: Result<Int64, FileSystemError> = .success(0)
-
-    init(_ replacement: Replacement, _ temporary: String) {
-        self.replacement = replacement
-        self.temporary = temporary
-    }
 
     var isComplete: Bool {
         if case .success = result { true } else { false }
@@ -134,7 +131,7 @@ private func move(_ temporary: String, to destination: String) -> Result<Void, F
     if itemKind(at: destination) == .folder {
         removeFolders(at: destination)
     }
-    return createDirectory(at: (destination as NSString).deletingLastPathComponent)
+    return createDirectory(at: destination.parentPath)
         .flatMap { _ in moveItem(at: temporary, to: destination) }
 }
 

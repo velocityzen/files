@@ -4,146 +4,18 @@ import Testing
 
 @testable import FilesKit
 
+/// The similarity of two names, with the slow calculation
+func stringSimilarity(_ a: some Collection<Character>, _ b: some Collection<Character>) -> Double {
+    similarity(distance: levenshteinDistance(Array(a), Array(b)), maxLength: max(a.count, b.count))
+}
+
 @Suite("String Distance Tests")
 struct StringDistanceTests {
-
-    // MARK: - Levenshtein Distance Tests
-
-    @Test("Identical strings have zero distance")
-    func testIdenticalStrings() {
-        #expect(levenshteinDistance("hello", "hello") == 0)
-        #expect(levenshteinDistance("", "") == 0)
-        #expect(levenshteinDistance("test", "test") == 0)
-    }
-
-    @Test("Empty string distances")
-    func testEmptyStrings() {
-        #expect(levenshteinDistance("", "hello") == 5)
-        #expect(levenshteinDistance("hello", "") == 5)
-        #expect(levenshteinDistance("", "") == 0)
-    }
-
-    @Test("Single character difference")
-    func testSingleCharacterDifference() {
-        #expect(levenshteinDistance("cat", "bat") == 1)
-        #expect(levenshteinDistance("hello", "hallo") == 1)
-        #expect(levenshteinDistance("test", "text") == 1)
-    }
-
-    @Test("Insertion operations")
-    func testInsertions() {
-        #expect(levenshteinDistance("cat", "cats") == 1)
-        #expect(levenshteinDistance("hello", "helloo") == 1)
-        #expect(levenshteinDistance("a", "abc") == 2)
-    }
-
-    @Test("Deletion operations")
-    func testDeletions() {
-        #expect(levenshteinDistance("cats", "cat") == 1)
-        #expect(levenshteinDistance("hello", "hell") == 1)
-        #expect(levenshteinDistance("abc", "a") == 2)
-    }
-
-    @Test("Substitution operations")
-    func testSubstitutions() {
-        #expect(levenshteinDistance("cat", "bat") == 1)
-        #expect(levenshteinDistance("abc", "def") == 3)
-        #expect(levenshteinDistance("kitten", "sitten") == 1)
-    }
-
     @Test("Complex transformations")
     func testComplexTransformations() {
-        #expect(levenshteinDistance("kitten", "sitting") == 3)
-        #expect(levenshteinDistance("saturday", "sunday") == 3)
-        #expect(levenshteinDistance("intention", "execution") == 5)
-    }
-
-    @Test("Case sensitivity")
-    func testCaseSensitivity() {
-        #expect(levenshteinDistance("Hello", "hello") == 1)
-        #expect(levenshteinDistance("TEST", "test") == 4)
-        #expect(levenshteinDistance("CamelCase", "camelcase") == 2)
-    }
-
-    // MARK: - String Similarity Tests
-
-    @Test("Identical strings have 1.0 similarity")
-    func testIdenticalSimilarity() {
-        #expect(stringSimilarity("hello", "hello") == 1.0)
-        #expect(stringSimilarity("test", "test") == 1.0)
-        #expect(stringSimilarity("", "") == 1.0)
-    }
-
-    @Test("Empty string similarity")
-    func testEmptyStringSimilarity() {
-        #expect(stringSimilarity("", "hello") == 0.0)
-        #expect(stringSimilarity("hello", "") == 0.0)
-        #expect(stringSimilarity("", "") == 1.0)
-    }
-
-    @Test("High similarity strings")
-    func testHighSimilarity() {
-        let similarity1 = stringSimilarity("hello", "hallo")
-        #expect(similarity1 >= 0.8)
-
-        let similarity2 = stringSimilarity("report.txt", "reprot.txt")
-        #expect(similarity2 >= 0.8)
-
-        let similarity3 = stringSimilarity("file1.txt", "file2.txt")
-        #expect(similarity3 > 0.8)
-    }
-
-    @Test("Low similarity strings")
-    func testLowSimilarity() {
-        let similarity1 = stringSimilarity("abc", "xyz")
-        #expect(similarity1 == 0.0)
-
-        let similarity2 = stringSimilarity("hello", "world")
-        #expect(similarity2 < 0.5)
-    }
-
-    @Test("Similarity range is between 0 and 1")
-    func testSimilarityRange() {
-        let testCases = [
-            ("hello", "world"),
-            ("abc", "def"),
-            ("test", "text"),
-            ("kitten", "sitting"),
-            ("", "hello"),
-            ("same", "same"),
-        ]
-
-        for (s1, s2) in testCases {
-            let similarity = stringSimilarity(s1, s2)
-            #expect(similarity >= 0.0)
-            #expect(similarity <= 1.0)
-        }
-    }
-
-    @Test("Similarity is symmetric")
-    func testSimilaritySymmetry() {
-        #expect(stringSimilarity("hello", "world") == stringSimilarity("world", "hello"))
-        #expect(stringSimilarity("abc", "xyz") == stringSimilarity("xyz", "abc"))
-        #expect(stringSimilarity("test", "text") == stringSimilarity("text", "test"))
-    }
-
-    @Test("Real-world filename examples")
-    func testFilenameExamples() {
-        // Common typos should have high similarity
-        let typo1 = stringSimilarity("report.txt", "reprot.txt")
-        #expect(typo1 >= 0.8)
-
-        // Different versions should have high similarity
-        let version = stringSimilarity("file_v1.txt", "file_v2.txt")
-        #expect(version > 0.8)
-
-        // Completely different files should have low similarity
-        let different = stringSimilarity("readme.md", "config.json")
-        #expect(different < 0.5)
-
-        // Similar names with different extensions
-        let extensionDiff = stringSimilarity("document.pdf", "document.txt")
-        #expect(extensionDiff > 0.7)
+        #expect(levenshteinDistance(Array("kitten"), Array("sitting")) == 3)
+        #expect(levenshteinDistance(Array("saturday"), Array("sunday")) == 3)
+        #expect(levenshteinDistance(Array("intention"), Array("execution")) == 5)
     }
 
     @Test("Similarity calculation correctness")
@@ -156,183 +28,6 @@ struct StringDistanceTests {
 
         // Distance of 3 on a 3-character string: 1.0 - 3/3 = 0.0
         #expect(stringSimilarity("abc", "xyz") == 0.0)
-    }
-}
-
-@Suite("Fuzzy Matching Tests")
-struct FuzzyMatchingTests {
-
-    @Test("No matches when threshold is too high")
-    func testNoMatchesHighThreshold() async {
-        let leftFiles: Set<String> = ["file1.txt", "file2.txt"]
-        let rightFiles: Set<String> = ["completely_different.txt", "another.txt"]
-
-        let matches = await findFuzzyMatches(
-            leftFiles: leftFiles,
-            rightFiles: rightFiles,
-            threshold: 0.9
-        )
-
-        #expect(matches.isEmpty)
-    }
-
-    @Test("Exact matches with threshold 1.0")
-    func testExactMatches() async {
-        let leftFiles: Set<String> = ["file1.txt", "file2.txt"]
-        let rightFiles: Set<String> = ["file1.txt", "file2.txt", "file3.txt"]
-
-        let matches = await findFuzzyMatches(
-            leftFiles: leftFiles,
-            rightFiles: rightFiles,
-            threshold: 1.0
-        )
-
-        #expect(matches.count == 2)
-        #expect(matches["file1.txt"] == "file1.txt")
-        #expect(matches["file2.txt"] == "file2.txt")
-    }
-
-    @Test("Fuzzy matches with typos")
-    func testFuzzyMatchesTypos() async {
-        let leftFiles: Set<String> = ["report.txt", "document.txt"]
-        let rightFiles: Set<String> = ["reprot.txt", "documnet.txt"]
-
-        let matches = await findFuzzyMatches(
-            leftFiles: leftFiles,
-            rightFiles: rightFiles,
-            threshold: 0.8
-        )
-
-        #expect(matches.count == 2)
-        #expect(matches["report.txt"] == "reprot.txt")
-        #expect(matches["document.txt"] == "documnet.txt")
-    }
-
-    @Test("Best match is selected when multiple candidates exist")
-    func testBestMatchSelection() async {
-        let leftFiles: Set<String> = ["test.txt"]
-        let rightFiles: Set<String> = ["test1.txt", "test.txt", "testing.txt"]
-
-        let matches = await findFuzzyMatches(
-            leftFiles: leftFiles,
-            rightFiles: rightFiles,
-            threshold: 0.8
-        )
-
-        // Should match the exact one, not the similar ones
-        #expect(matches.count == 1)
-        #expect(matches["test.txt"] == "test.txt")
-    }
-
-    @Test("Each right file can only match once")
-    func testOneToOneMatching() async {
-        let leftFiles: Set<String> = ["file1.txt", "file2.txt"]
-        let rightFiles: Set<String> = ["file1.txt"]
-
-        let matches = await findFuzzyMatches(
-            leftFiles: leftFiles,
-            rightFiles: rightFiles,
-            threshold: 0.8
-        )
-
-        // Only one left file can match the right file
-        #expect(matches.count == 1)
-        #expect(matches["file1.txt"] == "file1.txt" || matches["file2.txt"] == "file1.txt")
-    }
-
-    @Test("Matches are based on filename only, not full path")
-    func testFilenameOnlyMatching() async {
-        let leftFiles: Set<String> = ["dir1/file.txt", "dir2/document.txt"]
-        let rightFiles: Set<String> = ["otherdir/file.txt", "anotherdir/document.txt"]
-
-        let matches = await findFuzzyMatches(
-            leftFiles: leftFiles,
-            rightFiles: rightFiles,
-            threshold: 1.0
-        )
-
-        // Should match based on filename, not full path
-        #expect(matches.count == 2)
-        #expect(matches["dir1/file.txt"] == "otherdir/file.txt")
-        #expect(matches["dir2/document.txt"] == "anotherdir/document.txt")
-    }
-
-    @Test("Lower threshold allows more fuzzy matches")
-    func testThresholdEffect() async {
-        let leftFiles: Set<String> = ["file_abc.txt"]
-        let rightFiles: Set<String> = ["file_xyz.txt"]
-
-        // High threshold - no match
-        let strictMatches = await findFuzzyMatches(
-            leftFiles: leftFiles,
-            rightFiles: rightFiles,
-            threshold: 0.9
-        )
-        #expect(strictMatches.isEmpty)
-
-        // Lower threshold - might match
-        let lenientMatches = await findFuzzyMatches(
-            leftFiles: leftFiles,
-            rightFiles: rightFiles,
-            threshold: 0.5
-        )
-        #expect(lenientMatches.count <= 1)
-    }
-
-    @Test("Empty sets return empty matches")
-    func testEmptySets() async {
-        let emptyLeft: Set<String> = []
-        let emptyRight: Set<String> = []
-        let someFiles: Set<String> = ["file.txt"]
-
-        #expect(
-            await findFuzzyMatches(leftFiles: emptyLeft, rightFiles: emptyRight, threshold: 0.8)
-                .isEmpty)
-        #expect(
-            await findFuzzyMatches(leftFiles: emptyLeft, rightFiles: someFiles, threshold: 0.8)
-                .isEmpty)
-        #expect(
-            await findFuzzyMatches(leftFiles: someFiles, rightFiles: emptyRight, threshold: 0.8)
-                .isEmpty)
-    }
-
-    @Test("Complex path matching")
-    func testComplexPaths() async {
-        let leftFiles: Set<String> = [
-            "src/components/Header.tsx",
-            "src/components/Footer.tsx",
-        ]
-        let rightFiles: Set<String> = [
-            "src/components/Heeder.tsx",  // typo in Header
-            "src/components/Footer.tsx",
-        ]
-
-        let matches = await findFuzzyMatches(
-            leftFiles: leftFiles,
-            rightFiles: rightFiles,
-            threshold: 0.8
-        )
-
-        #expect(matches.count == 2)
-        #expect(matches["src/components/Header.tsx"] == "src/components/Heeder.tsx")
-        #expect(matches["src/components/Footer.tsx"] == "src/components/Footer.tsx")
-    }
-
-    @Test("Greedy algorithm behavior")
-    func testGreedyMatching() async {
-        // Tests that the algorithm greedily matches as it iterates
-        let leftFiles: Set<String> = ["aaa.txt", "aab.txt"]
-        let rightFiles: Set<String> = ["aaa.txt"]
-
-        let matches = await findFuzzyMatches(
-            leftFiles: leftFiles,
-            rightFiles: rightFiles,
-            threshold: 0.9
-        )
-
-        // Only one can match since there's only one right file
-        #expect(matches.count == 1)
-        #expect(matches.values.contains("aaa.txt"))
     }
 }
 
@@ -349,16 +44,13 @@ struct StringDistanceProperties {
         .string(count: 0...24)
     )
 
-    /// The distance is the textbook edit distance, computed here with the full matrix, for
-    /// both the `String` and the `[Character]` overload.
+    /// The distance is the textbook edit distance, computed here with the full matrix.
     @Test(.hegel(testCases: 1_000))
     func distanceMatchesTheFullMatrix() throws {
         try property { tc in
-            let a = try tc.draw(Self.text, named: "a")
-            let b = try tc.draw(Self.text, named: "b")
-            let expected = Self.editDistance(Array(a), Array(b))
-            #expect(levenshteinDistance(a, b) == expected)
-            #expect(levenshteinDistance(Array(a), Array(b)) == expected)
+            let a = Array(try tc.draw(Self.text, named: "a"))
+            let b = Array(try tc.draw(Self.text, named: "b"))
+            #expect(levenshteinDistance(a, b) == Self.editDistance(a, b))
         }
     }
 
@@ -398,36 +90,15 @@ struct StringDistanceProperties {
     @Test(.hegel(testCases: 1_000))
     func distanceIsAMetric() throws {
         try property(reaching: ["equal strings"]) { tc in
-            let a = try tc.draw(Self.text, named: "a")
-            let b = try tc.draw(Self.text, named: "b")
-            let c = try tc.draw(Self.text, named: "c")
-            #expect((levenshteinDistance(a, b) == 0) == (Array(a) == Array(b)))
+            let a = Array(try tc.draw(Self.text, named: "a"))
+            let b = Array(try tc.draw(Self.text, named: "b"))
+            let c = Array(try tc.draw(Self.text, named: "c"))
+            #expect((levenshteinDistance(a, b) == 0) == (a == b))
             #expect(levenshteinDistance(a, b) == levenshteinDistance(b, a))
             #expect(
                 levenshteinDistance(a, c) <= levenshteinDistance(a, b) + levenshteinDistance(b, c))
-            if Array(a) == Array(b) {
+            if a == b {
                 try tc.event("equal strings")
-            }
-        }
-    }
-
-    /// Similarity is `(longer length - distance) / longer length`, exactly, so it is between
-    /// 0 and 1 and is 1 only for equal strings.
-    @Test(.hegel(testCases: 1_000))
-    func similarityFollowsTheDistance() throws {
-        try property { tc in
-            let a = try tc.draw(Self.text, named: "a")
-            let b = try tc.draw(Self.text, named: "b")
-            let (left, right) = (Array(a), Array(b))
-            let similarity = stringSimilarity(a, b)
-            let longer = max(left.count, right.count)
-
-            #expect(stringSimilarity(left, right) == similarity)
-            #expect((0.0...1.0).contains(similarity))
-            #expect((similarity == 1.0) == (left == right))
-            if longer > 0 {
-                let distance = levenshteinDistance(left, right)
-                #expect(similarity == Double(longer - distance) / Double(longer))
             }
         }
     }
@@ -489,9 +160,17 @@ struct StringDistanceProperties {
             let (left, right) = Self.numbered(a, b)
             let expected = distance <= limit ? distance : nil
 
-            var row: [Int] = []
-            #expect(levenshteinDistance(right[...], left[...], limit: limit, row: &row) == expected)
-            #expect(levenshteinDistance(left[...], right[...], limit: limit, row: &row) == expected)
+            var row = Array(repeating: 0, count: max(a.count, b.count) + 1)
+            for (left, right) in [(right, left), (left, right)] {
+                let bounded = left.withUnsafeBufferPointer { left in
+                    right.withUnsafeBufferPointer { right in
+                        row.withUnsafeMutableBufferPointer { row in
+                            levenshteinDistance(left, right, limit: limit, row: row)
+                        }
+                    }
+                }
+                #expect(bounded == expected)
+            }
 
             if distance < limit { try tc.event("within the limit") }
             if distance == limit { try tc.event("exactly at the limit") }

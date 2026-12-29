@@ -41,17 +41,11 @@ enum OutputFormatter {
 
     /// Prints the `.files` and `.filesignore` files that a command uses, and all warnings.
     static func printConfig(_ config: Config, ignore: Ignore, verbose: Bool) {
-        var hasOutput = false
-
-        if config.hasLoadedFiles {
-            for file in config.loadedFiles {
-                printDiagnostic("Using config: \(file)")
-            }
-            if verbose {
-                printDiagnostic(
-                    ["Config settings:"] + "\(config)".components(separatedBy: "\n"))
-            }
-            hasOutput = true
+        for file in config.loadedFiles {
+            printDiagnostic("Using config: \(file)")
+        }
+        if verbose && config.hasLoadedFiles {
+            printDiagnostic(["Config settings:"] + "\(config)".components(separatedBy: "\n"))
         }
 
         for (file, setting) in config.ignoredSettings {
@@ -71,14 +65,12 @@ enum OutputFormatter {
             )
         }
 
-        if verbose && ignore.hasLoadedFiles {
-            for file in ignore.loadedFiles {
-                printDiagnostic("Using ignore: \(file)")
-            }
-            hasOutput = true
+        let ignoreFiles = verbose ? ignore.loadedFiles : []
+        for file in ignoreFiles {
+            printDiagnostic("Using ignore: \(file)")
         }
 
-        if hasOutput {
+        if config.hasLoadedFiles || !ignoreFiles.isEmpty {
             printDiagnostic("")
         }
     }
@@ -99,7 +91,6 @@ enum OutputFormatter {
     ///   - results: The last result of each operation.
     ///   - verbose: Pass `true` to list each file.
     ///   - dryRun: Pass `true` if no file was changed.
-    /// - Throws: An exit code if the results cannot be written as JSON.
     static func printResults(
         format: OutputFormat, results: [OperationResult], verbose: Bool, dryRun: Bool
     ) throws {
@@ -133,31 +124,17 @@ enum OutputFormatter {
         }
 
         if !operations.isEmpty {
-            let (copies, updates, deletes, infos) = groupOperations(operations)
-
             printLine()
             let verb = dryRun ? "Would perform" : "Performed"
             printLine("\(verb) \(operations.count) operation(s)")
             printLine()
 
-            if !copies.isEmpty {
-                printOperationList("Copy", operations: copies, verbose: verbose)
-                printLine()
-            }
-
-            if !updates.isEmpty {
-                printOperationList("Update", operations: updates, verbose: verbose)
-                printLine()
-            }
-
-            if !deletes.isEmpty {
-                printOperationList("Delete", operations: deletes, verbose: verbose)
-                printLine()
-            }
-
-            if !infos.isEmpty {
-                printOperationList("Info", operations: infos, verbose: verbose)
-                printLine()
+            for (title, type) in operationTypes {
+                let group = operations.filter { $0.type == type }
+                if !group.isEmpty {
+                    printOperationList(title, operations: group, verbose: verbose)
+                    printLine()
+                }
             }
         }
 
@@ -201,34 +178,32 @@ enum OutputFormatter {
         results.operations.filter { $0.type != .compare && $0.type != .skip }
     }
 
+    /// The types of the operations on files, each with its title.
+    private static let operationTypes: [(String, FileOperation.OperationType)] = [
+        ("Copy", .copy), ("Update", .update), ("Delete", .delete), ("Info", .info),
+    ]
+
     /// Prints a title with the number of operations, and also each operation if `verbose` is
     /// `true`.
-    static func printOperationList(
+    private static func printOperationList(
         _ title: String, operations: [FileOperation], verbose: Bool
     ) {
         printLine("\(title) (\(operations.count))")
         if verbose {
             for operation in operations.sorted(by: { $0.relativePath < $1.relativePath }) {
-                printOperation(operation)
+                let existing = operation.existingPath.map { " (the destination has it as \($0))" }
+                printLine(" \(operation.type) \(operation.pathDescription)\(existing ?? "")")
             }
         }
     }
 
-    /// Prints one operation with its symbol and its paths.
-    static func printOperation(_ operation: FileOperation) {
-        let existing = operation.existingPath.map { " (the destination has it as \($0))" }
-        printLine(" \(operation.type) \(operation.pathDescription)\(existing ?? "")")
-    }
-
     private static func printSummaryFormat(results: [OperationResult], dryRun: Bool) {
         let operations = fileOperations(results)
-        let (copies, updates, deletes, infos) = groupOperations(operations)
 
         printLine("Total operations: \(operations.count)")
-        printLine("Copy: \(copies.count)")
-        printLine("Update: \(updates.count)")
-        printLine("Delete: \(deletes.count)")
-        printLine("Info: \(infos.count)")
+        for (title, type) in operationTypes {
+            printLine("\(title): \(operations.count { $0.type == type })")
+        }
         printLine("Skipped: \(skippedOperations(results).count)")
 
         if !dryRun {
@@ -253,7 +228,6 @@ enum OutputFormatter {
     ///   - diff: The differences.
     ///   - format: The output format.
     ///   - verbose: Pass `true` to list each file.
-    /// - Throws: An exit code if the differences cannot be written as JSON.
     static func printDifferenceResults(
         diff: DirectoryDifference, format: OutputFormat, verbose: Bool
     ) throws {
@@ -268,10 +242,7 @@ enum OutputFormatter {
     }
 
     private static func printDifferenceTextFormat(diff: DirectoryDifference, verbose: Bool) {
-        let totalDifferences =
-            diff.onlyInLeft.count + diff.onlyInRight.count + diff.modified.count
-
-        if totalDifferences == 0 {
+        if !diff.hasDifferences {
             printSkipped(diff)
             let unreadable = diff.unreadableFiles.count
             printLine(
@@ -330,7 +301,7 @@ enum OutputFormatter {
     ///   - matches: The right path for each file that has a different name there.
     ///   - newPaths: The new path for each file to which a pattern applies.
     ///   - verbose: Pass `true` to list each file.
-    static func printFileList(
+    private static func printFileList(
         _ message: String, prefix: String, files: Set<String>, matches: [String: String] = [:],
         newPaths: [String: String] = [:], verbose: Bool
     ) {
@@ -363,29 +334,6 @@ enum OutputFormatter {
         printLine("Skipped: \(diff.skipped.count)")
         printLine(
             "Total files: \(diff.onlyInLeft.count + diff.onlyInRight.count + diff.modified.count + diff.common.count)"
-        )
-    }
-
-    // MARK: - Utility Functions
-
-    /// Groups operations by their type.
-    private static func groupOperations(_ operations: [FileOperation]) -> (
-        copies: [FileOperation],
-        updates: [FileOperation],
-        deletes: [FileOperation],
-        infos: [FileOperation]
-    ) {
-        let grouped = operations.reduce(
-            into: [FileOperation.OperationType: [FileOperation]]()
-        ) { dict, operation in
-            dict[operation.type, default: []].append(operation)
-        }
-
-        return (
-            copies: grouped[.copy] ?? [],
-            updates: grouped[.update] ?? [],
-            deletes: grouped[.delete] ?? [],
-            infos: grouped[.info] ?? []
         )
     }
 }

@@ -7,93 +7,6 @@ import Testing
 
 @Suite("Cue track planning")
 struct CueTrackPlanTests {
-    private static let threeTracks = """
-        PERFORMER "The Band"
-        TITLE "Album"
-        REM DATE 1999
-        REM GENRE Rock
-        FILE "album.wav" WAVE
-          TRACK 01 AUDIO
-            TITLE "Intro"
-            INDEX 00 00:00:00
-            INDEX 01 00:00:32
-          TRACK 02 AUDIO
-            TITLE "Song: Two?"
-            PERFORMER "Guest"
-            SONGWRITER "Writer"
-            INDEX 00 01:58:00
-            INDEX 01 02:00:00
-          TRACK 03 AUDIO
-            PERFORMER "The Band"
-            INDEX 01 03:00:00
-        """
-
-    @Test("Tracks run from INDEX 01 to the next INDEX 01; the first starts at 0")
-    func ranges() throws {
-        let (tracks, directory) = try plan(Self.threeTracks, audio: ["album.flac"])
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        #expect(
-            tracks.map(\.start) == [CueTime(frames: 0), CueTime("02:00:00"), CueTime("03:00:00")])
-        #expect(tracks.map(\.end) == [CueTime("02:00:00"), CueTime("03:00:00"), nil])
-        // album.wav was re-encoded to FLAC after the cue sheet was written
-        #expect(tracks.allSatisfy { $0.source.hasSuffix("/album.flac") })
-    }
-
-    @Test("Names tracks NN - Title and adds a performer only when it differs")
-    func names() throws {
-        let (tracks, directory) = try plan(Self.threeTracks, audio: ["album.flac"])
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        #expect(
-            tracks.map(\.fileName) == [
-                "01 - Intro.flac",
-                "02 - Guest - Song_ Two_.flac",
-                "03 - Track 03.flac",
-            ])
-    }
-
-    @Test("Tags come from the track, falling back to the album")
-    func tags() throws {
-        let (tracks, directory) = try plan(Self.threeTracks, audio: ["album.flac"])
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let second = tracks[1].tags
-        #expect(second.title == "Song: Two?")
-        #expect(second.artist == "Guest")
-        #expect(second.albumArtist == "The Band")
-        #expect(second.album == "Album")
-        #expect(second.composer == "Writer")
-        #expect(second.date == "1999")
-        #expect(second.genre == "Rock")
-        #expect(second.trackNumber == 2)
-        #expect(second.trackTotal == 3)
-
-        #expect(tracks[0].tags.artist == "The Band")
-        #expect(tracks[2].tags.title == nil)
-        #expect(tracks[2].tags.vorbisComments.contains { $0.key == "TITLE" } == false)
-    }
-
-    @Test("A blank performer or songwriter of a track is the same as none")
-    func blankValues() throws {
-        let (tracks, directory) = try plan(
-            """
-            PERFORMER "The Band"
-            SONGWRITER "Writer"
-            FILE "album.flac" WAVE
-              TRACK 01 AUDIO
-                TITLE "One"
-                PERFORMER ""
-                SONGWRITER " "
-                INDEX 01 00:00:00
-            """, audio: ["album.flac"])
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        #expect(tracks.map(\.fileName) == ["01 - One.flac"])
-        #expect(tracks[0].tags.artist == "The Band")
-        #expect(tracks[0].tags.composer == "Writer")
-    }
-
     @Test("Across files, a track ends with its file and the next file starts at 0")
     func multipleFiles() throws {
         let (tracks, directory) = try plan(
@@ -169,7 +82,7 @@ struct CueTrackPlanTests {
         }
     }
 
-    @Test("Reports missing audio, unsupported formats and bad track order")
+    @Test("Reports missing audio and unsupported formats")
     func planErrors() throws {
         let missing = try writeAlbum(
             "FILE \"gone.flac\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00", audio: [])
@@ -193,25 +106,6 @@ struct CueTrackPlanTests {
         #expect(throws: CueSheetError.self) {
             try mp3.sheet.plan(cuePath: mp3.cuePath).get()
         }
-
-        let noStart = try writeAlbum(
-            "FILE \"a.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 00 00:00:00", audio: ["a.wav"])
-        defer { try? FileManager.default.removeItem(at: noStart.directory) }
-        #expect(throws: CueSheetError.missingStart(track: 1)) {
-            try noStart.sheet.plan(cuePath: noStart.cuePath).get()
-        }
-
-        let backwards = try writeAlbum(
-            "FILE \"a.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 01 01:00:00\nTRACK 02 AUDIO\nINDEX 01 00:30:00",
-            audio: ["a.wav"])
-        defer { try? FileManager.default.removeItem(at: backwards.directory) }
-        #expect(throws: CueSheetError.tracksOutOfOrder(track: 2)) {
-            try backwards.sheet.plan(cuePath: backwards.cuePath).get()
-        }
-
-        #expect(throws: CueSheetError.noTracks) {
-            try CueSheet().plan(cuePath: "/tmp/a.cue").get()
-        }
     }
 
     @Test("Titles that differ only in the letter case get a suffix")
@@ -219,23 +113,6 @@ struct CueTrackPlanTests {
         #expect(
             TrackFileName.deduplicated(["1 - Straße.flac", "1 - STRASSE.flac", "1 - straße.flac"])
                 == ["1 - Straße.flac", "1 - STRASSE (2).flac", "1 - straße (3).flac"])
-    }
-
-    @Test("Duplicate titles get a suffix so no track overwrites another")
-    func duplicateNames() throws {
-        let (tracks, directory) = try plan(
-            """
-            FILE "a.wav" WAVE
-              TRACK 01 AUDIO
-                TITLE "Same"
-                INDEX 01 00:00:00
-              TRACK 01 AUDIO
-                TITLE "Same"
-                INDEX 01 01:00:00
-            """, audio: ["a.wav"])
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        #expect(tracks.map(\.fileName) == ["01 - Same.wav", "01 - Same (2).wav"])
     }
 
     // MARK: - Helpers

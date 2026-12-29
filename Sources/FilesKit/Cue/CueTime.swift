@@ -74,21 +74,9 @@ public struct CueTime: Sendable, Hashable, Comparable, CustomStringConvertible {
         guard let rate = Int64(exactly: sampleRate.rounded()), rate > 0 else {
             return .max
         }
-        // Calculate the whole seconds and the other frames separately. The product of all frames
-        // and the rate can overflow, although the number of samples itself fits.
-        let framesPerSecond = Int64(Self.framesPerSecond)
-        let (seconds, leftover) = Int64(frames).quotientAndRemainder(dividingBy: framesPerSecond)
-        let (secondSamples, overflow) = seconds.multipliedReportingOverflow(by: rate)
-        // This is less than one second, so the result is less than the rate and always fits
-        let leftoverSamples = framesPerSecond.dividingFullWidth(
-            leftover.multipliedFullWidth(by: rate)
-        )
-        .quotient
-        let (total, totalOverflow) = secondSamples.addingReportingOverflow(leftoverSamples)
-        guard !overflow, !totalOverflow else {
-            return frames < 0 ? .min : .max
-        }
-        return total
+        // The product can be too large for `Int64`, although the number of samples itself fits
+        let samples = Int128(frames) * Int128(rate) / Int128(Self.framesPerSecond)
+        return Int64(exactly: samples) ?? .max
     }
 
     /// Returns `true` if the first time is before the second.

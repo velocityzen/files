@@ -20,7 +20,7 @@ func findFFmpeg(
 ) -> String? {
     ((environment["PATH"] ?? "").split(separator: ":").map(String.init) + fallbackDirectories)
         .map { ($0 as NSString).appendingPathComponent("ffmpeg") }
-        .first(where: isExecutableFile(at:))
+        .first(where: FileManager.default.isExecutableFile(atPath:))
 }
 
 /// Decodes a Monkey's Audio or WavPack file to a temporary FLAC file, which Core Audio can read.
@@ -29,17 +29,14 @@ func findFFmpeg(
 /// returns. The file has the fastest compression, because it exists only for a short time.
 func decodedWithFFmpeg(_ source: String) -> Bracket<String, CueCutError> {
     BracketDo<CueCutError>()
-        .bind { Bracket.fromAcquire { locateFFmpeg(for: source) } }
+        .bind {
+            Bracket.fromAcquire { .fromOptional(findFFmpeg(), error: .ffmpegNotFound(source)) }
+        }
         .bind { _ in temporaryDirectory(prefix: "files-cut").mapError(CueCutError.fileSystem) }
         .bind { ffmpeg, directory in
             Bracket.fromAcquire { decode(source, with: ffmpeg, into: directory) }
         }
         .map { _, _, decoded in decoded }
-}
-
-/// Finds the FFmpeg program, or fails with an error that names the audio file.
-private func locateFFmpeg(for source: String) -> Result<String, CueCutError> {
-    .fromOptional(findFFmpeg(), error: .ffmpegNotFound(source))
 }
 
 /// Decodes a file into a folder and returns the path of the FLAC file.

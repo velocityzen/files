@@ -123,50 +123,19 @@ public struct Config: Sendable, CustomStringConvertible {
         rightPath: String,
         trustLeft: Bool = true
     ) async -> Config {
-        let filePaths = [
-            URL(fileURLWithPath: leftPath)
-                .appendingPathComponent(".files")
-                .path(percentEncoded: false),
-            URL(fileURLWithPath: rightPath)
-                .appendingPathComponent(".files")
-                .path(percentEncoded: false),
-        ]
+        let paths = [leftPath, rightPath].map { joinPath(absolutePath($0), ".files") }
+        async let leftConfig = read(from: paths[0])
+        async let rightConfig = read(from: paths[1])
+        var left = await leftConfig ?? Config()
+        let right = await rightConfig ?? Config()
 
-        let configs = await withTaskGroup(of: (Int, String, Config?).self) { group in
-            for (index, path) in filePaths.enumerated() {
-                group.addTask {
-                    let config = await read(from: path)
-                    return (index, path, config)
-                }
-            }
-
-            var results: [(Int, String, Config?)] = []
-            for await result in group {
-                results.append(result)
-            }
-            return results
-        }
-
-        let sortedConfigs = configs.sorted { $0.0 < $1.0 }
-        var merged = Config()
-        for (index, path, config) in sortedConfigs {
-            if var config {
-                if index == 0 {
-                    let removed =
-                        (trustLeft ? [] : config.removeDestructiveSettings())
-                        + config.removePatterns()
-                    // The left file cannot decide where files go, so its errors are only warnings
-                    config.warnings = (config.errors + config.warnings).sortedByLine()
-                    config.errors = []
-                    merged.ignoredSettings += removed.map { (file: path, setting: $0) }
-                }
-                merged = merged.merged(with: config)
-                merged.loadedFiles += config.loadedFiles
-                merged.errors += config.errors
-                merged.warnings += config.warnings
-            }
-        }
-
+        let removed = (trustLeft ? [] : left.removeDestructiveSettings()) + left.removePatterns()
+        var merged = left.merged(with: right)
+        merged.ignoredSettings = removed.map { (file: paths[0], setting: $0) }
+        merged.loadedFiles = left.loadedFiles + right.loadedFiles
+        // The left file cannot decide where files go, so its errors are only warnings
+        merged.errors = right.errors
+        merged.warnings = (left.errors + left.warnings).sortedByLine() + right.warnings
         return merged
     }
 
@@ -178,32 +147,18 @@ public struct Config: Sendable, CustomStringConvertible {
     ///
     /// - Returns: The removed settings, each as `key = value`.
     private mutating func removeDestructiveSettings() -> [String] {
-        var removed: [String] = []
-        if let v = matchPrecision {
-            removed.append("matchPrecision = \(v)")
-            matchPrecision = nil
+        func remove<Value>(_ setting: inout Value?, _ name: String) -> String? {
+            defer { setting = nil }
+            return setting.map { "\(name) = \($0)" }
         }
-        if let v = sizeTolerance {
-            removed.append("sizeTolerance = \(v)")
-            sizeTolerance = nil
-        }
-        if let v = deletions {
-            removed.append("deletions = \(v)")
-            deletions = nil
-        }
-        if let v = twoWay {
-            removed.append("twoWay = \(v)")
-            twoWay = nil
-        }
-        if let v = conflictResolution {
-            removed.append("conflictResolution = \(v)")
-            conflictResolution = nil
-        }
-        if let v = noIgnore {
-            removed.append("noIgnore = \(v)")
-            noIgnore = nil
-        }
-        return removed
+        return [
+            remove(&matchPrecision, "matchPrecision"),
+            remove(&sizeTolerance, "sizeTolerance"),
+            remove(&deletions, "deletions"),
+            remove(&twoWay, "twoWay"),
+            remove(&conflictResolution, "conflictResolution"),
+            remove(&noIgnore, "noIgnore"),
+        ].compactMap(\.self)
     }
 
     /// Removes the patterns and returns them, each as `key = value`.

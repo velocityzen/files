@@ -15,14 +15,14 @@ struct SettingsReport {
     /// - Parameter path: The path of the file or of its directory.
     static func check(_ path: String) async -> SettingsReport {
         var isDirectory: ObjCBool = false
-        let isThere = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+        _ = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
         let file =
-            isThere && !isDirectory.boolValue
-            ? path : URL(filePath: path).appending(path: ".files").path(percentEncoded: false)
-        guard let config = await Config.read(from: isThere ? file : path) else {
-            return SettingsReport(missing: isThere ? file : path)
+            isDirectory.boolValue
+            ? URL(filePath: path).appending(path: ".files").path(percentEncoded: false) : path
+        guard let config = await Config.read(from: file) else {
+            return SettingsReport(missing: file)
         }
-        return SettingsReport(path: isThere ? file : path, config)
+        return SettingsReport(path: file, config)
     }
 
     /// Creates the report for a file that does not exist.

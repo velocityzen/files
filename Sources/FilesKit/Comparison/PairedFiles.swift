@@ -1,100 +1,6 @@
 import FP
 import Foundation
 
-/// Compares files that match only if their names are equal.
-@concurrent
-func exactComparison(
-    leftPath: String,
-    rightPath: String,
-    filesLeft: Set<String>,
-    filesRight: Set<String>,
-    sizes: FileSizes,
-    concurrentReads: Int
-) async throws -> DirectoryDifference {
-    let onlyInLeft = filesLeft.subtracting(filesRight)
-    let onlyInRight = filesRight.subtracting(filesLeft)
-    let forms = otherForms(of: filesLeft, in: filesRight)
-    let common = filesLeft.filter(filesRight.contains).subtracting(forms.keys)
-    let pairs = namesakes(
-        left: onlyInLeft, right: onlyInRight, leftPath: leftPath, rightPath: rightPath
-    )
-    .merging(forms) { pair, _ in pair }
-
-    let named = await compareFiles(
-        common,
-        leftPath: leftPath,
-        rightPath: rightPath,
-        sizes: sizes,
-        concurrentReads: concurrentReads
-    )
-    let paired = await comparePairs(
-        pairs, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0, sizes: sizes,
-        concurrentReads: concurrentReads)
-
-    return DirectoryDifference(
-        named.merging(paired),
-        onlyInLeft: onlyInLeft.subtracting(pairs.keys),
-        onlyInRight: onlyInRight.subtracting(pairs.values),
-        matches: pairs
-    )
-}
-
-/// Compares files that match if their names are equal or similar.
-///
-/// Files with equal names always match. This looks for similar names only among the other files.
-@concurrent
-func fuzzyComparison(
-    leftPath: String,
-    rightPath: String,
-    filesLeft: Set<String>,
-    filesRight: Set<String>,
-    matchPrecision: Double,
-    sizeTolerance: Double,
-    sizes: FileSizes,
-    concurrentReads: Int
-) async throws -> DirectoryDifference {
-    let forms = otherForms(of: filesLeft, in: filesRight)
-    let exactCommon = filesLeft.filter(filesRight.contains).subtracting(forms.keys)
-    let pairs = namesakes(
-        left: filesLeft.subtracting(filesRight), right: filesRight.subtracting(filesLeft),
-        leftPath: leftPath, rightPath: rightPath
-    ).merging(forms) { pair, _ in pair }
-    let unmatchedLeft = filesLeft.subtracting(filesRight).subtracting(pairs.keys)
-    let unmatchedRight = filesRight.subtracting(filesLeft).subtracting(pairs.values)
-
-    let fuzzyMatches = await findFuzzyMatches(
-        leftFiles: unmatchedLeft,
-        rightFiles: unmatchedRight,
-        threshold: matchPrecision
-    )
-
-    let exact = await compareFiles(
-        exactCommon,
-        leftPath: leftPath,
-        rightPath: rightPath,
-        sizes: sizes,
-        concurrentReads: concurrentReads
-    )
-    let paired = await comparePairs(
-        pairs, leftPath: leftPath, rightPath: rightPath, sizeTolerance: 0, sizes: sizes,
-        concurrentReads: concurrentReads)
-    let fuzzy = await comparePairs(
-        fuzzyMatches,
-        leftPath: leftPath,
-        rightPath: rightPath,
-        sizeTolerance: sizeTolerance,
-        sizes: sizes,
-        concurrentReads: concurrentReads
-    )
-
-    return DirectoryDifference(
-        exact.merging(paired).merging(fuzzy),
-        onlyInLeft: unmatchedLeft.subtracting(fuzzyMatches.keys),
-        onlyInRight: unmatchedRight.subtracting(fuzzyMatches.values),
-        matches: pairs.merging(fuzzyMatches) { pair, _ in pair }
-    )
-}
-
 /// Finds files with different names that a volume treats as the same name, such as `a` and `A`.
 ///
 /// This looks for each left name on the right side, and for each right name on the left side. The
@@ -102,7 +8,7 @@ func fuzzyComparison(
 /// several names, such as a hard link, is in no pair.
 ///
 /// - Returns: The right path for each left path. A file is in one pair at most.
-private func namesakes(left: Set<String>, right: Set<String>, leftPath: String, rightPath: String)
+func namesakes(left: Set<String>, right: Set<String>, leftPath: String, rightPath: String)
     -> [String: String]
 {
     guard !left.isEmpty, !right.isEmpty else {
@@ -176,10 +82,10 @@ func otherForms(of left: Set<String>, in right: Set<String>) -> [String: String]
     return pairs
 }
 
-/// Compares pairs of files that have different names.
+/// Compares the two files of each pair.
 ///
 /// - Parameters:
-///   - fuzzyMatches: The right path for each left path.
+///   - pairs: The relative paths of the left and the right file of each pair.
 ///   - leftPath: The path of the left directory.
 ///   - rightPath: The path of the right directory.
 ///   - sizeTolerance: The maximum difference in size. With 0, this compares the content.
@@ -188,17 +94,16 @@ func otherForms(of left: Set<String>, in right: Set<String>) -> [String: String]
 /// - Returns: The groups of the pairs, by their left paths.
 @concurrent
 func comparePairs(
-    _ fuzzyMatches: [String: String],
+    _ pairs: [Dictionary<String, String>.Element],
     leftPath: String,
     rightPath: String,
-    sizeTolerance: Double,
+    sizeTolerance: Double = 0,
     sizes: FileSizes,
     concurrentReads: Int
 ) async -> ComparedFiles {
     let leftBase = absolutePath(leftPath)
     let rightBase = absolutePath(rightPath)
     // The tasks receive indexes and not paths, because this is faster for many pairs
-    let pairs = Array(fuzzyMatches)
     let statuses = await Array(pairs.indices).traverseAsync(concurrency: concurrentReads) {
         index -> FileStatus in
         let (left, right) = pairs[index]

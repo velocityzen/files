@@ -6,13 +6,11 @@ struct Song {
     var albumArtist: String?
     var track: Int?
     var disc: Int?
-    var discs: Int?
 
     var data: Data {
         let comments = [
             album.map { "ALBUM=\($0)" }, albumArtist.map { "ALBUMARTIST=\($0)" },
             track.map { "TRACKNUMBER=\($0)" }, disc.map { "DISCNUMBER=\($0)" },
-            discs.map { "DISCTOTAL=\($0)" },
         ].compactMap(\.self)
         let body =
             Self.number(0) + Self.number(comments.count)

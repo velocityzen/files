@@ -2,13 +2,14 @@ import Foundation
 
 // MARK: - Attributes
 
-/// Sets the permissions and the modification date of a file. Values that are `nil` do not change.
+/// Sets the permissions and the modification date of a file.
 func setFileAttributes(_ attributes: FileAttributes, at path: String) -> Result<
     Void, FileSystemError
 > {
-    var values: [FileAttributeKey: Any] = [:]
-    values[.posixPermissions] = attributes.posixPermissions
-    values[.modificationDate] = attributes.modificationDate
+    let values: [FileAttributeKey: Any] = [
+        .posixPermissions: attributes.posixPermissions,
+        .modificationDate: attributes.modificationDate,
+    ]
     return perform(.setAttributes, path: path) { try $0.setAttributes(values, ofItemAtPath: path) }
 }
 

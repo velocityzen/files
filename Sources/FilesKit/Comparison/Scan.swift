@@ -49,55 +49,53 @@ func scanDirectory(at path: String, recursive: Bool, ignore: Ignore)
 {
     let baseURL = URL(fileURLWithPath: path)
 
-    return try await Task.detached {
-        var failures: [(url: URL, problem: String)] = []
-        let enumerator = try directoryEnumerator(
-            at: baseURL,
-            includingPropertiesForKeys: Array(scannedKeys),
-            options: recursive ? [] : [.skipsSubdirectoryDescendants],
-            onError: { failures.append(($0, readingProblem($1))) }
-        )
-        .mapError { _ in DirectoryDifferenceError.accessDenied(path) }
-        .get()
+    var failures: [(url: URL, problem: String)] = []
+    let enumerator = try directoryEnumerator(
+        at: baseURL,
+        includingPropertiesForKeys: Array(scannedKeys),
+        options: recursive ? [] : [.skipsSubdirectoryDescendants],
+        onError: { failures.append(($0, readingProblem($1))) }
+    )
+    .mapError { _ in DirectoryDifferenceError.accessDenied(path) }
+    .get()
 
-        let root = ScanRoot(baseURL)
-        var scan = Scan()
+    let root = ScanRoot(baseURL)
+    var scan = Scan()
 
-        while let fileURL = enumerator.nextObject() as? URL {
-            let resourceValues = try fileURL.resourceValues(forKeys: scannedKeys)
-            let relativePath = root.relativePath(of: fileURL)
+    while let fileURL = enumerator.nextObject() as? URL {
+        let resourceValues = try fileURL.resourceValues(forKeys: scannedKeys)
+        let relativePath = root.relativePath(of: fileURL)
 
-            if resourceValues.isDirectory == true {
-                // As with a .gitignore file, everything in an ignored directory is also ignored
-                if ignore.ignoresItem(at: relativePath, isDirectory: true) {
-                    enumerator.skipDescendants()
-                }
-            } else if ignore.ignoresItem(at: relativePath, isDirectory: false) {
-                continue
-            } else if resourceValues.isRegularFile == true {
-                scan.files.insert(relativePath)
-                scan.sizes[relativePath] = resourceValues.fileSize.map(Int64.init)
-            } else {
-                // A symbolic link or a named pipe. A read of a named pipe can wait forever.
-                scan.skipped.insert(relativePath)
+        if resourceValues.isDirectory == true {
+            // As with a .gitignore file, everything in an ignored directory is also ignored
+            if ignore.ignoresItem(at: relativePath, isDirectory: true) {
+                enumerator.skipDescendants()
             }
+        } else if ignore.ignoresItem(at: relativePath, isDirectory: false) {
+            continue
+        } else if resourceValues.isRegularFile == true {
+            scan.files.insert(relativePath)
+            scan.sizes[relativePath] = resourceValues.fileSize.map(Int64.init)
+        } else {
+            // A symbolic link or a named pipe. A read of a named pipe can wait forever.
+            scan.skipped.insert(relativePath)
         }
+    }
 
-        for (url, problem) in failures {
-            // A volume can disappear while the scan runs
-            guard !root.isRoot(url) else {
-                throw DirectoryDifferenceError.accessDenied(
-                    "\(path) cannot be listed: \(problem)")
-            }
-            scan.closed[root.relativePath(of: url)] = problem
+    for (url, problem) in failures {
+        // A volume can disappear while the scan runs
+        guard !root.isRoot(url) else {
+            throw DirectoryDifferenceError.accessDenied(
+                "\(path) cannot be listed: \(problem)")
         }
-        if !scan.closed.isEmpty {
-            // The scan can find some files of a folder before the error occurs, so remove them
-            scan.skipped.formUnion(scan.closed.keys)
-            scan.files = scan.files.excluding(Set(scan.closed.keys))
-        }
-        return scan
-    }.value
+        scan.closed[root.relativePath(of: url)] = problem
+    }
+    if !scan.closed.isEmpty {
+        // The scan can find some files of a folder before the error occurs, so remove them
+        scan.skipped.formUnion(scan.closed.keys)
+        scan.files = scan.files.excluding(Set(scan.closed.keys))
+    }
+    return scan
 }
 
 /// Returns the standardized path of a URL, without a slash at the end.
@@ -168,9 +166,9 @@ extension Set<String> {
         }
         // Only the volume knows whether two spellings are the same item. Ask it only about paths
         // that are equal without their letter case and Unicode form, because this is slow.
-        let folded = Set(skipped.map(Self.folded))
+        let folded = Set(skipped.map(caseFolded))
         let candidates = paths.filter { path in
-            (folders(of: path) + [path]).contains { folded.contains(Self.folded($0)) }
+            (folders(of: path) + [path]).contains { folded.contains(caseFolded($0)) }
         }
         guard !candidates.isEmpty else {
             return paths
@@ -183,13 +181,6 @@ extension Set<String> {
             itemIdentity(at: joinPath(base, path)).map(items.contains) ?? false
         }
         return paths.excluding(otherItems(among: among, in: base).union(named))
-    }
-
-    /// Returns a form of a path that is the same for all letter cases.
-    ///
-    /// Swift strings with different Unicode forms are already equal.
-    private static func folded(_ path: String) -> String {
-        path.folding(options: .caseInsensitive, locale: nil)
     }
 
     /// Returns the paths that are not at or inside one of the skipped paths.

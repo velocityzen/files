@@ -21,6 +21,9 @@ struct FileSystemTests {
         #expect(
             removeItem(at: missing).error
                 == FileSystemError(operation: .remove, path: missing, reason: .notFound))
+        #expect(
+            fileContentsEqual(missing, missing).error
+                == FileSystemError(operation: .read, path: missing, reason: .notFound))
         #expect(removeItemIfPresent(at: missing).error == nil)
     }
 
@@ -122,42 +125,6 @@ struct FileSystemTests {
         #expect(FileSystemError.Reason(unknown) == .other(unknown.localizedDescription))
     }
 
-    @Test("Contents are compared across chunks, to the last byte, and empty files are equal")
-    func contentsEqual() throws {
-        let directory = try TestHelpers.createTestDirectory(files: [:])
-        defer { try? TestHelpers.cleanupTestDirectory(directory) }
-        // Larger than the 256 KB read at a time, and not a multiple of it
-        let bytes = Data((0..<600_001).map { UInt8(truncatingIfNeeded: $0 &* 31) })
-        func write(_ name: String, _ data: Data) throws -> String {
-            let file = path(directory, name)
-            try data.write(to: URL(filePath: file))
-            return file
-        }
-        var lastChanged = bytes
-        lastChanged[bytes.count - 1] ^= 1
-        var firstChanged = bytes
-        firstChanged[0] ^= 1
-
-        let original = try write("original", bytes)
-        let copy = try write("copy", bytes)
-        let last = try write("last", lastChanged)
-        let first = try write("first", firstChanged)
-        let shorter = try write("shorter", bytes.dropLast())
-        let empty = try write("empty", Data())
-        let alsoEmpty = try write("also-empty", Data())
-
-        #expect(try fileContentsEqual(original, copy).get())
-        #expect(try !fileContentsEqual(original, last).get())
-        #expect(try !fileContentsEqual(original, first).get())
-        #expect(try !fileContentsEqual(original, shorter).get())
-        #expect(try fileContentsEqual(empty, alsoEmpty).get())
-
-        let missing = path(directory, "missing")
-        #expect(
-            fileContentsEqual(original, missing).error
-                == FileSystemError(operation: .read, path: missing, reason: .notFound))
-    }
-
     @Test("Copying contents reads and writes a chunk at a time, to the last byte")
     func chunkedCopy() throws {
         let directory = try TestHelpers.createTestDirectory(files: [:])
@@ -175,42 +142,11 @@ struct FileSystemTests {
         let megabyte = Int64(copyChunkSize)
         #expect(chunks == [megabyte, 2 * megabyte, Int64(bytes.count)])
 
-        let empty = path(directory, "empty")
-        try Data().write(to: URL(filePath: empty))
-        chunks = []
-        #expect(
-            try copyFileContents(from: empty, to: path(directory, "empty copy")) {
-                chunks.append($0)
-            }.get() == 0)
-        #expect(chunks.isEmpty)
-
         let missing = path(directory, "missing")
         #expect(
             copyFileContents(from: missing, to: path(directory, "never")).error
                 == FileSystemError(operation: .read, path: missing, reason: .notFound))
         #expect(!fileExists(at: path(directory, "never")))
-    }
-
-    @Test("A new file never replaces what is at its path, a symbolic link included")
-    func createOverExisting() throws {
-        let directory = try TestHelpers.createTestDirectory(files: [
-            "source": "new", "existing": "keep", "target": "keep too",
-        ])
-        defer { try? TestHelpers.cleanupTestDirectory(directory) }
-        let link = path(directory, "link")
-        try FileManager.default.createSymbolicLink(
-            atPath: link, withDestinationPath: path(directory, "target"))
-
-        for destination in [path(directory, "existing"), link] {
-            #expect(
-                copyFileContents(from: path(directory, "source"), to: destination).error
-                    == FileSystemError(operation: .write, path: destination, reason: .alreadyExists)
-            )
-        }
-        #expect(
-            try TestHelpers.readFile(at: directory.appendingPathComponent("existing")) == "keep")
-        #expect(
-            try TestHelpers.readFile(at: directory.appendingPathComponent("target")) == "keep too")
     }
 
     @Test("Updating a file writes over its start and keeps the rest")

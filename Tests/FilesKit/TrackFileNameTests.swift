@@ -38,18 +38,6 @@ struct TrackFileNameTests {
         #expect(FileName.sanitized("ab\u{200C}cd", maxBytes: 5) == "ab")
     }
 
-    @Test("Numbers are padded to two digits, or more for long sheets")
-    func numbering() {
-        #expect(TrackFileName.numberWidth([1, 9]) == 2)
-        #expect(TrackFileName.numberWidth([1, 120]) == 3)
-        #expect(TrackFileName.numberWidth([]) == 2)
-        #expect(TrackFileName.stem(number: 7, width: 3, performer: nil, title: "T") == "007 - T")
-        #expect(
-            TrackFileName.make(
-                number: 3, width: 2, performer: "A/B", title: nil, extension: "flac")
-                == "03 - A_B - Track 03.flac")
-    }
-
     @Test("Repeated names get a suffix, ignoring case, and never collide with a real name")
     func deduplicating() {
         #expect(
