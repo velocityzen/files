@@ -26,7 +26,6 @@ struct TransferOptions: ParsableArguments {
     ///   - config: The settings from the `.files` files.
     /// - Throws: The exit code 1 if an operation fails, or 2 if a setting is not valid.
     func run(_ transfer: Transfer, config: Config) async throws {
-        Signals.cleanUpBeforeEnd()
         let dryRun = dryRun ?? config.dryRun ?? false
         // A dry run lists the files, unless the user turned this off
         let listsFiles = verbose ?? config.verbose ?? dryRun

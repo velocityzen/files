@@ -2,6 +2,7 @@ import Foundation
 import Testing
 
 @testable import FilesKit
+@testable import files
 
 @Suite("Interrupted commands")
 struct InterruptionTests {
@@ -83,6 +84,20 @@ struct InterruptionTests {
         #expect(!directoryExists(at: (decoded as NSString).deletingLastPathComponent))
     }
     #endif
+
+    /// On Linux, each program that this process starts also ignores the signals that this process
+    /// ignores. The tests above then fail if a command ran in this process before them.
+    @Test("A command that runs in this process does not change the signals of the process")
+    func signalsOfThisProcess() async throws {
+        let missing = "/nonexistent-\(UUID().uuidString)"
+        var sync = try Files.SyncCommand.parse([missing, missing, "--dry-run"])
+        var cut = try Files.CutCommand.parse([missing])
+        await #expect(throws: (any Error).self) { try await sync.run() }
+        await #expect(throws: (any Error).self) { try await cut.run() }
+
+        // A shell or `nohup` can ignore the other two signals before the tests start
+        #expect(!Signals.isIgnored(SIGTERM))
+    }
 
     // MARK: - Files of earlier commands
 

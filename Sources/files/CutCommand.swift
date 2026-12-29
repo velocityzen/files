@@ -53,7 +53,6 @@ extension Files {
         }
 
         mutating func run() async throws {
-            Signals.cleanUpBeforeEnd()
             let tracks = try planTracks().get()
             if dryRun {
                 OutputFormatter.printDiagnostic("🔍 DRY RUN - No files will be written", "")

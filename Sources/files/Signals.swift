@@ -24,10 +24,16 @@ enum Signals {
     /// On Linux, a source is not `Sendable`, so a lock protects them.
     private static let sources = Mutex<[any DispatchSourceSignal]>([])
 
+    /// The queue that receives the signals.
+    ///
+    /// On Linux, the tasks of Swift use the threads of the global queues. A comparison can keep all of
+    /// them busy, and a signal must not wait for it.
+    private static let queue = DispatchQueue(label: "com.2dubs.files.signals")
+
     private static func source(for number: Int32) -> sending any DispatchSourceSignal {
         // Without this, the signal ends the program before the source receives it
         signal(number, SIG_IGN)
-        let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+        let source = DispatchSource.makeSignalSource(signal: number, queue: queue)
         source.setEventHandler {
             OngoingWork.shared.end { endProgram(with: number) }
         }
@@ -51,7 +57,8 @@ enum Signals {
         _exit(128 + number)
     }
 
-    private static func isIgnored(_ number: Int32) -> Bool {
+    /// Returns `true` if this process ignores a signal.
+    static func isIgnored(_ number: Int32) -> Bool {
         var action = sigaction()
         sigaction(number, nil, &action)
         #if canImport(Darwin)

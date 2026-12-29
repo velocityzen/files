@@ -32,4 +32,13 @@ struct Files: AsyncParsableCommand {
         ],
         defaultSubcommand: CompareCommand.self
     )
+
+    /// Starts the program.
+    ///
+    /// The signals belong to the process and not to a command. A test can therefore run a command in
+    /// its own process, and its signals stay the same.
+    static func main() async {
+        Signals.cleanUpBeforeEnd()
+        await main(nil)
+    }
 }
