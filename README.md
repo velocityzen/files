@@ -11,8 +11,9 @@ Files is a command-line tool for macOS and Linux. Use it to:
 ## Contents
 
 - [Install](#install)
-  - [macOS](#macos)
-  - [Linux](#linux)
+  - [Homebrew](#homebrew)
+  - [Nix](#nix)
+  - [Download](#download)
   - [Make sure where the archive comes from](#make-sure-where-the-archive-comes-from)
   - [Build Files yourself](#build-files-yourself)
 - [Quick start](#quick-start)
@@ -48,7 +49,33 @@ Files is a command-line tool for macOS and Linux. Use it to:
 
 ## Install
 
-Files needs macOS 27 or later, or Linux. The [latest release](https://github.com/velocityzen/Files/releases/latest) has an archive for each system:
+Files needs a Mac with Apple silicon and macOS 27 or later, or Linux on x86_64 or arm64. The command `cut` works only on macOS.
+
+### Homebrew
+
+```bash
+brew install velocityzen/tap/files
+```
+
+To update Files, run `brew upgrade files`.
+
+### Nix
+
+```bash
+nix profile install github:velocityzen/nix#files
+```
+
+To run Files once and not install it, use `nix run`. Write the options of Files after `--`:
+
+```bash
+nix run github:velocityzen/nix#files -- --help
+```
+
+To add Files to a Nix configuration, see [velocityzen/nix](https://github.com/velocityzen/nix#use-the-flake-in-your-configuration).
+
+### Download
+
+The [latest release](https://github.com/velocityzen/Files/releases/latest) has an archive for each system:
 
 | System | Archive |
 |--------|---------|
@@ -56,7 +83,7 @@ Files needs macOS 27 or later, or Linux. The [latest release](https://github.com
 | Linux on x86_64 | `files-linux-x86_64.tar.gz` |
 | Linux on arm64 | `files-linux-aarch64.tar.gz` |
 
-### macOS
+#### macOS
 
 Download `files-macos-arm64.tar.gz` and `files-macos-arm64.tar.gz.sha256`. Then run these commands in the folder of the download:
 
@@ -71,9 +98,9 @@ sudo mv files /usr/local/bin/
 
 The program is signed and notarized (Apple examined it for malware). macOS lets it run, also after a download with a browser.
 
-### Linux
+#### Linux
 
-The program contains all libraries that it needs, so it runs on each distribution. The command `cut` works only on macOS.
+The program contains all libraries that it needs, so it runs on each distribution.
 
 Download the archive for your processor and its `.sha256` file. Then run these commands in the folder of the download. On arm64, write `aarch64` in place of `x86_64`:
 
